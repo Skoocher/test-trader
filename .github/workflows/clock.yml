@@ -1,0 +1,43 @@
+name: Hourly clock
+
+# GitHub's own schedule is often hours late, so this keeps time instead. It waits (on the hourly-clock environment's timer, which
+# uses no computer), starts "Update prices", then starts itself again. The schedule below only restarts it if it ever stops.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 */2 * * *"
+
+permissions:
+  actions: write
+
+concurrency:
+  group: hourly-clock
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: hourly-clock
+    steps:
+      - name: Start the next update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eo pipefail
+          try() { for n in 1 2 3 4; do "$@" && return 0; sleep $((n * 10)); done; return 1; }
+
+          # Without the timer this would start itself again at once, over and over. So check it first, and stop if it's missing.
+          wait=$(try gh api "repos/$GH_REPO/environments/hourly-clock" --jq '[.protection_rules[]? | select(.type == "wait_timer") | .wait_timer] | max // 0') || true
+          if ! [ "$wait" -ge 15 ] 2>/dev/null; then
+            echo "::error::The hourly-clock environment needs a wait timer of 30 minutes. Add it in Settings > Environments, then run this again."
+            exit 1
+          fi
+
+          try gh workflow run hourly.yml || echo "::warning::Could not start Update prices this time."
+
+          # Only ever one clock: if another is already lined up, that one carries on.
+          others=$(try gh run list --workflow clock.yml --limit 20 --json databaseId,status \
+            --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID and (.status == \"waiting\" or .status == \"pending\" or .status == \"queued\"))] | length")
+          if [ "$others" -gt 0 ]; then echo "Another clock is already waiting."; exit 0; fi
+          try gh workflow run clock.yml
