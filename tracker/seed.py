@@ -1,13 +1,15 @@
-"""Starter history. Fills in the weeks before this tracker began, once per item, from auctionhouse.tk.gg's open API,
-which reads the same Blizzard snapshots. It asks slowly, one item at a time, and stops when every item has been done."""
+"""Starter history. Fills in the weeks before this tracker began, and hours it missed since, from auctionhouse.tk.gg's open API,
+which reads the same Blizzard snapshots. It asks slowly, one item at a time: once each, and again only after several missed hours."""
 import time
 from datetime import datetime, timezone
 from statistics import median
 from .blizzard import ApiError, request
+from .movement import MAX_GAP
 from .store import KEEP
 
 SITE = "https://auctionhouse.tk.gg"
 PER_RUN, PAUSE, LONGEST = 250, 1.5, 600                 # items, seconds between them, seconds in all
+MISSED = 3                                              # hours missed since an item was last asked for before it's asked for again
 
 
 class Unusable(ValueError):
@@ -47,13 +49,23 @@ def convert(answer, region, house):
 
 
 def merge(h, hourly, daily, keep_from):
-    """Adds only what is older than this tracker's own records, which always win."""
+    """Adds the hours this tracker doesn't have, and sales it couldn't judge. Its own records always win."""
+    hour = lambda r: round(r[0] / 3600)
+    own = {hour(r): r for r in h["h"]}; last = h["h"][-1][0] if h["h"] else 10 ** 12
+    for r in hourly:
+        mine = own.get(hour(r))
+        if mine and mine[6] is None and r[6] is not None and mine[4]: mine[6:10] = r[6:10]
     start = h["h"][0][0] if h["h"] else 10 ** 12
-    old = [r for r in hourly if keep_from <= r[0] < start - 1800]
-    h["h"] = old + h["h"]; h.pop("saved", None)             # older rows were added, so its file must be rewritten
+    old = [r for r in hourly if keep_from <= r[0] < last and hour(r) not in own]
+    h["h"] = sorted(old + h["h"], key=lambda r: r[0]); h.pop("saved", None)     # its file must be rewritten
     edge = min([r[0] for r in h["h"]] + [r[0] for r in h["d"]] + [start])
     h["d"] = [r for r in daily if keep_from <= r[0] and r[0] + 86400 <= edge] + h["d"]
     return len(old)
+
+
+def missed(rows, since):
+    """How many hours are missing from the rows after this time."""
+    return sum(round((b[0] - a[0]) / 3600) - 1 for a, b in zip(rows, rows[1:]) if b[0] > since and b[0] - a[0] > MAX_GAP)
 
 
 def run(store, cat, cfg, progress, fetch=None, sleep=time.sleep):
@@ -65,7 +77,9 @@ def run(store, cat, cfg, progress, fetch=None, sleep=time.sleep):
     rank = lambda i: (cat["items"][i]["name"] not in first, cat["items"][i]["cat"] == "Other goods", -(store.items[i]["h"][-1][5] if store.items[i]["h"] else 0))
     queue = sorted((i for i in cat["items"] if i in store.items), key=rank)
     progress["total"] = len(queue)
-    done = set(progress["done"]); todo = [i for i in queue if i not in done][:PER_RUN]
+    done, asked = set(progress["done"]), progress.setdefault("asked", {})      # asked: when, for the ones already done
+    new = [i for i in queue if i not in done]
+    todo = (new + [i for i in queue if i in done and missed(store.items[i]["h"], asked.get(str(i), 0)) >= MISSED])[:PER_RUN]
     got, ratios, began = {}, [], time.time()
     for k, i in enumerate(todo):
         if time.time() - began > LONGEST: break
@@ -90,5 +104,6 @@ def run(store, cat, cfg, progress, fetch=None, sleep=time.sleep):
     for i, (hourly, daily) in got.items():
         rows += merge(store.items[i], hourly, daily, store.state["ts"] - KEEP)
     progress["done"] = sorted(done | set(got))
-    if todo: print(f"Starter history: {len(progress['done'])} of {len(queue)} items, {rows:,} hours added.")
+    asked.update({str(i): store.state["ts"] for i in got})
+    if todo: print(f"Starter history: {len(progress['done'])} of {len(queue)} items, {rows:,} hours added. Asked again to fill gaps: {sum(i in done for i in got)}.")
     return progress

@@ -6,7 +6,7 @@ from collections import defaultdict
 
 # The least time a listing can still have left, in seconds, for each Blizzard time_left value.
 AT_LEAST = {"SHORT": 0, "MEDIUM": 1800, "LONG": 7200, "VERY_LONG": 43200}
-MAX_GAP = 3 * 3600        # beyond this, too much is hidden between snapshots to estimate sales
+MAX_GAP = 6900             # just under two hours. Beyond it most listings could have run out by themselves, so sales are unknown, not zero
 REPOST_FLOOR = 0.85       # a repost is usually a small undercut, not a huge drop
 
 

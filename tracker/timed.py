@@ -1,0 +1,137 @@
+"""Trades for a set time: buy now, and sell within a day, three days or a week.
+
+For each item it looks back at every hour when the price was about as low as it is now, and counts how often enough of it then sold
+at the asking price in time. Every suggestion is also followed afterwards, so each period shows how its calls really turned out."""
+from statistics import median
+from .analysis import DAY, HOUR, MED, MIN, QTY, SOLD, T
+from .store import KEEP
+from .strategies import net, up_to
+
+PERIODS = (1, 3, 7)
+SHARE = .25            # of everything sold at your price or above, what one seller can hope for
+NEAR = 1.05            # "about as low as now"
+CASES, DAYS = 24, 3    # past hours, and different days, needed before a guess is worth anything
+LIKELY = .70           # after marking down: two imaginary coin flips are added to what was seen, so thin evidence can't look certain
+
+
+class Past:
+    """One item's history as an even row of hours: cheapest price, price things sold at, and units sold."""
+    def __init__(self, rows, now):
+        rows = [r for r in rows if now - KEEP <= r[T] <= now]
+        self.ok = len(rows) >= 240 and rows[-1][T] - rows[0][T] >= 10 * DAY
+        if not self.ok: return
+        start = rows[0][T]; n = round((now - start) / HOUR) + 1
+        self.price, sold = [None] * n, [0] * n
+        for r in rows:
+            k = round((r[T] - start) / HOUR)
+            if k < n and r[QTY]: self.price[k] = r[MIN]
+            if k < n: sold[k] = r[SOLD] or 0
+        gap = 0
+        for k in range(1, n):                                        # a missed hour or two keeps the last price
+            if self.price[k] is not None: gap = 0
+            elif gap < 2: gap += 1; self.price[k] = self.price[k - 1]
+        before = [None] + self.price[:-1]
+        self.at = [min([p for p in (a, b) if p is not None], default=None) for a, b in zip(before, self.price)]
+        self.sold, self.start, self.n = sold, start, n
+        self.day = sum(sold[-24 * 7:]) / min(n, 24 * 7) * 24
+
+    def spread(self, parts, hours=24 * 14):
+        """The prices below which these parts of everything sold changed hands."""
+        pairs = sorted((p, s) for p, s in zip(self.at[-hours:], self.sold[-hours:]) if p and s)
+        total = sum(s for _, s in pairs)
+        if len(pairs) < 24 or not total: return None
+        out, seen, k = [], 0, 0
+        for part in parts:
+            while seen < part * total - 1e-9: seen += pairs[k][1]; k += 1
+            out.append(pairs[max(0, k - 1)][0])
+        return out
+
+    def above(self, price):
+        """Running total of units sold at this price or more."""
+        c = [0]
+        for p, s in zip(self.at, self.sold): c.append(c[-1] + (s if p and p >= price else 0))
+        return c
+
+
+def band(past):
+    """The bottom and top of where it sells in good numbers, and how many sell in a day there: [low, high, a day, a day at the high]."""
+    ends = past.ok and past.spread([.15, .85])
+    if not ends or past.day < 5: return None
+    n = min(past.n, 24 * 14); rate = lambda p: sum(s for a, s in zip(past.at[-n:], past.sold[-n:]) if a and a >= p) / n * 24
+    return [ends[0], ends[1], round(rate(ends[0]), 1), round(rate(ends[1]), 1)]
+
+
+def chance(past, price, sell, days, units=None):
+    """(odds, hits, cases, units): how often, from a price like this, enough sold at `sell` in time. None if that has hardly happened."""
+    hours, c = days * 24, past.above(sell)
+    starts = [k for k in range(past.n - hours) if past.price[k] and past.price[k] <= price * NEAR]
+    seen = len({(past.start // HOUR + k) // 24 for k in starts})
+    if len(starts) < CASES or seen < DAYS: return None
+    got = [c[k + hours + 1] - c[k + 1] for k in starts]
+    if units is None: units = max(1, int(median(c[k + hours + 1] - c[k + 1] for k in range(past.n - hours)) * .1))
+    hits = sum(g * SHARE >= units for g in got)
+    weight = seen / days                                             # overlapping weeks aren't separate evidence
+    return (hits / len(got) * weight + 1) / (weight + 2), hits, len(got), units
+
+
+def find(cat, info, books, pasts, now, cfg):
+    out = []
+    for i, past in pasts.items():
+        d, levels = info[i], books.get(i)
+        if not past.ok or not levels or i in cat["vendor"] or past.day < 5: continue
+        prices = past.spread([.5, .6, .7, .8, .85])
+        if not prices: continue
+        recent = [p for p in past.price[-24:] if p]; wider = [p for p in past.price[-72:] if p]
+        falling = bool(recent and wider and median(recent) < median(wider) * .95)
+        for days in PERIODS:
+            best = None
+            for top in sorted(set(prices)):
+                sell = top - 1; after = net(sell, i, cat, cfg)
+                limit = after / (1 + cfg["min_timed_margin_percent"] / 100)
+                if levels[0][0] > limit: continue
+                found = chance(past, levels[0][0], sell, days)
+                if not found: continue
+                units = min(found[3], max(1, int(past.day * days * .05)), max(1, int(cfg["max_timed_spend_copper"] // levels[0][0])))
+                units, cost = up_to(levels, limit, units)
+                if not units or cost > max(cfg["max_timed_spend_copper"], levels[0][0]): continue
+                found = chance(past, levels[0][0], sell, days, units)
+                odds, each = found[0], cost / units
+                gain = after - each
+                if odds < LIKELY or gain * units < cfg["min_timed_profit_copper"]: continue
+                worth = odds * gain - (1 - odds) * each * .15            # a miss has cost about 15% on average
+                if worth > 0 and (not best or worth * units > best[0]):
+                    best = (worth * units, dict(days=days, id=i, buy=round(limit), cost=max(1, round(each)), sell=sell, units=units, each=round(gain),
+                            profit=round(gain * units), hit=round(100 * found[1] / found[2]), cases=found[2], falling=falling))
+            if best: out.append(best[1])
+    return sorted(out, key=lambda x: (x["days"], -x["profit"]))
+
+
+def score(record, calls, histories, now, cat, cfg):
+    """Practice results. A call is won if enough sold at its price in time; if not, what is left is sold at the price when time ran out."""
+    book = record.setdefault("timed", {}); book.setdefault("open", []); book.setdefault("done", [])
+    still = []
+    for c in book["open"]:
+        end, got, over, last = c["ts"] + c["days"] * DAY, 0, None, None
+        for r in histories.get(c["id"], []):
+            if r[T] <= c["ts"] or r[T] > end + 3 * HOUR: continue
+            if r[QTY]: last = r[MIN]
+            if r[T] <= end and r[QTY] and r[MIN] >= c["sell"]: got += (r[SOLD] or 0) * SHARE
+            if got >= c["units"]: over = r[T]; break
+        if over is None and now < end: still.append(c); continue
+        if over is None and last is None: continue                   # nothing to judge it by
+        part = min(1, got / c["units"])
+        back = part * net(c["sell"], c["id"], cat, cfg) + (1 - part) * (net(min(c["sell"], last), c["id"], cat, cfg) if part < 1 else 0)
+        book["done"].append({**c, "end": over or end, "sold": part >= 1, "ret": round((back / c["cost"] - 1) * 100, 1)})
+    busy = {(c["days"], c["id"]) for c in still} | {(c["days"], c["id"]) for c in book["done"] if c["ts"] + c["days"] * DAY > now}
+    for c in calls:
+        if (c["days"], c["id"]) not in busy: still.append({k: c[k] for k in ("days", "id", "cost", "sell", "units")} | {"ts": now})
+    book["open"], book["done"] = still, [c for c in book["done"] if c["ts"] > now - KEEP][-5000:]
+    out = {}
+    for days in PERIODS:
+        done = [c for c in book["done"] if c["days"] == days]; spent = sum(c["cost"] * c["units"] for c in done)
+        out[days] = dict(n=len(done), open=sum(c["days"] == days for c in still), sold=sum(c["sold"] for c in done), won=sum(c["ret"] > 0 for c in done),
+                         ret=round(sum(c["ret"] * c["cost"] * c["units"] for c in done) / spent, 1) if done else None)
+    return out
+
+
+def ready(histories, now): return {i: Past(rows, now) for i, rows in histories.items()}

@@ -45,6 +45,7 @@ C_AuctionHouse.SupportsCopperValues = function() return true end
 C_AuctionHouse.IsThrottledMessageSystemReady = function() return true end
 C_AuctionHouse.CanCancelAuction = function(id) return id ~= 13 end
 CANCELLED, PLAYED = {}, {}
+CursorHasItem, ClearCursor, InCombatLockdown = function() return false end, function() end, function() return false end
 C_AuctionHouse.CancelAuction = function(id) CANCELLED[#CANCELLED + 1] = id end
 function PlaySound(id) PLAYED[#PLAYED + 1] = id end
 POSTS = {}
@@ -57,7 +58,7 @@ function UnitClass() return "Warrior", "WARRIOR" end
 function UnitLevel() return 60 end
 function GetMerchantItemID() return 8925 end
 function BuyMerchantItem() end
-C_Container = { UseContainerItem = function() end, GetContainerNumSlots = function(b) return b == 0 and #BAGS or 0 end, GetContainerItemInfo = function(_, s) return BAGS[s] or { itemID = 55, stackCount = 4 } end }
+C_Container = { UseContainerItem = function() end, GetContainerNumFreeSlots = function(b) return b == 0 and 4 or 0, 0 end, SplitContainerItem = function() end, PickupContainerItem = function() end, GetContainerNumSlots = function(b) return b == 0 and #BAGS or 0 end, GetContainerItemInfo = function(_, s) return BAGS[s] or { itemID = 55, stackCount = 4 } end }
 function click_tick(words, on) for _, o in ipairs(ALL) do if o.kind == "CheckButton" and o.label.text:find(words, 1, true) and o:IsVisible() then o:SetChecked(on); o.scripts.OnClick(); return end end error("no tick box: " .. words) end
 function log() return table.concat(MarketTraderDB.log, "\n") end
 """
@@ -78,7 +79,7 @@ class Addon(unittest.TestCase):
         self.lua.execute("NS = {}")
         load = self.lua.eval("function(src, name) return assert(loadstring(src, name))('MarketTrader', NS) end")
         load(addon.data_lua(SUMMARY), "Data.lua")
-        for f in ("Core.lua", "Scan.lua", "Sell.lua", "Stock.lua", "Shop.lua", "Recipes.lua", "Window.lua", "UI.lua"):
+        for f in ("Core.lua", "Scan.lua", "Sell.lua", "Stock.lua", "Shop.lua", "Trades.lua", "Recipes.lua", "Window.lua", "UI.lua"):
             with open(os.path.join(DIR, f), encoding="utf-8") as h: load(h.read(), f)
         self.lua.execute("fire('ADDON_LOADED', 'MarketTrader'); fire('PLAYER_LOGIN')")
 
@@ -326,8 +327,8 @@ class Addon(unittest.TestCase):
     def test_bank_goods_and_mailbox_reminder(self):
         self.silk(); self.lua.execute("""BAGS = {}; C_Item.GetItemCount = function(id, bank) return id == 14227 and bank and 400 or 0 end""")
         r = self.lua.eval("NS.SellList()[1]"); self.assertEqual((r.state, r.have, r.bank), (2, 400, True))
-        self.lua.execute("NS.Prepare(NS.SellList()[1])"); self.assertIn("out of your bank first", self.lua.eval("NS.sale.note"))
-        self.lua.execute("SAID = {}; fire('MAIL_SHOW'); fire('BANKFRAME_OPENED')")
+        self.lua.execute("NS.Prepare(NS.SellList()[1])"); self.assertIn("will come out when you open your bank", self.lua.eval("NS.sale.note"))
+        self.lua.execute("NS.ClearPulls(); SAID = {}; fire('MAIL_SHOW'); fire('BANKFRAME_OPENED')")
         self.assertEqual(list(self.lua.eval("SAID").values()), ["|cff8fd0aeMarket Trader|r: good to list now: Ironweb Spider Silk x400 (bank)."])
 
     def test_topping_up_keeps_the_batch_size(self):
@@ -473,6 +474,96 @@ class Addon(unittest.TestCase):
             C_MerchantFrame.GetItemInfo = function(i) return ({ { price = 2000, stackCount = 5, numAvailable = -1 }, { price = 10, stackCount = 1, numAvailable = 2 }, { price = 5, stackCount = 1, numAvailable = -1 } })[i] end; fire('MERCHANT_SHOW')""")
         self.assertEqual(dict(self.lua.eval("MarketTraderDB.vendor").items()), {504: 400})                      # not the limited one, and nothing no recipe needs
         self.assertEqual({r.name: r.cost for r in self.plan(5).rows.values()}["Vial"], 2000)
+
+    TRADES = """NS.Hold = function() end; MONEY = 10 ^ 9; MarketTraderDB.hold = { Tester = 'H|1|Tester||601:500:Weed|||', ['Shared bank'] = 'H|1|Shared bank||601:40:Weed|||' }
+            MarketTrader_Data.items = { [601] = { 'Weed', 1000, 1100, 900, 2000, 'Moving', 0, false, 20, 0, 900 }, [602] = { 'Gem', 50000, 60000, 9, 40, 'Moving', 0, false, 20, 0, 9 }, [603] = { 'Fur', 200, 230, 500, 400, 'Moving', 0, false, 20, 0, 500 } }
+            MarketTrader_Data.rules = { fee = 0 }; MarketTrader_Data.book = { [601] = { 1000, 30, 1100, 500, 1500, 99 }, [602] = { 50000, 5 }, [603] = { 200, 400 } }; MarketTrader_Data.band = { [601] = { 950, 1300, 880, 140 } }
+            MarketTrader_Data.timed = { { 1, 601, 1200, 1050, 1300, 50, 88, 1 }, { 1, 602, 55000, 50000, 60000, 2, 91, 0 }, { 1, 603, 210, 200, 250, 100, 95, 0 }, { 3, 601, 1200, 1050, 1300, 100, 90, 0 } }"""
+    def timed(self, days, f="{}"): return [(r.name, r.units, round(r.price), round(r.each), round(r.profit)) for r in self.lua.eval(f"(NS.Timed({days}, {f}))").values()]
+    def test_timed_trades_and_filters(self):
+        self.lua.execute(self.TRADES)
+        # Weed: 30 at 10s and 20 at 11s cost 520s for 50. It sells at 13s, 12s 35c after the cut.
+        self.assertEqual(self.timed(1), [("Gem", 2, 50000, 7000, 14000), ("Weed", 50, 1040, 195, 9750), ("Fur", 100, 200, 38, 3750)])
+        self.assertEqual([x[0] for x in self.timed(3)], ["Weed"]); self.assertEqual(self.timed(7), [])
+        self.assertEqual([x[0] for x in self.timed(1, "{ low = 500 }")], ["Gem", "Weed"]); self.assertEqual([x[0] for x in self.timed(1, "{ low = 500, high = 5000 }")], ["Weed"])
+        self.assertEqual([x[0] for x in self.timed(1, "{ each = 100 }")], ["Gem", "Weed"]); self.assertEqual([x[0] for x in self.timed(1, "{ total = 5000, sort = 'each' }")], ["Gem", "Weed"])
+        self.assertEqual([x[0] for x in self.timed(1, "{ sort = 'price' }")], ["Fur", "Weed", "Gem"]); self.assertEqual([x[0] for x in self.timed(1, "{ sort = 'hit' }")], ["Fur", "Gem", "Weed"])
+        self.lua.execute("MONEY = 100000"); self.assertEqual([x[:2] for x in self.timed(1)], [("Weed", 25), ("Fur", 100)])           # no more than a quarter of your gold in each
+        self.lua.execute("MarketTraderDB.ui.fit = false; NS.Live(601, { { 1250, 900 } })"); self.assertEqual([x[0] for x in self.timed(1)], ["Gem", "Fur"])      # a live price over the limit takes it off the list
+
+    def test_goods_you_own_wait_for_a_price_the_tabs_expect(self):
+        self.silk(); self.lua.execute("MarketTrader_Data.timed = { { 3, 14227, 7400, 7300, 8200, 10, 95, 0 } }")
+        r = self.lua.eval("NS.SellList()[1]"); self.assertEqual(r.state, 3); self.assertIn("It usually reaches 82s within 3 days, so waiting should pay.", r.why)
+        self.prepare(); self.assertEqual(self.lua.eval("NS.sale.price"), 7299); self.assertIn("You can also type that price, list it and leave it.", self.lua.eval("NS.sale.note"))
+        self.lua.execute("MarketTrader_Data.timed[1][5] = 7600"); self.assertNotEqual(self.lua.eval("NS.SellList()[1].state"), 3)                                             # hardly better: not worth the wait
+        self.setUp(); self.lua.execute(self.BAGS + "; MarketTrader_Data.timed = { { 1, 601, 1000, 1000, 1300, 9, 90, 0 } }"); r = next(x for x in self.lua.eval("NS.BankList()").values() if x.id == 601); self.assertEqual(r.state, 3)
+
+    def test_timed_page(self):
+        self.lua.execute(self.TRADES + """; NS.Open('main'); click('Daily'); P = MarketTraderFrame.Trades; function typed(box, s) box.text = s; box.scripts.OnTextChanged(box, true) end
+            function names() local t = {}; for _, r in ipairs(P.rows) do if r:IsVisible() then t[#t + 1] = r.row.name end end return table.concat(t, ',') end""")
+        self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Fur"); self.assertIn("Tested on past prices, 27 of 48 sold in time and 31 made a profit.", self.lua.eval("P.note.text"))
+        self.assertEqual(self.lua.eval("PLAIN(P.rows[2].title.text)"), "Weed  x50  Falling"); self.assertEqual(self.lua.eval("PLAIN(P.rows[2].deal.text)"), "Buy at 10s 40c, sell at 13s: +97s 50c")
+        self.assertEqual(self.lua.eval("P.rows[2].why.text"), "1s 95c each. Pay up to 12s. Sold in time 88% of the times it was this cheap. Sells well from 9s 50c (880 a day) to 13s (140 a day). You hold 540, 540 in this bank.")
+        self.lua.execute("typed(P.boxes.low, '5s'); typed(P.boxes.total, '95s')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed"); self.assertIn("Showing 2 of 3", self.lua.eval("P.note.text"))
+        self.lua.execute("click('3 days')"); self.assertEqual(self.lua.eval("names()"), "Weed")                                      # the filters stay when you change tab
+        self.lua.execute("click('Daily'); typed(P.boxes.each, 'lots')"); self.assertIn("Type prices like", self.lua.eval("P.note.text"))
+        self.lua.execute("typed(P.boxes.low, '900g')"); self.assertIn("Your filters hide all 3", self.lua.eval("P.note.text")); self.lua.execute("click('Clear')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Fur")
+        self.assertFalse(self.lua.eval("P.rows[1].more:IsShown()")); self.lua.execute("P.rows[2].more.scripts.OnClick()"); self.assertEqual(self.lua.eval("MarketTraderDB.pull.Tester[601]"), 50)
+        self.assertEqual(self.lua.eval("P.rows[2].more.label and P.rows[2].more.label.text or P.rows[2].more.text"), "Leave")
+        self.lua.execute("MarketTrader_Data.practice = { [1] = { 30, 20, 22, 4 } }; NS.Refresh(); click('Weekly'); click('Daily')"); self.assertIn("In practice so far, 20 of 30 sold in time", self.lua.eval("P.note.text"))
+
+    # A small working model of bags and the bank: 0-4 bags, 5 reagents, 6 bank, 15 shared bank. STACK is how many fit in one slot.
+    BAGS = """STACK, CURSOR, MOVES = 20, nil, 0; CT = { [0] = { size = 4 }, [1] = { size = 2, family = 32 }, [6] = { size = 8 }, [15] = { size = 4 } }
+            local function info(b, s) return CT[b] and CT[b][s] end
+            C_Container.GetContainerNumSlots = function(b) return CT[b] and CT[b].size or 0 end
+            C_Container.GetContainerNumFreeSlots = function(b) local n = CT[b] and CT[b].size or 0; for s = 1, n do if CT[b][s] then n = n - 1 end end return n, CT[b] and CT[b].family or 0 end
+            C_Container.GetContainerItemInfo = function(b, s) local x = info(b, s); return x and { itemID = x[1], stackCount = x[2], isLocked = x.locked, itemName = ({ [601] = 'Weed', [602] = 'Gem' })[x[1]] or 'Odd' } end
+            C_Container.SplitContainerItem = function(b, s, n) local x = info(b, s); assert(not CURSOR and n < x[2]); CURSOR = { x[1], n, b, s } end
+            C_Container.PickupContainerItem = function(b, s)
+                local x = info(b, s); if not CURSOR then assert(x and not x.locked); CURSOR = { x[1], x[2], b, s }; return end
+                if STUCK then return end
+                assert(not x or x[1] == CURSOR[1] and x[2] + CURSOR[2] <= STACK, 'bad drop'); assert(b < 5)
+                local from = CT[CURSOR[3]][CURSOR[4]]; from[2] = from[2] - CURSOR[2]; if from[2] == 0 then CT[CURSOR[3]][CURSOR[4]] = nil end
+                CT[b][s] = { CURSOR[1], (x and x[2] or 0) + CURSOR[2] }; CURSOR = nil; MOVES = MOVES + 1
+                if ONMOVE then ONMOVE() end
+            end
+            CursorHasItem = function() return CURSOR ~= nil end; ClearCursor = function() CURSOR = nil end; InCombatLockdown = function() return false end
+            C_Item.GetItemInfo = function(id) return 'Item' .. id, nil, 1, 1, 1, '', '', STACK end
+            function count(a, z, id) local n = 0; for b = a, z do for s = 1, CT[b] and CT[b].size or 0 do local x = CT[b][s]; if x and x[1] == id then n = n + x[2] end end end return n end
+            C_Item.GetItemCount = function(id, bank) return count(0, 5, id) + (bank and count(6, 14, id) or 0) end
+            CT[0][1] = { 601, 15 }; CT[0][2] = { 999, 1 }; CT[6][1] = { 601, 20 }; CT[6][2] = { 601, 20 }; CT[6][3] = { 602, 7 }; CT[15][2] = { 601, 12 }
+            MarketTrader_Data.items = { [601] = { 'Weed', 1000, 1000, 900, 2000, 'Moving', 0, false, 20, 0, 900 }, [602] = { 'Gem', 50000, 60000, 9, 40, 'Moving', 0, false, 20, 0, 9 } }; fire('BANKFRAME_OPENED'); fire('BANKFRAME_CLOSED'); SAID = {}"""
+    def said(self): return " / ".join(self.lua.eval("SAID").values())
+    def test_bank_goods_come_out_when_the_bank_opens(self):
+        self.lua.execute(self.BAGS); self.assertEqual((self.lua.eval("NS.InBank(601)"), self.lua.eval("NS.InBank(602)")), (52, 7))
+        self.lua.execute("NS.Pull(601, 28); NS.Pull(602, 3)"); self.assertEqual(self.lua.eval("{ NS.PullNeeds() }")[2], 3)          # 5 top up a stack, 23 need two slots, the gems one
+        self.assertEqual(self.lua.eval("{ NS.PullNeeds() }")[3], 2)                                                                 # the herb bag doesn't count
+        self.lua.execute("CT[0].size = 6; fire('BANKFRAME_OPENED')")
+        self.assertEqual((self.lua.eval("count(0, 5, 601)"), self.lua.eval("count(6, 15, 601)"), self.lua.eval("count(0, 5, 602)"), self.lua.eval("count(6, 6, 602)")), (43, 24, 3, 4))
+        self.assertIn("Taken out of the bank: 28 Weed, 3 Gem.", self.said()); self.assertFalse(self.lua.eval("next(MarketTraderDB.pull.Tester) ~= nil")); self.assertFalse(self.lua.eval("CursorHasItem()"))
+        n = self.lua.eval("MOVES"); self.lua.execute("fire('BANKFRAME_CLOSED'); fire('BANKFRAME_OPENED')"); self.assertEqual(self.lua.eval("MOVES"), n)        # nothing more the next time
+
+    def test_bank_warns_and_stops_when_bags_are_full(self):
+        self.lua.execute(self.BAGS + "; NS.Pull(601, 52); NS.Pull(602, 7); NS.Open('main'); click('Bank')")
+        self.assertIn("Not enough room.|r What you chose needs 4 bag slots and you have 2 free. Empty 2 more", self.lua.eval("MarketTraderFrame.Bank.note.text"))
+        self.lua.execute("fire('BANKFRAME_OPENED')"); self.assertIn("need 2 more free slots", self.said()); self.assertIn("14 more are still chosen, but your bags are full", self.said())
+        self.assertEqual(self.lua.eval("count(0, 5, 601)"), 60); self.assertEqual(self.lua.eval("count(0, 15, 601)"), 67); self.assertEqual((self.lua.eval("MarketTraderDB.pull.Tester[601]"), self.lua.eval("MarketTraderDB.pull.Tester[602]")), (7, 7))
+
+    def test_bank_survives_locks_closing_and_goods_that_wont_move(self):
+        self.lua.execute(self.BAGS + "; CT[0].size = 9; CT[6][1].locked = true; NS.Pull(601, 20); fire('BANKFRAME_OPENED')"); self.assertEqual(self.lua.eval("count(0, 5, 601)"), 35)                      # uses the other stacks
+        self.setUp(); self.lua.execute(self.BAGS + "; CT[0].size = 9; NS.Pull(601, 40); ONMOVE = function() fire('BANKFRAME_CLOSED') end; fire('BANKFRAME_OPENED')")
+        self.assertIn("because the bank was closed", self.said()); self.assertEqual(self.lua.eval("count(0, 15, 601)"), 67); self.assertEqual(self.lua.eval("MarketTraderDB.pull.Tester[601]"), 35)
+        self.setUp(); self.lua.execute(self.BAGS + "; STUCK = true; NS.Pull(601, 5); fire('BANKFRAME_OPENED')"); self.assertIn("Nothing was taken out.", self.said()); self.assertFalse(self.lua.eval("CursorHasItem()")); self.assertEqual(self.lua.eval("MOVES"), 0)
+        self.setUp(); self.lua.execute(self.BAGS + "; NS.Pull(601, 5); InCombatLockdown = function() return true end; fire('BANKFRAME_OPENED')"); self.assertEqual(self.lua.eval("MOVES"), 0)
+        self.setUp(); self.lua.execute(self.BAGS + "; MarketTraderDB.autopull = false; NS.Pull(601, 5); fire('BANKFRAME_OPENED')"); self.assertEqual(self.lua.eval("MOVES"), 0)
+        self.lua.execute("NS.Open('main'); click('Bank'); click('Take out now')"); self.assertEqual(self.lua.eval("count(0, 5, 601)"), 20); self.assertIn("Taken out of the bank: 5 Weed.", self.lua.eval("MarketTraderFrame.Bank.note.text"))
+
+    def test_bank_page_picks_amounts(self):
+        self.lua.execute(self.BAGS + "; NS.Open('main'); click('Bank'); P = MarketTraderFrame.Bank; function typed(box, s) box.text = s; box.scripts.OnTextChanged(box, true) end")
+        self.assertEqual(self.lua.eval("PLAIN(P.rows[1].title.text)"), "Weed  x52"); self.assertIn("List now", self.lua.eval("P.rows[1].deal.text")); self.assertIn("Take out 52.", self.lua.eval("P.rows[1].why.text"))
+        self.lua.execute("click('Use suggestions')"); self.assertEqual(dict(self.lua.eval("MarketTraderDB.pull.Tester").items()), {601: 52}); self.assertEqual(self.lua.eval("P.rows[1].box.text"), "52")
+        self.lua.execute("typed(P.rows[1].box, '9')"); self.assertEqual(self.lua.eval("NS.Pulling(601)"), 9); self.lua.execute("typed(P.rows[1].box, '999')"); self.assertEqual(self.lua.eval("NS.Pulling(601)"), 52)
+        self.lua.execute("typed(P.rows[1].box, '9')"); self.assertIn("1 chosen. They need 1 of your 2 free bag slots. They come out when you open the bank.", self.lua.eval("P.note.text")); self.lua.execute("P.rows[1].check.scripts.OnClick()"); self.assertEqual(self.lua.eval("NS.Pulling(601)"), 0)
 
     def test_stock_page(self):
         self.lua.execute("""HOLD = NS.Hold; NS.Hold = function() end; MarketTraderDB.hold = { Alt = 'H|1|Alt|13463:20:Dreamfoil|13463:5:Dreamfoil|99:3:Odd name|', Bob = 'H|1|Bob||||13463:7:Dreamfoil|' }

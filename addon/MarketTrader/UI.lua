@@ -1,10 +1,10 @@
 -- What is inside the windows: the main window (/mkt) and the Sell panel beside the auction house.
 local _, ns = ...
 local win, side, tab, page, sidePage, filter = nil, nil, "Chances", 1, 1, nil
-local ROWS, SELL_ROWS, STOCK_ROWS, SHOP_ROWS = 7, 6, 7, 5                       -- how many fit, worked out from the window's size
+local ROWS, SELL_ROWS, STOCK_ROWS, SHOP_ROWS, TRADE_ROWS, BANK_ROWS = 7, 6, 7, 5, 5, 5                       -- how many fit, worked out from the window's size
 local LABEL = { vendor = "Vendor flip", deal = "Deal", craft = "Craft", route = "Other house", disenchant = "Disenchant", timing = "Day of week", trend = "Rising", gap = "Price gap" }
 local ORDER = { "deal", "craft", "disenchant", "vendor", "route", "timing", "trend", "gap" }
-local PAGES = { "Chances", "Sell", "Auctions", "Stock", "Shopping", "Results", "Export", "Settings" }
+local PAGES = { "Daily", "3 days", "Weekly", "Chances", "Sell", "Auctions", "Bank", "Stock", "Shopping", "Results", "Export", "Settings" }
 local HOURS, TINT = { "2 hours", "8 hours", "24 hours" }, { "8fd0ae", "7fb8ff", "ffd100", "ffb060", "999999" }
 local text, button = ns.Text, ns.Button
 local RECIPES = { { "Recipes I know", "known" }, { "Recipes I can learn", "learn" }, { "Every recipe", "all" } }
@@ -52,7 +52,8 @@ local function listPage(name, check)
             r.title, r.deal, r.why = text(r, "title"), text(r, "small"), text(r, "dim")
             r.title:SetWordWrap(false); r.deal:SetWordWrap(false); r.why:SetMaxLines(2)
             r.check = button(r, "Check", function() check(p, r) end)
-            r.more = button(r, "Cancel", function() p.second(r) end); r.more:Hide()
+            r.more = button(r, p.moreText or "Cancel", function() p.second(r) end); r.more:Hide()
+            if p.typed then r.box = editBox(r, function(words) p.typed(r, words) end) end
         end
         return r
     end
@@ -66,7 +67,7 @@ local function fitList(p, width, height, t)
     if p.head then top = p.head(width, t) end
     for k, b in ipairs({ p.filter, p.recipes }) do at(b, 12 + (k - 1) * 138 * t, 0); b:SetSize(134 * t, 22 * t) end
     if p.head then elseif p.filter and not wide then at(p.note, 14, -27 * t, -12) else at(p.note, p.filter and 14 + 278 * t or 14, -3, -12) end
-    local high = (wide and 48 or 62) * t
+    local high = (wide and 48 or p.tall or 62) * t
     local n = math.max(1, math.floor((height - top - foot) / high))
     for i = 1, n do
         local r = p.row(i)
@@ -76,6 +77,8 @@ local function fitList(p, width, height, t)
         r.title:SetWidth(wide and room / 2 or room); r.deal:SetWidth(wide and room / 2 - 8 or room); r.why:SetWidth(room)
         r.check:ClearAllPoints(); r.check:SetPoint("TOPRIGHT", 0, -2); r.check:SetSize(56 * t, 20 * t)
         r.more:ClearAllPoints(); r.more:SetPoint("TOPRIGHT", 0, -2 - 22 * t); r.more:SetSize(56 * t, 20 * t)
+        r.why:SetMaxLines(not wide and p.tall and 4 or 2)
+        if r.box then r.box:ClearAllPoints(); r.box:SetPoint("TOPRIGHT", -2, -3 - 22 * t); r.box:SetSize(50 * t, 18 * t) end
     end
     for i = n + 1, #p.rows do p.rows[i]:Hide() end
     for k, b in ipairs({ p.prev, p.next }) do b:ClearAllPoints(); b:SetSize(58 * t, 20 * t); b:SetPoint("BOTTOMLEFT", 22 + (k - 1) * 62 * t, 8) end
@@ -170,7 +173,11 @@ end
 local function layoutMain(f)
     local t, w, h = ns.TextScale(), f:GetWidth(), f:GetHeight()
     local per = math.max(2, math.min(#PAGES, math.floor((w - 20) / (74 * t))))
-    if per < #PAGES then per = math.ceil(#PAGES / 2) end                                  -- two even rows when they don't fit on one
+    for lines = 2, 6 do                                                                  -- even rows when they don't fit on one
+        if per == #PAGES then break end
+        per = math.ceil(#PAGES / lines)
+        if (w - 20) / per >= 70 * t then break end
+    end
     local bw, bh = math.min(104 * t, (w - 20 - (per - 1) * 4) / per), 22 * t
     for k, name in ipairs(PAGES) do
         at(f.tabs[name], 10 + (k - 1) % per * (bw + 4), -f.barHeight - 8 - math.floor((k - 1) / per) * (bh + 4)); f.tabs[name]:SetSize(bw, bh)
@@ -178,6 +185,8 @@ local function layoutMain(f)
     local top = f.barHeight + 12 + math.ceil(#PAGES / per) * (bh + 4) + 4
     local high = h - top
     for _, name in ipairs(PAGES) do if f[name] then at(f[name], 0, -top); f[name]:SetPoint("BOTTOMRIGHT") end end
+    at(f.Trades, 0, -top); f.Trades:SetPoint("BOTTOMRIGHT")
+    TRADE_ROWS, BANK_ROWS = fitList(f.Trades, w, high, t), fitList(f.Bank, w, high, t)
     ROWS = fitList(f.Chances, w, high, t); fitList(f.Auctions, w, high, t)
     STOCK_ROWS, SHOP_ROWS = fitList(f.Stock, w, high, t), fitList(f.Shopping, w, high, t)
     at(f.Results.body, 14, -4, -14)
@@ -193,7 +202,7 @@ local function build()
         win.tabs[name] = button(win, name, function()
             if name == "Sell" then return ns.OpenSide() end
             tab, page, said = name, 1, nil
-            if name == "Stock" or name == "Shopping" then pcall(ns.Hold) end
+            if name == "Stock" or name == "Shopping" or name == "Bank" or ns.PERIOD[name] then pcall(ns.Hold) end
             ns.Refresh()
         end)
     end
@@ -234,6 +243,72 @@ local function build()
         C_Timer.After(6, function() if said == "Checking..." then say(p)("No answer. Search for it in the auction house window.") end end)
     end)
     function a.second(r) ns.Cancel(r.row, say(a)) end                                -- straight from the click: the game insists on that
+
+    -- Daily, 3 days and Weekly share one page and one set of filters.
+    local g = listPage("Trades", function(p, r) say(p)("Checking..."); ns.Check(r.row.id, r.row.limit, say(p)) end)
+    g.tall, g.moreText, g.boxes = 88, "Take out", {}
+    g.note:SetMaxLines(3)
+    local F = ns.DB.trade
+    local function price(key, label)
+        local b = editBox(g, function(words)
+            F[key] = ns.ParseMoney(words); page = 1
+            said = words:find("%S") and not F[key] and "Type prices like 50s, 2g or 1g 20s." or nil
+            ns.Refresh()
+        end)
+        b.label = text(g, "small"); b.label:SetText(label); g.boxes[key] = b
+        return b
+    end
+    price("low", "Price"); price("high", "to"); price("each", "Profit each, min"); price("total", "In all, min")
+    g.sort = button(g, "", function() ns.Menu(g.sort, ns.SORTS, F.sort or "profit", function(v) F.sort = v; page = 1; ns.Refresh() end) end)
+    g.clear = button(g, "Clear", function()
+        for key, b in pairs(g.boxes) do F[key] = nil; b:SetText(""); b:ClearFocus() end
+        page, said = 1, nil; ns.Refresh()
+    end)
+    function g.head(w, t)
+        local x = 14
+        for _, o in ipairs({ { "low", 30, 48 }, { "high", 14, 48 }, { "each", 82, 48 } }) do
+            local b = g.boxes[o[1]]
+            at(b.label, x, -5 * t); b:ClearAllPoints(); b:SetPoint("TOPLEFT", x + o[2] * t + 4, 0); b:SetSize(o[3] * t, 20 * t)
+            x = x + (o[2] + o[3] + 6) * t + 4
+        end
+        local b = g.boxes.total
+        at(b.label, 14, -29 * t); b:ClearAllPoints(); b:SetPoint("TOPLEFT", 14 + 56 * t + 4, -24 * t); b:SetSize(48 * t, 20 * t)
+        at(g.sort, 26 + 108 * t, -24 * t); g.sort:SetSize(128 * t, 20 * t)
+        at(g.clear, 32 + 236 * t, -24 * t); g.clear:SetSize(44 * t, 20 * t)
+        at(g.note, 14, -48 * t, -12)
+        return 90 * t
+    end
+    function g.second(r)                                                             -- pick it for the bank, or change your mind
+        local x = r.row
+        if ns.Pulling(x.id) > 0 then ns.Pull(x.id, 0) else ns.Pull(x.id, math.min(x.units, ns.InBank(x.id))) end
+        local _, need, free = ns.PullNeeds()
+        said = ns.Pulling(x.id) > 0 and ("%d %s will come out of your bank when you open it.%s"):format(ns.Pulling(x.id), x.name, need > free and (" |cffffb060You need %d more free bag slots.|r"):format(need - free) or "") or x.name .. " stays in the bank."
+        ns.Refresh()
+    end
+
+    local n = listPage("Bank", function(p, r)
+        ns.Pull(r.row.id, ns.Pulling(r.row.id) > 0 and 0 or r.row.suggest > 0 and r.row.suggest or r.row.bank)
+        said = nil; r.box:ClearFocus(); ns.Refresh()
+    end)
+    function n.typed(r, words)
+        local v = tonumber(words)
+        if v or not words:find("%S") then ns.Pull(r.row.id, v or 0); said = nil; ns.Refresh() end
+    end
+    n.tall = 76
+    n.note:SetMaxLines(3)
+    n.all = button(n, "Use suggestions", function()
+        for _, x in ipairs(ns.BankList()) do if x.state == 1 and x.suggest > 0 then ns.Pull(x.id, x.suggest) end end
+        said = nil; ns.Refresh()
+    end)
+    n.none = button(n, "Clear", function() ns.ClearPulls(); said = nil; ns.Refresh() end)
+    n.go = button(n, "Take out now", function() ns.TakeOut(say(n)) end)
+    n.auto = tickBox(n, "Take them out as soon as I open the bank", function(v) ns.DB.autopull = v; ns.Refresh() end)
+    function n.head(w, t)
+        at(n.all, 12, 0); n.all:SetSize(112 * t, 20 * t); at(n.none, 16 + 112 * t, 0); n.none:SetSize(50 * t, 20 * t); at(n.go, 20 + 162 * t, 0); n.go:SetSize(96 * t, 20 * t)
+        placeTick(n.auto, 12, -23 * t, w - 26, t)
+        at(n.note, 14, -48 * t, -12)
+        return 90 * t
+    end
 
     local k = listPage("Stock", function() end)
     k.find = editBox(k, function() page = 1; ns.Refresh() end)
@@ -527,8 +602,64 @@ local function drawShop()
     p.prev:SetEnabled(page > 1); p.next:SetEnabled(page < last); p.pages:SetText("Page " .. page .. " of " .. last)
 end
 
+local TESTED = { [1] = { 48, 27, 31 }, [3] = { 163, 125, 137 }, [7] = { 90, 82, 84 } }      -- replayed on past prices: calls, sold in time, made a profit
+local function drawTrades(days)
+    local p, F = win.Trades, ns.DB.trade
+    local list, all = ns.Timed(days, F)
+    local last = math.max(1, math.ceil(#list / TRADE_ROWS)); page = math.min(math.max(1, page), last)
+    for key, b in pairs(p.boxes) do if not b:HasFocus() then b:SetText(F[key] and ns.Money(F[key]) or "") end end
+    for _, o in ipairs(ns.SORTS) do if o[2] == (F.sort or "profit") then p.sort:SetText(o[1]) end end
+    local seen = MarketTrader_Data.practice and MarketTrader_Data.practice[days]
+    local real = seen and seen[1] >= 20
+    local s = real and seen or TESTED[days]
+    local span = days == 1 and "a day" or days == 3 and "3 days" or "a week"
+    p.note:SetText(said or not MarketTrader_Data.timed and "Run \"Update prices\" to load these." or #list == 0 and (all > 0 and ("Your filters hide all %d. Press Clear to see them."):format(all) or "Nothing good enough for " .. span .. " right now. Look again after the next update.")
+        or ("Buy now, aim to sell within %s. %s %d of %d sold in time and %d made a profit.%s"):format(span, real and "In practice so far," or "Tested on past prices,", s[2], s[1], s[3], #list < all and (" Showing %d of %d."):format(#list, all) or ""))
+    for i = 1, TRADE_ROWS do
+        local r, x = p.row(i), list[(page - 1) * TRADE_ROWS + i]
+        r.row = x; r:SetShown(x ~= nil)
+        if x then
+            r.title:SetText(("%s  |cffaaaaaax%d|r%s"):format(x.name, x.units, x.falling and "  |cffffb060Falling|r" or ""))
+            r.deal:SetText(("Buy at %s, sell at %s: |cff8fd0ae+%s|r"):format(ns.Money(x.price), ns.Money(x.sell), ns.Money(x.profit)))
+            local bank, held = ns.InBank(x.id), 0
+            for _, h in ipairs(ns.Holders(x.id, true)) do held = held + h[2] end
+            local why = { ("%s each. Pay up to %s. Sold in time %d%% of the times it was this cheap."):format(ns.Money(x.each), ns.Money(x.limit), x.hit), ns.BandText(x.id) or "" }
+            if held > 0 then why[#why + 1] = ("You hold %d%s."):format(held, bank > 0 and ", " .. bank .. " in this bank" or "") end
+            r.why:SetText(table.concat(why, " "))
+            r.more:SetText(ns.Pulling(x.id) > 0 and "Leave" or "Take out"); r.more:SetShown(bank > 0)
+        end
+    end
+    p.prev:SetEnabled(page > 1); p.next:SetEnabled(page < last); p.pages:SetText("Page " .. page .. " of " .. last)
+end
+
+local function drawBank()
+    local p, list = win.Bank, ns.BankList()
+    local last = math.max(1, math.ceil(#list / BANK_ROWS)); page = math.min(math.max(1, page), last)
+    local kinds, need, free = ns.PullNeeds()
+    local good = 0
+    for _, x in ipairs(list) do if x.state == 1 then good = good + 1 end end
+    p.auto:SetChecked(ns.DB.autopull ~= false)
+    p.go:SetEnabled(ns.atBank and kinds > 0 or false)
+    p.note:SetText(said or #list == 0 and "Nothing seen in this character's bank yet. Open it once so the addon can read it."
+        or kinds == 0 and ("%d good to sell now, shown first. Choose how many to take out."):format(good)
+        or need > free and ("|cffffb060Not enough room.|r What you chose needs %d bag %s and you have %d free. Empty %d more, or take out less."):format(need, need == 1 and "slot" or "slots", free, need - free)
+        or ("%d chosen. They need %d of your %d free bag slots.%s"):format(kinds, need, free, ns.DB.autopull ~= false and not ns.atBank and " They come out when you open the bank." or ""))
+    for i = 1, BANK_ROWS do
+        local r, x = p.row(i), list[(page - 1) * BANK_ROWS + i]
+        r.row = x; r:SetShown(x ~= nil)
+        if x then
+            r.title:SetText(("%s  |cffaaaaaax%d|r"):format(x.name, x.bank))
+            r.deal:SetText(x.price and ("|cff%s%s|r%s about %s"):format(TINT[x.state] or "999999", ns.STATE[x.state] or "", x.state == 1 and " at" or ", now", ns.Money(x.price)) or "No market price")
+            r.why:SetText((x.suggest > 0 and x.state == 1 and ("Take out %d. "):format(x.suggest) or "") .. x.why .. " " .. (ns.BandText(x.id) or ""))
+            r.check:SetText(x.take > 0 and "Leave" or "Take")
+            if not r.box:HasFocus() then r.box:SetText(tostring(x.take)) end
+        end
+    end
+    p.prev:SetEnabled(page > 1); p.next:SetEnabled(page < last); p.pages:SetText("Page " .. page .. " of " .. last)
+end
+
 -- True while a page that follows your bags and live prices is on screen.
-function ns.Watching() return win and win:IsShown() and (tab == "Stock" or tab == "Shopping" or tab == "Auctions") or false end
+function ns.Watching() return win and win:IsShown() and (tab == "Stock" or tab == "Shopping" or tab == "Auctions" or tab == "Bank" or ns.PERIOD[tab]) and true or false end
 
 function ns.Refresh()
     ns.ScanButtons()
@@ -537,8 +668,9 @@ function ns.Refresh()
     if not win or not win:IsShown() then return end
     for name, b in pairs(win.tabs) do
         if name == tab then b.face:SetColorTexture(.16, .40, .31, .95) else b.face:SetColorTexture(.24, .25, .27, .95) end
-        if name ~= "Sell" then win[name]:SetShown(name == tab) end
+        if name ~= "Sell" and not ns.PERIOD[name] then win[name]:SetShown(name == tab) end
     end
+    win.Trades:SetShown(ns.PERIOD[tab] ~= nil)
     local D = MarketTrader_Data
     local from, scanned = ns.PricesFrom()
     local mins = math.max(0, math.floor((ns.now() - from) / 60))
@@ -602,6 +734,8 @@ function ns.Refresh()
             end
         end
         a.prev:SetEnabled(page > 1); a.next:SetEnabled(page < last); a.pages:SetText("Page " .. page .. " of " .. last)
+    elseif ns.PERIOD[tab] then pcall(ns.HoldSoon); drawTrades(ns.PERIOD[tab])
+    elseif tab == "Bank" then pcall(ns.HoldSoon); drawBank()
     elseif tab == "Stock" then pcall(ns.HoldSoon); drawStock()
     elseif tab == "Shopping" then pcall(ns.HoldSoon); drawShop()
     elseif tab == "Results" then
@@ -636,6 +770,8 @@ SlashCmdList.MARKETTRADER = function(msg)
     if msg:find("sell") then ns.OpenSide()
     elseif msg:find("setting") then ns.OpenSettings()
     elseif msg:find("shop") or msg:find("stock") then tab, page, said = msg:find("shop") and "Shopping" or "Stock", 1, nil; ns.Open("main")
+    elseif msg:find("bank") or msg:find("daily") or msg:find("day") or msg:find("week") then
+        tab, page, said = msg:find("bank") and "Bank" or msg:find("week") and "Weekly" or msg:find("3") and "3 days" or "Daily", 1, nil; ns.Open("main")
     elseif msg:find("reset") then ns.ResetUI(); ns.Open("main")
     else MarketTrader_Toggle() end
 end

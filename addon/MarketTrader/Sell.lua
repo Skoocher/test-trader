@@ -186,6 +186,8 @@ function ns.SellList()
         r.state, r.why = ns.Advice(d, plan and plan.base or price)
         if plan and plan.wait then r.state, r.why = HOLD, plan.why
         elseif plan and plan.skip > 0 then r.why = r.why .. (" Skips %d cheaper."):format(plan.skip) end
+        local later = r.state == NOW and ns.Later(id, plan and plan.base or price)
+        if later then r.state, r.why = WAIT, later end
         if plan and plan.most and not plan.wait then r.qty = math.min(r.qty, math.max(0, plan.most - listed)) end
         if paid and price > 0 and price < ns.BreakEven(paid) then r.state = HOLD; r.why = ("Below what you paid (%s). "):format(ns.Money(paid)) .. (r.why:find("falling") and "Still falling." or "Wait if you can.")
         elseif r.qty == 0 then r.state = LISTED; r.why = ("%d already listed. Holding %d back."):format(listed, qty)
@@ -259,6 +261,8 @@ function ns.Reprice()
         note = ("The price is %s, below your break-even of %s. Set to break-even; it may be better to wait."):format(ns.Money(s.price), ns.Money(floor)); s.price = floor
     end
     if vendor > 0 and s.price * cut() <= vendor then note = ("A vendor pays %s each, which beats this. Sell it there instead."):format(ns.Money(vendor)) end
+    local later = plan and not plan.wait and ns.Later(s.id, plan.base)
+    if later then state, why = NOW, nil; note = note .. " " .. later .. " You can also type that price, list it and leave it." end
     local period
     s.duration, period = ns.Period(d, s.qty)
     if plan and not plan.wait and (state == WAIT or state == HOLD) then note = note .. " " .. ns.STATE[state] .. ": " .. why end
@@ -269,9 +273,17 @@ function ns.Reprice()
     tell(note, "ready")
 end
 
+-- Goods still in the bank: choose them, so they come out when you open it.
+function ns.Fetch(row)
+    pcall(ns.Hold)
+    local n = ns.Pull(row.id, row.qty > 0 and row.qty or row.have)
+    ns.sale = { note = ("%d %s will come out when you open your bank. Change how many on the Bank page."):format(n, row.name), stage = "idle" }
+    if ns.atBank then ns.TakeOut(tell) else tell(ns.sale.note) end
+end
+
 function ns.Prepare(row)
+    if row.bank then return ns.Fetch(row) end
     if not ns.atAuctionHouse then ns.sale = { note = "Open the auction house first.", stage = "idle" }; return tell(ns.sale.note) end
-    if row.bank then ns.sale = { note = "Take the " .. row.name .. " out of your bank first.", stage = "idle" }; return tell(ns.sale.note) end
     if not ns.Location(row.id) then ns.sale = { note = row.name .. " isn't a stacking good. List it on the game's own Sell tab" .. (row.price > 0 and " at about " .. ns.Money(math.max(row.price, row.paid and ns.BreakEven(row.paid) or 0)) or "") .. ".", stage = "idle" }; return tell(ns.sale.note) end
     ns.sale = { id = row.id, name = row.name, qty = math.max(1, row.qty > 0 and row.qty or math.min(row.have, ns.Batch(row.id))), have = row.have,
         paid = row.paid, price = row.price, guess = row.price, listed = row.listed, duration = 2, stage = "checking" }

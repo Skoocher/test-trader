@@ -328,7 +328,7 @@ function on.ADDON_LOADED(name)
     if name ~= "MarketTrader" then return end
     MarketTraderDB = type(MarketTraderDB) == "table" and MarketTraderDB or {}
     DB = MarketTraderDB
-    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor" }) do DB[k] = DB[k] or {} end
+    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade" }) do DB[k] = DB[k] or {} end
     ns.DB = DB
     ns.SetupUI(); ns.ReadyUI()
 
@@ -399,7 +399,7 @@ function on.UI_SCALE_CHANGED() if DB then ns.ApplyUI() end end
 function on.MAIL_SHOW() ns.Remind() end
 function on.BANKFRAME_OPENED()
     ns.atBank = true
-    C_Timer.After(.5, function() pcall(ns.ScanBank) end)
+    C_Timer.After(.5, function() pcall(ns.ScanBank); pcall(ns.Hold); ns.BankOpened(); ns.Refresh() end)
     ns.Remind()
 end
 function on.BANKFRAME_CLOSED() ns.atBank = false; ns.Snapshot() end

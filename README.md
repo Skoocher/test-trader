@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 17 December 2026, for addon version 1.9.0.
+For WoW Forever, EU PvP Horde. Guide written 17 December 2026, for addon version 1.10.0.
 
 You get two things:
 
@@ -24,6 +24,7 @@ It never buys for you, and it only lists or cancels something when you click the
 |---|---|
 | `market-trader.zip` | The whole project. Keep it zipped. |
 | `hourly.yml` | The hourly job. You paste its text into GitHub in step 6. |
+| `clock.yml` | Starts the hourly job on time. You paste it in step 8. |
 | A Battle.net account | With the Battle.net Authenticator turned on. Blizzard asks for it before giving out API keys. |
 | A GitHub account | Free. You can make one in step 2. |
 | A computer | Use a computer for the setup. The dashboard itself works on your phone too. |
@@ -81,6 +82,13 @@ You should now see both names in the list.
 3. Wait for the green tick, about 5 minutes. If you get a red cross, see **If something goes wrong** below.
 4. Open **Settings > Pages**. Your dashboard's address is at the top. Open it and bookmark it.
 
+### Step 8. Add the clock
+GitHub's own schedule is often hours late, so this keeps time instead.
+1. Open **Settings > Environments** and press **New environment**. Name it exactly `hourly-clock` and press **Configure environment**.
+2. Tick **Wait timer**, type `30`, and press **Save protection rules**.
+3. On the **Code** tab, press **Add file > Create new file**. Name it exactly `.github/workflows/clock.yml`, paste in everything from `clock.yml`, and commit it.
+4. Open **Actions > Hourly clock**, press **Run workflow**, then the green button. It should say **Waiting**. Leave it: after 30 minutes it starts **Update prices** and then itself again.
+
 It now runs by itself, even with your computer off. Expect a few things to be empty on day one. **What to expect** below says when each part fills in.
 
 ## Part 2: install the addon
@@ -121,9 +129,10 @@ Do this on your gaming PC, after the first green tick.
 1. Open the auction house. The Sell panel opens beside it.
 2. Click **Scan** at the top of the window to get live prices. It takes about 10 to 30 seconds.
 3. Click an item, check it, click **Post**.
-4. Open **Chances** in `/mkt` for what to buy or craft, and **Auctions** for what has been undercut.
-5. Going to craft? Open **Shopping**, pick the item and the amount, and buy what it lists.
-6. Empty your mail with this addon on, so your sales are recorded.
+4. Open **Daily**, **3 days** or **Weekly** in `/mkt` for what to buy and resell in that time, **Chances** for other trades and crafts, and **Auctions** for what has been undercut.
+5. Going to the bank? Open **Bank** first and choose what to take out. It moves to your bags when you open the bank.
+6. Going to craft? Open **Shopping**, pick the item and the amount, and buy what it lists.
+7. Empty your mail with this addon on, so your sales are recorded.
 
 **After you play**
 1. Type `/reload` or log out.
@@ -137,6 +146,8 @@ Do this on your gaming PC, after the first green tick.
 | `/mkt` | Open or close the main window |
 | `/mkt sell` | Open the Sell panel |
 | `/mkt shop` | Open the shopping list |
+| `/mkt daily`, `/mkt 3 days`, `/mkt weekly` | Open the trades for that time |
+| `/mkt bank` | Choose what to take out of the bank |
 | `/mkt stock` | Open the list of who holds what |
 | `/mkt settings` | Change size, text, opacity and more |
 | `/mkt reset` | Bring back a lost window and reset the settings. Your trades are kept. |
@@ -165,6 +176,44 @@ It doesn't update how fast things sell, usual prices or best hours. Those come f
 
 Your scan is used until you load a newer price file with **Update prices.bat**. Click **Stop** to cancel. If you search for something while it runs, it stops and changes nothing. You can scan once a minute. A chime plays when it finishes; you can turn that off in Settings. It won't scan at a neutral auction house, because those prices would mix with your own.
 
+## Daily, 3 days and Weekly
+
+These tabs are in the game and on the dashboard. Each one lists things to buy now that should sell within that time.
+
+For every item it looks back over the last four weeks at each hour when the price was about as low as it is now. It then counts how often enough of them sold at the asking price in time. Something is only listed if that happened often, on at least three different days. Odds that rest on little evidence are marked down first.
+
+| Shown | What it means |
+|---|---|
+| **Buy at, up to** | What each one costs now, and the most it's worth paying |
+| **Sell at** | The price to list it at. Type this in the Sell panel; it may be above today's cheapest. |
+| **How many** | What one seller can expect to sell in that time: at most 5% of all sales, and about 50g |
+| **Profit each, in all** | After the 5% cut and the deposits you can expect to lose |
+| **Sells well from, to** | Where most sales happened in the last two weeks: 15% sold below the first price and 15% above the second. It also shows how many sell in a day at each. |
+| **Sold in time** | How often that worked from a price this low |
+| **Falling** | The price has dropped over the last three days. More risk. |
+
+**Filters.** Set the lowest and highest price of one, the least profit each and the least profit in all. Type prices like `50s` or `2g`. They apply to all three tabs.
+
+**How likely is it?** In a replay of 17 days up to 17 December 2026, without looking ahead:
+
+| Tab | Sold in time | Made a profit | Return on gold spent |
+|---|---|---|---|
+| Daily | 27 of 48 | 31 of 48 | 3% |
+| 3 days | 125 of 163 | 137 of 163 | 5% |
+| Weekly | 82 of 90 | 84 of 90 | 12% |
+
+The history doesn't say how many were for sale at each price, so those figures are partly a guess, and the weekly ones cover little more than a week of starting points. The tracker now follows every call as practice. Once 20 have finished, each tab shows its own results instead. New items need 10 days of history before they can appear.
+
+## Taking goods out of the bank
+
+1. Open **Bank** in `/mkt`, anywhere. It lists what this character's bank and the shared bank hold, with the goods to sell now first.
+2. Press **Take**, type an amount, or press **Use suggestions**. You can also press **Take out** on the trade tabs, or click a bank item in the Sell panel.
+3. Open your bank. What you chose moves to your bags by itself.
+
+It tells you how many bag slots you need and warns you if you don't have enough. If your bags fill up, it takes what fits and keeps the rest chosen. Herb, ore and other special bags don't count as free space. Untick **Take them out as soon as I open the bank** to press **Take out now** yourself instead.
+
+It can only show a bank you have opened with the addon on.
+
 ## Listing in batches (the Sell panel)
 
 The panel opens beside the auction house by itself. You can also type `/mkt sell`. To open it by hand instead, untick **Open the Sell panel with the auction house** in Settings.
@@ -175,7 +224,7 @@ The panel opens beside the auction house by itself. You can also type `/mkt sell
 
 What the labels mean:
 - **List now**: the price is around or above its usual level, and no better hour is coming up soon.
-- **Wait**: the price is usually at least 5% higher later in the day. It tells you the hour, in UK time. If an item is too new to have its own pattern, it uses how the whole market moves and says so.
+- **Wait**: the price is usually at least 5% higher later in the day, or the trade tabs expect a clearly better price within a week. It tells you the hour, in UK time. If an item is too new to have its own pattern, it uses how the whole market moves and says so.
 - **Hold**: the price is 10% or more under its usual level, or below what you paid. It warns you if the price is still falling, because holding can then cost you more.
 - **In your bank**: a good time to sell, so take it out. Goods in the bank stay hidden until then.
 - **Listed**: your batch is already up.
@@ -335,7 +384,7 @@ The tracker loads older price history for everything it follows, up to 28 days b
 ## Where prices come from
 
 - **Blizzard**: every price from the hour you start.
-- **auctionhouse.tk.gg**: the history from before that. It reads the same Blizzard data. The tracker checks its prices against Blizzard's and ignores it if they don't match. Set `starter_history` to `false` in `config.json` to turn it off.
+- **auctionhouse.tk.gg**: the history from before that, and any hours your tracker missed since. It reads the same Blizzard data. The tracker checks its prices against Blizzard's and ignores it if they don't match. Set `starter_history` to `false` in `config.json` to turn it off.
 - **Umbral Market**: once a day, daily prices for every item, and roughly how many sell in a day. Both only fill in where the tracker can't judge for itself yet.
 - **AH Ledger**: its live price and last 7 days appear on each item's page as a second opinion. Its terms don't allow saving its data, so nothing is stored and it isn't used in the calculations.
 
@@ -366,6 +415,7 @@ Open `config.json` on GitHub and press the pencil. Prices are in copper: 1 silve
 - `max_other_goods`: how many other goods to follow on top.
 - `deal_discount_percent`, `min_trade_margin_percent`: how picky to be.
 - `min_chance_profit_copper`: chances worth less than this in total are left out. 5000 is 50 silver.
+- `min_timed_profit_copper`, `max_timed_spend_copper`: the least profit and the most to spend on one item in the Daily, 3 days and Weekly tabs. 3000 and 500000 are 30 silver and 50 gold. Add these lines yourself if you want to change them.
 - `crafting`: `"all"`, or a list such as `["alchemy", "tailoring"]`. A shorter list makes the dashboard quicker.
 - `item_ids`: add this if an item can't be found, for example `"item_ids": {"Death Lotus": 123456},`
 - `house_id`: 110 Alliance, 113 Horde, 116 Blackwater (all PvP).
@@ -386,7 +436,8 @@ Open `config.json` on GitHub and press the pencil. Prices are in copper: 1 silve
 | "Publish the dashboard" is red | Redo step 4, then press **Run workflow** again. |
 | **Update prices** isn't in the list | The file name in step 6 is wrong. It must be `.github/workflows/hourly.yml`. |
 | "Blizzard is unavailable" | Nothing is broken. It tries again by itself. |
-| The last update was hours ago | GitHub can run late. Press **Run workflow**. |
+| The last update was hours ago | Open **Hourly clock**. One run should say **Waiting**. If none does, press **Run workflow** there. |
+| "The hourly-clock environment needs a wait timer" | Redo step 8, parts 1 and 2, then run **Hourly clock** again. |
 
 **On the dashboard**
 - **The page isn't found**: wait a few minutes after the first green tick, then reload.

@@ -40,6 +40,11 @@ class Movement(unittest.TestCase):
     def test_part_of_stack_bought(self):
         self.assertEqual(movement.compare({"1": [1, 100, 20, "SHORT"]}, {"1": [1, 100, 5, "SHORT"]}, H)[1]["sold"], 15)
 
+    def test_a_long_gap_is_unknown_not_zero(self):
+        self.assertIsNone(movement.compare(many(0, 20, 100, "LONG"), {}, 2 * H + 1)); self.assertEqual(movement.compare(many(0, 20, 100, "LONG"), {}, H + 600)[1]["sold"], 20)
+        s = Store("/nonexistent"); s.state["ts"] = 9 * H; s.items = {1: dict(id=1, d=[], h=[[k * H, 1, 1, 1, 5, 1, 0, 0, 0, 0] for k in (4, 5, 7, 8)])}
+        s.trim(); self.assertEqual([r[6] for r in s.items[1]["h"]], [0, 0, None, 0])                       # false zeros saved by an older version are cleared
+
     def test_could_have_expired(self):
         self.assertEqual(movement.compare(many(0, 2, 100, "SHORT"), {}, H)[1]["expired"], 2)
 
@@ -173,6 +178,26 @@ class Seed(unittest.TestCase):
         self.assertEqual((d["typical"], d["signal"]), (100, "High demand"))                             # useful from the first run
         self.assertEqual(analysis.best_hours(h, self.NOW, "Europe/London")["days"] >= 27, True)
         calls = []; self.run_(s, cat, calls.append, p); self.assertEqual(calls, [])                      # never asked twice
+
+    def test_fills_hours_we_missed_and_sales_we_could_not_judge(self):
+        s, cat = self.setup(); own = lambda k, sold: [self.NOW - k * H, 70, 70, 70, 5, 1, sold, sold, sold, sold]
+        s.items[1]["h"] = [own(6, 9), own(5, 9), own(1, None), own(0, 9)]                               # missed 4, 3 and 2 hours ago, so the sales 1 hour ago are unknown
+        p = dict(done=[1]); calls = []
+        def fetch(i): calls.append(i); return self.answer()
+        self.run_(s, cat, fetch, p); h = s.items[1]["h"]
+        self.assertEqual([(round((self.NOW - r[0]) / H), r[1], r[6]) for r in h[-8:]], [(7, 100, 2), (6, 70, 9), (5, 70, 9), (4, 100, 2), (3, 100, 2), (2, 100, 2), (1, 70, 2), (0, 70, 9)])
+        s.trim(); self.assertEqual([r[6] for r in s.items[1]["h"][-8:]], [2, 9, 9, 2, 2, 2, 2, 9])
+        self.run_(s, cat, fetch, p); self.assertEqual(calls, [1])                                       # whole again, so not asked twice
+        # One missed hour isn't worth another request. Three are, but only after the last time it was asked.
+        add = lambda k: s.items[1]["h"].append([self.NOW + k * H, 70, 70, 70, 5, 1, 9, 9, 9, 9])
+        add(2); s.state["ts"] = self.NOW + 2 * H; self.run_(s, cat, fetch, p); self.assertEqual(calls, [1])
+        add(5); s.state["ts"] = self.NOW + 5 * H; self.run_(s, cat, fetch, p); self.assertEqual(calls, [1, 1])
+        self.run_(s, cat, fetch, p); self.assertEqual(calls, [1, 1])                                    # even though the gap is still there
+
+    def test_new_items_come_before_gaps(self):
+        s, cat = self.setup(3); p = dict(done=[1]); s.items[1]["h"].insert(0, [self.NOW - 9 * H, 1, 1, 1, 1, 1, 0, 0, 0, 0]); calls = []
+        def fetch(i): calls.append(i); return self.answer()
+        self.run_(s, cat, fetch, p); self.assertEqual((sorted(calls[:2]), calls[2:]), ([2, 3], [1]))
 
     def test_wrong_house_units_or_layout_changes_nothing(self):
         for fetch, why in ((lambda i: self.answer(house=110), "different auction house"), (lambda i: {"x": 1}, "unexpected layout"), (lambda i: self.answer(price=10000), "don't match")):
@@ -489,6 +514,53 @@ class Daily(unittest.TestCase):
         d = analysis.describe(one, self.NOW); self.assertEqual((d["typical"], d["rate"]), (None, None))
         own = [[self.NOW - k * H, 900, 900, 900, 5, 1, 2, 2, 0, 0] for k in range(30, -1, -1)]
         d = analysis.describe(own, self.NOW, daily, 40); self.assertEqual((d["typical"], d["rate"]), (900, 48))                                       # ours wins
+
+
+class Timed(unittest.TestCase):
+    """The Daily, 3 days and Weekly trades."""
+    NOW = 1797379200
+    CAT = dict(vendor={}, sells={1: 0})
+    def rows(self, price=lambda k: 1000, sold=lambda k: 40, days=28):
+        return [[self.NOW - k * H, price(k), price(k), price(k), 500, 9, sold(k), 5, 0, 0] for k in range(days * 24, -1, -1)]
+    def look(self, rows, levels=((800, 1000),), **cfg):
+        from tracker import timed
+        return timed.find(self.CAT, {1: {}}, {1: list(levels)}, timed.ready({1: rows}, self.NOW), self.NOW, {**CFG, **cfg})
+    # Every day it dips to 8s for six hours and is 12s otherwise, and it dips now.
+    dip = staticmethod(lambda k: 800 if k % 24 < 6 else 1200)
+
+    def test_finds_a_price_that_usually_comes_back(self):
+        calls = self.look(self.rows(self.dip)); self.assertEqual({c["days"] for c in calls}, {1, 3, 7})
+        c = calls[0]; self.assertEqual((c["sell"], c["cost"], c["hit"], c["falling"]), (1199, 800, 100, False))
+        self.assertEqual(c["profit"], round((1199 * .95 - 800) * c["units"])); self.assertLessEqual(c["units"], 960 * .05)             # 40 an hour, and no more than a twentieth of a day
+        week = next(x for x in calls if x["days"] == 7); self.assertGreater(week["units"], c["units"])
+
+    def test_no_call_without_good_evidence(self):
+        self.assertEqual(self.look(self.rows()), [])                                                                              # a flat price has nothing in it
+        self.assertEqual(self.look(self.rows(self.dip, days=9)), [])                                                              # too new
+        self.assertEqual(self.look(self.rows(lambda k: 800 if k < 30 else 1200)), [])                                             # never been this cheap before
+        self.assertEqual(self.look(self.rows(self.dip, sold=lambda k: 0)), [])                                                    # nothing sells
+        self.assertEqual(self.look(self.rows(self.dip, sold=lambda k: 400 if k % 24 < 6 else 0)), [])                             # sells only while it is cheap
+        self.assertEqual(self.look(self.rows(self.dip), min_timed_profit_copper=10 ** 9), [])
+        half = self.look(self.rows(lambda k: 800 if k % 24 < 6 or (k // 24) % 2 else 1200, sold=lambda k: 40 if (k // 24) % 2 == 0 else 1)); self.assertFalse([c for c in half if c["days"] == 1])
+
+    def test_stops_at_the_price_limit_and_the_most_to_spend(self):
+        c = self.look(self.rows(self.dip), levels=[(800, 10), (1190, 5000)])[0]; self.assertEqual((c["units"], c["cost"]), (10, 800)); self.assertLess(c["buy"], 1190)
+        for c in self.look(self.rows(self.dip), max_timed_spend_copper=16000): self.assertLessEqual(c["cost"] * c["units"], 16000)
+
+    def test_band_is_where_most_of_it_sells(self):
+        from tracker import timed
+        past = timed.Past(self.rows(lambda k: 100 if k % 100 < 20 else 500 if k % 100 < 70 else 900, sold=lambda k: 10), self.NOW)
+        lo, hi, n, top = timed.band(past); self.assertEqual((lo, hi), (100, 900)); self.assertAlmostEqual(n, 240, 0); self.assertTrue(50 < top < 90)
+        self.assertIsNone(timed.band(timed.Past(self.rows(days=3), self.NOW)))
+
+    def test_practice_scores(self):
+        from tracker import timed
+        rows = self.rows(self.dip); call = dict(days=1, id=1, cost=800, sell=1199, units=50); t0 = self.NOW - 30 * H
+        rec = {}; timed.score(rec, [call], {1: [r for r in rows if r[0] <= t0]}, t0, self.CAT, CFG); self.assertEqual(len(rec["timed"]["open"]), 1)
+        out = timed.score(rec, [call], {1: rows}, self.NOW, self.CAT, CFG); self.assertEqual((out[1]["n"], out[1]["sold"], out[1]["won"]), (1, 1, 1)); self.assertAlmostEqual(out[1]["ret"], (1199 * .95 / 800 - 1) * 100, 0)
+        rec = {}; flat = self.rows(lambda k: 700); timed.score(rec, [call], {1: [r for r in flat if r[0] <= t0]}, t0, self.CAT, CFG)
+        out = timed.score(rec, [], {1: flat}, self.NOW, self.CAT, CFG); self.assertEqual((out[1]["sold"], out[1]["won"]), (0, 0)); self.assertLess(out[1]["ret"], -15)
+        rec["timed"]["done"][0]["ts"] -= 40 * 86400; timed.score(rec, [], {}, self.NOW, self.CAT, CFG); self.assertEqual(rec["timed"]["done"], [])
 
 
 if __name__ == "__main__": unittest.main()

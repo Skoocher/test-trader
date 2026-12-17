@@ -94,7 +94,11 @@ def data_lua(s, ver=""):
         extra, r = "", made.get(c["id"]) if c["strat"] in ("craft", "disenchant") else None
         if r: extra = ",{" + ",".join(f"[{p['id']}]={num(p['cost'])}" for p in r["parts"]) + "}" + (f",{r['main']}" if c["strat"] == "disenchant" else ",0") + f",{quote(c.get('prof', 'alchemy'))}" + f",{num((r.get('learn') or {}).get('skill'))},{quote(where(r.get('learn')))}"
         lines.append(f"{{{quote(c['strat'])},{c['id']},{c['buy']},{c['sell']},{c['units']},{c['profit']},{quote(c['why'])},{quote(c['risk'])}{extra}}},")
-    lines += ["},", "book={"]                                  # cheapest price levels: price, units, price, units...
+    lines += ["},", "timed={"]                                 # days, item, most to pay, about what each costs, asking price, how many, sold in time out of 100 past times, falling
+    for c in s.get("timed", []): lines.append(f"{{{c['days']},{c['id']},{c['buy']},{c['cost']},{c['sell']},{c['units']},{c['hit']},{int(c['falling'])}}},")
+    lines += ["},", "practice={" + ",".join(f"[{d}]={{{p['n']},{p['sold']},{p['won']},{num(p['ret'])}}}" for d, p in s.get("practice", {}).items()) + "},",
+              "band={" + ",".join(f"[{i['id']}]={{{','.join(f'{v:g}' for v in i['band'])}}}" for i in s["items"] if i.get("band")) + "},"]   # sells well from, to, how many a day, how many a day at the top
+    lines += ["book={"]                                  # cheapest price levels: price, units, price, units...
     for i, levels in s.get("books", {}).items():
         if levels: lines.append(f"[{i}]={{{','.join(f'{p},{q}' for p, q in levels)}}},")
     lines += ["},", "recipes={"]                                # makes, how many, profession, skill, has a cooldown, {ingredient, how many, ...}

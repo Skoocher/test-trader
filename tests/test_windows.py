@@ -53,18 +53,23 @@ class Windows(unittest.TestCase):
 
     def test_nothing_overlaps_at_any_size(self):
         self.at_ah(); self.lua.execute("NS.OpenSide(); NS.Open('main'); MarketTraderDB.shop = { id = 13470, n = 20 }; MarketTraderDB.owned.Tester = { '13463:60:999999,13464:5:1', 0, T }")
+        self.lua.execute("""MarketTrader_Data.timed, MarketTrader_Data.band, MarketTrader_Data.book, NS.Hold = {}, {}, {}, function() end
+            for i = 1, 14 do local id = 13463 + i; MarketTrader_Data.band[id] = { 1200000, 1500000, 12345, 1234 }; MarketTrader_Data.book[id] = { 900000, 900 }; for _, d in ipairs({ 1, 3, 7 }) do MarketTrader_Data.timed[#MarketTrader_Data.timed + 1] = { d, id, 1300000, 900000, 1499999, 120, 88, 1 } end end
+            MONEY = 10 ^ 12; local t = {}; for i = 1, 14 do t[i] = (13463 + i) .. ':12345:A rather long name of goods' end; MarketTraderDB.hold = { Tester = 'H|1|Tester|' .. t[1] .. '|' .. table.concat(t, ',') .. '|||' }; MarketTraderDB.pull = { Tester = { [13464] = 9000 } }; MarketTraderDB.trade.low = 120000""")
         self.lua.execute("NS.Prepare(NS.SellList()[1]); fire('COMMODITY_SEARCH_RESULTS_UPDATED', NS.sale.id)"); self.assertEqual(self.ev("NS.sale.stage"), "ready")
         bad = []
         for text, (w, h), scale in itertools.product((80, 100, 125, 150), ((340, 390), (500, 420), (640, 540), (1000, 700)), (60, 100)):
             self.lua.execute(f"local u = MarketTraderDB.ui; u.text, u.main.w, u.main.h, u.main.scale, u.sell.w, u.sell.h = {text}, {w}, {h}, {scale}, {min(w, 600)}, {h}; NS.ApplyUI()")
-            for page in ("Chances", "Auctions", "Stock", "Shopping", "Results", "Export", "Settings"):
+            for page in ("Daily", "3 days", "Weekly", "Bank", "Chances", "Auctions", "Stock", "Shopping", "Results", "Export", "Settings"):
                 self.lua.execute(f"pcall(click, '{page}')")
-                self.assertTrue(self.ev(f"MarketTraderFrame.{page}:IsVisible()"))
+                self.assertTrue(self.ev(f"MarketTraderFrame.{'Trades' if page in ('Daily', '3 days', 'Weekly') else page}:IsVisible()"))
                 p = self.ev("problems(MarketTraderFrame)")
                 if p: bad.append((text, w, h, scale, page, p))
             p = self.ev("problems(MarketTraderSideFrame)")
             if p: bad.append((text, w, h, "sell", p))
         self.assertEqual(bad, [], "\n".join(map(str, bad[:12])))
+        self.lua.execute("click('Weekly')"); self.assertTrue(self.ev("MarketTraderFrame.Trades.rows[1]:IsVisible() and MarketTraderFrame.Trades.rows[1].more:IsVisible()"))   # the check above had something to look at
+        self.lua.execute("click('Settings')")
         self.lua.execute("MarketTraderFrame.Settings.reset:ClearAllPoints(); MarketTraderFrame.Settings.reset:SetPoint('TOPLEFT', 4, -10)")
         self.assertIn("overlap", self.ev("problems(MarketTraderFrame)"))                            # the check itself works
 

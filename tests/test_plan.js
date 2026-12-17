@@ -86,4 +86,9 @@ const who=[{name:'A',profs:{tailoring:260},known:{tailoring:new Set([7])}},{name
 A.deepEqual(Q.recipeState(cr(7,300),who),{is:'known',who:'A'});A.deepEqual(Q.recipeState(cr(8,250),who),{is:'learn',who:'A'});A.deepEqual(Q.recipeState(cr(8,300),who),{is:'unread',who:'B'});
 A.deepEqual(Q.recipeState(cr(8,300),who,'A'),{is:'skill',who:'A',rank:260});A.equal(Q.recipeState({prof:'cooking',product:1},who).is,'none');
 A.deepEqual([...Q.recipeFrom({learn:{from:'Drop',auction:5}},'Vendor: X. Faction: Thorium Brotherhood')],['Vendor','Reputation','Auction house']);A.deepEqual([...Q.recipeFrom({learn:{from:'Drop'}},'')],['Drop']);A.deepEqual([...Q.recipeFrom({},'')],['Unknown']);
+// The Daily, 3 days and Weekly filters.
+const tm=fs.readFileSync(path.join(__dirname,'../web/index.html'),'utf8').split('/*TIMED*/')[1].split('/*ENDTIMED*/')[0],M=new Function(tm+';return {readMoney,timedList}')();
+for(const [t,v] of [['50s',5000],['2g',20000],['1g 20s',12000],['1.5g',15000],['7c',7],['',null],['lots',null],['5',null],['0s',null]])A.equal(M.readMoney(t),v,t);
+const tl=[{days:1,id:1,cost:100,each:50,profit:500,hit:90},{days:1,id:2,cost:9000,each:900,profit:900,hit:80},{days:3,id:3,cost:100,each:50,profit:500,hit:99}],ids=(d,f)=>M.timedList(tl,d,f).map(c=>c.id).join();
+A.equal(ids(1,{}),'2,1');A.equal(ids(3,{}),'3');A.equal(ids(1,{low:200}),'2');A.equal(ids(1,{high:200}),'1');A.equal(ids(1,{each:100}),'2');A.equal(ids(1,{total:501}),'2');A.equal(ids(1,{sort:'price'}),'1,2');A.equal(ids(1,{sort:'hit',low:null}),'1,2');
 console.log('plan, gold, gear and timing ok');

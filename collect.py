@@ -1,6 +1,6 @@
 """Runs every hour: read the auction house, compare with last time, score the strategies, refresh the dashboard and addon."""
 import json, os, shutil, sys
-from tracker import addon, analysis, catalog, daily, gear, movement, seed, strategies
+from tracker import addon, analysis, catalog, daily, gear, movement, seed, strategies, timed
 from tracker.blizzard import ApiError, Blizzard
 from tracker.store import Store, read, write
 
@@ -19,7 +19,8 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 # Used when config.json is from an older version and lacks a setting.
 DEFAULTS = dict(max_other_goods=500, deal_discount_percent=15, min_trade_margin_percent=10, deposit_percent_of_vendor_price=20,
                 failed_posts_per_sale=.6, compare_with_house_id=116, compare_with_house_name="Blackwater",
-                always_follow=["Ironweb Spider Silk"], ah_ledger_market="forever.pvp.horde.eu", follow_all_materials=True, starter_history=True, min_chance_profit_copper=5000, crafting="all")
+                always_follow=["Ironweb Spider Silk"], ah_ledger_market="forever.pvp.horde.eu", follow_all_materials=True, starter_history=True, min_chance_profit_copper=5000, crafting="all",
+                min_timed_profit_copper=3000, min_timed_margin_percent=5, max_timed_spend_copper=500000)
 
 
 def config():
@@ -41,14 +42,17 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None):
     crafts = analysis.crafting(cat, books, info, cfg)
     chances = strategies.find(cat, info, books, histories, crafts, other, now, cfg)
     score = strategies.score(record, chances, histories, now, cat, cfg)
+    pasts = timed.ready(histories, now)
+    calls = timed.find(cat, info, books, pasts, now, cfg)
+    practice = timed.score(record, calls, histories, now, cat, cfg)
     first = min((h["h"][0][0] for h in store.items.values() if h["h"]), default=now)
     return dict(updated=now, house=cfg["house_name"], ledger=cfg["ah_ledger_market"], tz=cfg["timezone"], cut=cfg["auction_house_cut_percent"], demo=demo,
                 first=first, source=cat["source"], missing=cat["missing"], batch=cfg["crafts_per_batch"], other=cfg["compare_with_house_name"] if other else None,
                 names={i: d["name"] for i, d in cat["items"].items()}, filled=any(h["d"] for h in store.items.values()),
                 items=[dict(id=i, name=cat["items"][i]["name"], cat=cat["items"][i]["cat"], vendor=cat["vendor"].get(i), timing=hours[i],
-                            fee=round(analysis.fee(i, cat, cfg), 1), **d) for i, d in info.items()],
+                            fee=round(analysis.fee(i, cat, cfg), 1), band=timed.band(pasts[i]), **d) for i, d in info.items()],
                 books={i: ladder(books.get(i, ()), 8) for i in info},
-                chances=chances, score=score, crafts=crafts, depth=analysis.depth(cat, books, chances, crafts), vendor=cat["vendor"],
+                chances=chances, score=score, timed=calls, practice=practice, crafts=crafts, depth=analysis.depth(cat, books, chances, crafts), vendor=cat["vendor"],
                 recipes=[[r["product"], r["qty"], r["reagents"]] for r in cat["recipes"]],
                 makes=[[r["product"], r["qty"], r.get("prof", "alchemy"), (r.get("learn") or {}).get("skill") or 0, int(r["transmute"]), r["reagents"]] for r in cat["recipes"]], professions=cfg["professions"], market=market,
                 rules=dict(deal=cfg["deal_discount_percent"], margin=cfg["min_trade_margin_percent"], least=cfg["min_chance_profit_copper"],
@@ -93,6 +97,7 @@ def main(folder="site"):
     record = read(os.path.join(data, "record.json"), {})
     store.add(ts, cur, cat)
     began = read(os.path.join(data, "seed.json"), {})
+    store.trim()                                              # clears sales judged over too long a gap, so they can be filled in
     seed.run(store, cat, cfg, began)
     bulk = began.setdefault("daily", {})
     if cfg["use_umbral_market_for_names_and_recipes"]: daily.run(store, cat, cfg, bulk)

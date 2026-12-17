@@ -73,6 +73,8 @@ class Store:
         edge = self.state["ts"] - KEEP
         for h in self.items.values():
             h["h"] = [r for r in h["h"] if r[T] >= edge]
+            for a, b in zip(h["h"], h["h"][1:]):                         # older versions also judged gaps that were too long
+                if b[T] - a[T] > movement.MAX_GAP: b[6:10] = [None] * 4
             start = h["h"][0][T] if h["h"] else self.state["ts"]
             h["d"] = [r for r in h["d"] if edge <= r[T] and r[T] + DAY <= start]
 
