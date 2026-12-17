@@ -1,0 +1,220 @@
+"""Turns the hourly history into labels, buying ideas, timing and crafting profit.
+
+Hourly row: [time, cheapest, low, median, units, listings, sold, added, cancelled, expired]
+sold/added/cancelled/expired are null when the gap between snapshots was too long to judge.
+"""
+from collections import defaultdict
+from datetime import datetime
+from functools import lru_cache
+from statistics import mean, median
+from zoneinfo import ZoneInfo
+from . import disenchant
+
+T, MIN, LOW, MED, QTY, N, SOLD, ADDED, CANC, EXP = range(10)
+HOUR, DAY = 3600, 86400
+PATTERN_DAYS = 14
+
+
+@lru_cache(200000)
+def local(ts, tz):
+    """(date, weekday with Monday = 0, hour) in your time zone."""
+    t = datetime.fromtimestamp(ts, ZoneInfo(tz))
+    return t.date(), t.weekday(), t.hour
+
+
+def day_of(ts, tz): return local(ts, tz)[0]
+
+
+def recent(rows, now, seconds):
+    return [r for r in rows if r[T] > now - seconds]
+
+
+def describe(rows, now):
+    """Everything known about one item right now, with a label and the reason for it."""
+    last = rows[-1]
+    live = last if last[T] == now and last[QTY] else None
+    day = [r for r in recent(rows, now, DAY) if r[SOLD] is not None]
+    hours = len(day)
+    sold, added = sum(r[SOLD] for r in day), sum(r[ADDED] for r in day)
+    week = [r[LOW] for r in recent(rows, now, 7 * DAY) if r[QTY]]
+    before = [r for r in rows if abs(r[T] - (now - DAY)) <= 2 * HOUR and r[QTY]]
+    d = dict(min=live[MIN] if live else None, low=live[LOW] if live else None, med=live[MED] if live else None,
+             qty=live[QTY] if live else 0, n=live[N] if live else 0, sold24=sold, added24=added, hours=hours,
+             typical=round(median(week)) if len(week) >= 24 else None, change24=None, stock_hours=None,
+             change72=None, sold_before=None, sold7=None)
+    long = [r[SOLD] for r in recent(rows, now, 7 * DAY) if r[SOLD] is not None]
+    if len(long) >= 48: d["sold7"] = round(sum(long) / len(long) * 168, 1)
+    old = [r[LOW] for r in rows if now - 84 * HOUR <= r[T] <= now - 60 * HOUR and r[QTY]]
+    if live and len(old) >= 12: d["change72"] = round((live[LOW] / median(old) - 1) * 100, 1)
+    past = [r[SOLD] for r in rows if now - 3 * DAY < r[T] <= now - DAY and r[SOLD] is not None]
+    if len(past) >= 24: d["sold_before"] = round(sum(past) / len(past) * 24, 1)
+    if live and before:
+        d["change24"] = round((live[LOW] / min(before, key=lambda r: abs(r[T] - (now - DAY)))[LOW] - 1) * 100, 1)
+    if hours < 12:
+        return {**d, "signal": "Not enough data", "why": f"{hours} of the 12 hours needed have been compared so far."}
+    if sold: d["stock_hours"] = round(d["qty"] / (sold / hours), 1)
+    if not live:
+        why = f"None listed now; about {sold:,} sold in the last day." if sold else "None listed and no sales seen in the last day."
+        return {**d, "signal": "High demand" if sold else "Not enough data", "why": why}
+    stock, up = d["stock_hours"], (d["change24"] or 0) >= 15
+    if not sold:
+        why = "Nothing seems to have sold in the last day" + (
+            f", although the price is up {d['change24']:.0f}%. That may just be sellers trying a higher price." if up else ".")
+        return {**d, "signal": "Surplus", "why": why}
+    rate = f"About {sold:,} sold in the last day with {d['qty']:,} listed, so roughly {human(stock)} of stock."
+    if stock <= 12 or (up and sold >= .5 * d["qty"]):
+        return {**d, "signal": "High demand", "why": rate + (f" Price is up {d['change24']:.0f}%." if up else "")}
+    return {**d, "signal": "Moving" if stock <= 72 else "Surplus", "why": rate}
+
+
+def human(h):
+    return f"{h:.0f} hours" if h < 48 else f"{h / 24:.0f} days"
+
+
+def best_hours(rows, now, tz):
+    """Cheapest and dearest hour of the day, comparing each hour with that same day's middle price."""
+    days = defaultdict(list)
+    for r in recent(rows, now, 60 * DAY):
+        if r[QTY]:
+            date, _, hour = local(r[T], tz)
+            days[date].append((hour, r[LOW]))
+    days = {d: v for d, v in days.items() if len(v) >= 18}
+    if len(days) < PATTERN_DAYS:
+        return dict(days=len(days))
+    by = defaultdict(list)
+    for v in days.values():
+        mid = median(p for _, p in v)
+        for h, p in v: by[h].append(p / mid)
+    avg = {h: mean(v) for h, v in by.items() if len(v) >= PATTERN_DAYS / 2}
+    if not avg: return dict(days=len(days))
+    buy, sell = min(avg, key=avg.get), max(avg, key=avg.get)
+    out = dict(days=len(days), swing=round((avg[sell] / avg[buy] - 1) * 100, 1))
+    if out["swing"] >= 3: out.update(buy=buy, sell=sell, curve=[round(avg.get(h, 1) * 1000) for h in range(24)])
+    return out
+
+
+def buy_total(levels, n):
+    """What it really costs to buy n units, working up from the cheapest listing. None if there aren't enough."""
+    total = 0
+    for price, qty in levels or []:
+        take = min(qty, n); total += take * price; n -= take
+        if n <= 0: return total
+    return None
+
+
+def cost_of(item, n, books, vendor, by_product, seen=()):
+    """Cheapest way to get n units: vendor, auction house, or crafting it. Returns (cost, how)."""
+    options = []
+    if item in vendor: options.append((vendor[item] * n, "vendor"))
+    ah = buy_total(books.get(item), n)
+    if ah is not None: options.append((ah, "buy"))
+    if item not in seen and len(seen) < 3:
+        for r in by_product.get(item, []):
+            if r["transmute"]: continue          # cooldowns: can't be relied on as a step
+            crafts = -(-n // r["qty"])
+            parts = [cost_of(i, q * crafts, books, vendor, by_product, (*seen, item)) for i, q in r["reagents"]]
+            if all(parts): options.append((sum(p[0] for p in parts), "craft"))
+    return min(options) if options else None
+
+
+def fee(i, cat, cfg):
+    """Expected deposit lost per unit sold: deposits only come back on a sale, and many posts fail."""
+    return cat.get("sells", {}).get(i, 0) * cfg["deposit_percent_of_vendor_price"] / 100 * cfg["failed_posts_per_sale"]
+
+
+SELLING = ("Moving", "High demand")
+
+
+def break_down(item, cat, info, cfg):
+    """What disenchanting one is worth on average after fees: {value, main, per, parts}. None if it can't be priced."""
+    out = disenchant.results(*cat.get("gear_facts", {}).get(item, [0, 0, 0])[:3])
+    if not out: return None
+    cut, value = 1 - cfg["auction_house_cut_percent"] / 100, 0
+    main = max(out, key=lambda x: x[1])
+    for mat, chance, lo, hi in out:
+        d = info.get(mat) or {}
+        if not d.get("min"):
+            if mat == main[0]: return None             # can't value it without its usual result
+            continue                                   # a missing rare result counts as nothing
+        price = min(d["min"], d["typical"] or d["min"])
+        value += chance * (lo + hi) / 2 * max(0, price * cut - fee(mat, cat, cfg))
+    return dict(value=value, main=main[0], per=main[1] * (main[2] + main[3]) / 2, parts=[list(x) for x in out])
+
+
+def depth(cat, books, chances, crafts, levels=60):
+    """Cheapest price levels [price, units] for everything the Plan tab might buy."""
+    need = {b["id"] for b in chances if b["strat"] == "deal"} | {p["id"] for c in crafts if c["verdict"] in ("Craft", "Disenchant") for p in c["parts"]}
+    out = {}
+    for i in need - set(cat["vendor"]):
+        merged = {}
+        for price, qty in books.get(i, []): merged[price] = merged.get(price, 0) + qty
+        out[i] = [[p, q] for p, q in sorted(merged.items())[:levels]]
+    return out
+
+
+def crafting(cat, books, info, cfg):
+    cut = 1 - cfg["auction_house_cut_percent"] / 100
+    by_product = defaultdict(list)
+    for r in cat["recipes"]: by_product[r["product"]].append(r)
+    out = []
+    for r in cat["recipes"]:
+        p = info.get(r["product"]) or {}
+        # Price a full batch if enough is listed, otherwise a single craft.
+        for batch in ([1] if r["transmute"] else [cfg["crafts_per_batch"], 1]):
+            found = [cost_of(i, q * batch, books, cat["vendor"], by_product, (r["product"],)) for i, q in r["reagents"]]
+            if all(found): break
+        parts, short = [], []
+        for (i, q), c in zip(r["reagents"], found):
+            parts.append(dict(id=i, n=q, cost=round(c[0] / batch) if c else None, how=c[1] if c else None))
+            if not c: short.append(cat["items"][i]["name"])
+        row = dict(product=r["product"], qty=r["qty"], transmute=r["transmute"], batch=batch, parts=parts, prof=r.get("prof", "alchemy"),
+                   signal=p.get("signal"), sold24=p.get("sold24", 0), sold7=p.get("sold7"))
+        gear = r["product"] in cat.get("gear_facts", {})
+        apart = None if short or not gear else break_down(r["product"], cat, info, cfg)
+        if short or not (p.get("min") or apart):
+            row.update(verdict="No price", why=("Not enough listed: " + ", ".join(short)) if short else "Nobody is selling this right now.")
+            out.append(row); continue
+        cost = sum(x["cost"] for x in parts)
+        raw = sum((x["cost"] if x["how"] == "craft" else (info.get(x["id"], {}).get("min") or 0) * x["n"]) * cut for x in parts if x["how"] != "vendor")
+        bought = sum(x["cost"] for x in parts if x["how"] == "vendor")
+        worth = lambda profit: profit >= cfg["min_profit_per_craft_copper"] and profit >= cost * cfg["min_craft_margin_percent"] / 100
+        each = income = profit = None
+        if p.get("min"):
+            # Be cautious: never assume a better price than this week's usual one.
+            each = min(p["min"], p["typical"] or p["min"])
+            income = (each * cut - fee(r["product"], cat, cfg)) * r["qty"]
+            profit = income - cost
+        # Gear sells in ones and twos, so judge it over a week instead of a day.
+        weekly = gear and p.get("sold7") and p["sold7"] >= 2 and p["qty"] / p["sold7"] <= 2
+        sells = profit is not None and worth(profit) and (p["signal"] in SELLING or weekly)
+        row["daily"] = p.get("sold24", 0) if p.get("signal") in SELLING else (p["sold7"] / 7 if weekly else 0)
+        if apart:
+            de_income = apart["value"] * r["qty"]
+            row["de"] = dict(value=round(apart["value"]), profit=round(de_income - cost), parts=apart["parts"])
+            moving = (info.get(apart["main"]) or {}).get("signal") in SELLING
+            if worth(de_income - cost) and moving and not (sells and profit >= de_income - cost):
+                name = cat["items"][apart["main"]]["name"]
+                row.update(verdict="Disenchant", sell=round(apart["value"]), income=round(de_income), profit=round(de_income - cost), cost=round(cost),
+                           margin=round((de_income / cost - 1) * 100, 1) if cost else None, vs_raw=round(de_income - raw - bought), main=apart["main"], daily=info[apart["main"]]["sold24"] / apart["per"],
+                           why=f"Worth more as {name} than " + ("sold whole." if sells or profit is not None and profit < de_income - cost else "you can rely on selling it for."))
+                out.append(row); continue
+        if profit is None:
+            row.update(cost=round(cost), verdict="Skip", why="Nobody is selling this right now, and disenchanting it doesn't pay."); out.append(row); continue
+        row.update(cost=round(cost), sell=round(each), income=round(income), profit=round(profit),
+                   margin=round(profit / cost * 100, 1) if cost else None, vs_raw=round(income - raw - bought))
+        if not worth(profit):
+            row.update(verdict="Skip", why="Too little or no profit after fees." if profit > 0 else "The ingredients cost more than you would get back.")
+        elif (better := next((x["id"] for x in parts if x["how"] == "craft" and info.get(x["id"], {}).get("signal") in SELLING
+                              and (info[x["id"]]["min"] or 0) * x["n"] * cut - x["cost"] > profit), None)):
+            row.update(verdict="Skip", why=f"You would make more by crafting and selling the {cat['items'][better]['name']} on its own.")
+        elif p["signal"] in SELLING:
+            row.update(verdict="Craft", why="Profitable, and it is selling.")
+        elif weekly:
+            row.update(verdict="Craft", why=f"Profitable, but only about {p['sold7']:.0f} sell a week, so make one at a time.")
+        elif p["signal"] == "Surplus":
+            row.update(verdict="Slow seller", why="Profitable on paper, but it isn't selling fast enough to rely on.")
+        else:
+            row.update(verdict="Wait", why="Profitable on paper, but there isn't enough sales data yet.")
+        out.append(row)
+    rank = {"Craft": 0, "Disenchant": 0, "Wait": 1, "Slow seller": 2, "Skip": 3, "No price": 4}
+    return sorted(out, key=lambda x: (rank[x["verdict"]], -(x.get("profit") or 0)))

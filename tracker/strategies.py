@@ -1,0 +1,145 @@
+"""Looks for trading chances, one strategy at a time, and keeps score of how each strategy's calls turn out."""
+from collections import defaultdict
+from statistics import mean, median
+from . import analysis
+from .analysis import DAY, HOUR, LOW, MIN, QTY, SELLING, SOLD, T, fee
+
+HOLD = dict(deal=72, trend=72, gap=48, timing=168, craft=48, route=48)      # hours a call gets to work out
+RISK = dict(vendor="None", deal="Low", craft="Medium", route="Medium", disenchant="Medium", timing="Medium", trend="High", gap="High")
+
+
+def net(price, i, cat, cfg):
+    return price * (1 - cfg["auction_house_cut_percent"] / 100) - fee(i, cat, cfg)
+
+
+def up_to(levels, limit, most):
+    """(units, total cost) for buying at or below a price limit, cheapest first."""
+    units = cost = 0
+    for price, qty in levels:
+        if price > limit or units >= most: break
+        take = min(qty, most - units); units += take; cost += take * price
+    return units, cost
+
+
+def weekly(rows, now, tz):
+    """Average price by weekday against that week's middle price, after three full weeks. {weekday: ratio}"""
+    weeks = defaultdict(list)
+    for r in rows:
+        if r[QTY]:
+            date, wd, _ = analysis.local(r[T], tz); weeks[date.isocalendar()[:2]].append((wd, r[LOW]))
+    weeks = {k: v for k, v in weeks.items() if len(v) >= 140}
+    if len(weeks) < 3: return {}
+    by = defaultdict(list)
+    for v in weeks.values():
+        mid, d = median(p for _, p in v), defaultdict(list)
+        for wd, p in v: d[wd].append(p)
+        for wd, p in d.items(): by[wd].append(mean(p) / mid)
+    return {wd: mean(v) for wd, v in by.items() if len(v) >= 3}
+
+
+def find(cat, info, books, histories, crafts, other, now, cfg):
+    need, out = 1 + cfg["min_trade_margin_percent"] / 100, []
+    today = analysis.local(now, cfg["timezone"])[1]
+    names = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
+
+    def add(strat, i, limit, units, cost, sell, why, **extra):
+        each = cost / units
+        gain = (sell if strat in ("vendor", "disenchant") else net(sell, i, cat, cfg)) - each
+        if units < 1 or gain <= 0: return
+        out.append(dict(strat=strat, id=i, buy=round(limit), cost=max(1, round(each)), sell=round(sell), units=int(units),
+                        profit=round(gain * units), margin=round(gain / each * 100, 1), risk=RISK[strat], why=why, **extra))
+
+    for i, d in info.items():
+        levels = books.get(i)
+        if not levels or i in cat["vendor"]: continue
+        pays = cat.get("sells", {}).get(i, 0)
+        n, cost = up_to(levels, pays - 1, 10 ** 9)
+        if n: add("vendor", i, pays - 1, n, cost, pays, f"{n:,} listed for less than a vendor pays.")
+        if not d["typical"] or d["signal"] not in SELLING: continue
+        usual, share = d["typical"], max(1, round(d["sold24"] * .2))          # never more than a fifth of a day's sales
+        falling = (d["change24"] or 0) <= -10 and (d["change72"] or 0) <= -25
+
+        off = (1 - d["min"] / usual) * 100
+        if off >= cfg["deal_discount_percent"] and not falling:
+            limit = net(usual, i, cat, cfg) / need
+            n, cost = up_to(levels, limit, share)
+            if n: add("deal", i, limit, n, cost, usual, f"Cheapest is {off:.0f}% below its usual price, and it is still selling.")
+
+        rising = (d["change72"] or 0) >= 15 and (d["change24"] or 0) >= 0
+        if rising and d["sold_before"] and d["sold24"] >= 1.2 * d["sold_before"] and d["stock_hours"] <= 48 and d["low"] <= usual * 1.6:
+            limit = d["low"] * 1.03
+            n, cost = up_to(levels, limit, max(1, share // 2))
+            if n: add("trend", i, limit, n, cost, d["low"] * 1.2,
+                      f"Up {d['change72']:.0f}% in three days, with sales up {100 * (d['sold24'] / d['sold_before'] - 1):.0f}%.")
+
+        below = total = 0
+        for k, (price, qty) in enumerate(levels[:-1]):
+            below += qty; total += price * qty
+            if below > d["sold24"] * .5: break
+            after = levels[k + 1][0]
+            if after >= price * 1.3 and after <= usual * 1.3 and d["sold24"] >= 4:
+                if net(after - 1, i, cat, cfg) * below >= total * need:
+                    add("gap", i, price, below, total, after - 1, f"Only {below:,} for sale before the price jumps {100 * (after / price - 1):.0f}%.")
+                break
+
+        week = weekly(histories[i], now, cfg["timezone"])
+        if len(week) == 7:
+            cheap, dear = min(week, key=week.get), max(week, key=week.get)
+            target = d["low"] * week[dear] / week[cheap]
+            if cheap == today and net(target, i, cat, cfg) >= d["low"] * need:
+                limit = net(target, i, cat, cfg) / need
+                n, cost = up_to(levels, limit, share)
+                if n: add("timing", i, limit, n, cost, target, f"{names[cheap]} is usually its cheapest day and {names[dear]} its dearest.")
+
+        away = (other or {}).get(i)
+        if away:
+            sell = min(d["min"], usual)
+            limit = net(sell, i, cat, cfg) / need
+            n, cost = up_to(away, limit, share)
+            if n: add("route", i, limit, n, cost, sell, f"Cheaper on {cfg['compare_with_house_name']} than on your own auction house.")
+
+    by_product = defaultdict(list)
+    for r in cat["recipes"]: by_product[r["product"]].append(r)
+    dust = defaultdict(float)                     # share of each dust's daily sales already used by a better recipe
+    for c in crafts:
+        if c["verdict"] not in ("Craft", "Disenchant"): continue
+        apart = c["verdict"] == "Disenchant"
+        i, n = c["product"], 1 if c["transmute"] else max(1, round(c["daily"] * .2 / c["qty"]))
+        if apart and dust[c["main"]]: n = int(c["daily"] * (.2 - dust[c["main"]]) / c["qty"])
+        income = c["sell"] if apart else net(c["sell"], i, cat, cfg)                # a disenchant value is already after fees
+        while n:                                  # bigger batches push ingredient prices up, so shrink until it pays
+            parts = [analysis.cost_of(p["id"], p["n"] * n, books, cat["vendor"], by_product, (i,)) for p in c["parts"]]
+            cost = sum(p[0] for p in parts) if all(parts) else None
+            if cost and income * n * c["qty"] >= cost * need: break
+            n = n * 2 // 3 if n > 1 else 0
+        if n and apart:
+            dust[c["main"]] += n * c["qty"] / c["daily"]
+            add("disenchant", i, cost / n / c["qty"], n * c["qty"], cost, c["sell"], f"{c['prof'].capitalize()}: {c['why']} An average, so it evens out over several.")
+        elif n: add("craft", i, cost / n / c["qty"], n * c["qty"], cost, c["sell"], f"{c['prof'].capitalize()}: the ingredients cost less than the finished item sells for.")
+    return sorted(out, key=lambda x: -x["profit"])
+
+
+def score(record, chances, histories, now, cat, cfg):
+    """Follows every call after it is made. A call wins if the item later sells while its cheapest price is at or
+    above the target. When time runs out it is closed at whatever the price is then, good or bad."""
+    record.setdefault("open", []); record.setdefault("done", []); still = []
+    for c in record["open"]:
+        rows = [r for r in histories.get(c["id"], []) if r[T] > c["ts"]]
+        won = next((r for r in rows if r[QTY] and r[SOLD] and r[MIN] >= c["sell"]), None)
+        late = next((r for r in rows if r[T] >= c["ts"] + HOLD[c["strat"]] * HOUR and r[QTY]), None)
+        if won and (not late or won[T] <= late[T]): end, price = won[T], c["sell"]
+        elif late: end, price = late[T], late[MIN]
+        elif now > c["ts"] + HOLD[c["strat"]] * HOUR + 7 * DAY: continue                 # vanished from sale: can't judge
+        else: still.append(c); continue
+        record["done"].append({**c, "end": end, "ret": round((net(price, c["id"], cat, cfg) / max(1, c["cost"]) - 1) * 100, 1), "won": bool(won and end == won[T])})
+    busy = {(c["strat"], c["id"]) for c in still} | {(c["strat"], c["id"]) for c in record["done"] if c["end"] > now - DAY}
+    for c in chances:
+        if c["strat"] in HOLD and (c["strat"], c["id"]) not in busy:
+            still.append({k: c[k] for k in ("strat", "id", "cost", "sell")} | {"ts": now})
+    record["open"], record["done"] = still, record["done"][-5000:]
+    out = {}
+    for s in HOLD:
+        done = [c for c in record["done"] if c["strat"] == s]
+        out[s] = dict(n=len(done), open=sum(c["strat"] == s for c in still), hit=round(100 * mean(c["won"] for c in done)) if done else None,
+                      ret=round(mean(c["ret"] for c in done), 1) if done else None)
+    return out

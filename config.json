@@ -1,0 +1,44 @@
+{
+  "region": "eu",
+  "ruleset_id": 1,
+  "house_id": 113,
+  "house_name": "EU PvP Horde",
+  "timezone": "Europe/London",
+
+  "auction_house_cut_percent": 5,
+  "crafts_per_batch": 5,
+  "min_profit_per_craft_copper": 1000,
+  "min_craft_margin_percent": 10,
+
+  "professions": ["alchemy", "leatherworking"],
+  "always_follow": ["Ironweb Spider Silk"],
+  "ah_ledger_market": "forever.pvp.horde.eu",
+  "starter_history": true,
+  "starter_history_items": 600,
+  "max_other_goods": 500,
+  "deal_discount_percent": 15,
+  "min_trade_margin_percent": 10,
+  "deposit_percent_of_vendor_price": 20,
+  "failed_posts_per_sale": 0.6,
+  "compare_with_house_id": 116,
+  "compare_with_house_name": "Blackwater",
+
+  "vendor_prices_copper": {
+    "Empty Vial": 4,
+    "Leaded Vial": 40,
+    "Crystal Vial": 500,
+    "Imbued Vial": 4000
+  },
+
+  "extra_items": [
+    "Minor Healing Potion", "Lesser Healing Potion", "Healing Potion",
+    "Greater Healing Potion", "Superior Healing Potion", "Major Healing Potion"
+  ],
+
+  "use_umbral_market_for_names_and_recipes": true,
+  "umbral_set": "A",
+  "umbral_faction": "horde",
+
+  "keep_hourly_days": 60,
+  "keep_hourly_days_other_goods": 30
+}

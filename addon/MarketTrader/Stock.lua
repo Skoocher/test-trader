@@ -1,0 +1,165 @@
+-- Who holds what: bags, bank, mailbox and auctions for every character, plus undercut auctions and disenchants.
+local _, ns = ...
+local num, clean = ns.num, ns.clean
+local DAY = 86400
+
+-- Adds an item to a list kept as { [id] = { count, name } }.
+local function put(list, id, n, name)
+    local e = list[id]
+    if e then e[1] = e[1] + n else list[id] = { n, (clean(name):gsub("[:,]", " ")) } end
+end
+local function pack(list)
+    local t = {}
+    for id, e in pairs(list or {}) do if e[1] > 0 then t[#t + 1] = id .. ":" .. e[1] .. ":" .. e[2] end end
+    table.sort(t)
+    return table.concat(t, ",")
+end
+local function nameOf(id, link)
+    local d = ns.Item(id)
+    return d and d.name or link and link:match("%[(.-)%]") or ns.DB.names[id] or C_Item.GetItemInfo(id) or ("Item " .. id)
+end
+ns.NameOf = nameOf
+
+-- Everything in these bags that could be traded. Soulbound items are left out unless asked for.
+local function scan(first, last, bound)
+    local out = {}
+    for bag = first, last do
+        for slot = 1, num(C_Container.GetContainerNumSlots(bag)) do
+            local c = C_Container.GetContainerItemInfo(bag, slot)
+            if c and c.itemID and (bound or not c.isBound) then put(out, c.itemID, math.max(1, num(c.stackCount)), c.itemName or nameOf(c.itemID, c.hyperlink)) end
+        end
+    end
+    return out
+end
+
+-- The bank can only be read while it is open, so remember it and keep the counts right afterwards.
+function ns.ScanBank()
+    if not ns.atBank or not ns.char then return end
+    local B = Enum.BagIndex or {}
+    ns.DB.bank[ns.char] = scan(B.CharacterBankTab_1 or 6, B.CharacterBankTab_9 or 14)
+    local shared = scan(B.AccountBankTab_1 or 15, B.AccountBankTab_9 or 23)
+    ns.DB.hold["Shared bank"] = next(shared) and table.concat({ "H", ns.now(), "Shared bank", "", pack(shared), "", "" }, "|") or nil
+end
+
+local function bank()
+    local out = {}
+    local function check(id, name)
+        local n = num(C_Item.GetItemCount(id, true, false, true)) - num(C_Item.GetItemCount(id))
+        if n > 0 then out[id] = { n, name } end
+    end
+    for id, e in pairs(ns.DB.bank[ns.char] or {}) do check(id, e[2]) end
+    for id, d in pairs(MarketTrader_Data.items) do if not out[id] then check(id, (clean(d[1]):gsub("[:,]", " "))) end end
+    return out
+end
+
+function ns.ScanMailGoods()
+    local out = {}
+    for i = 1, num((GetInboxNumItems())) do
+        local _, _, _, _, _, cod, _, items = GetInboxHeaderInfo(i)
+        if num(items) > 0 and num(cod) == 0 then
+            for a = 1, (ATTACHMENTS_MAX_RECEIVE or 16) do
+                local name, id, _, count = GetInboxItem(i, a)
+                if id then put(out, id, math.max(1, num(count)), name) end
+            end
+        end
+    end
+    ns.DB.mail[ns.char] = pack(out)
+end
+
+-- One line per character, always replaced: H|time|character|bags|bank|mailbox|on auction, each id:count:name
+local holders
+function ns.Hold()
+    if not ns.char then return end
+    local up = {}
+    for i, n in ((ns.DB.owned[ns.char] or { "" })[1]):gmatch("(%d+):(%d+):%d+") do put(up, tonumber(i), tonumber(n), nameOf(tonumber(i))) end
+    ns.DB.hold[ns.char] = table.concat({ "H", ns.now(), ns.char, pack(scan(0, Enum.BagIndex and Enum.BagIndex.ReagentBag or 5)), pack(bank()),
+        ns.DB.mail[ns.char] or "", pack(up) }, "|")
+    holders = nil
+end
+
+-- { { character, count }, ... } for one item, most first.
+function ns.Holders(id)
+    if not holders then
+        holders = {}
+        for who, line in pairs(ns.DB.hold) do
+            for i, n in line:gmatch("(%d+):(%d+):") do
+                i = tonumber(i); holders[i] = holders[i] or {}; holders[i][who] = (holders[i][who] or 0) + tonumber(n)
+            end
+        end
+    end
+    local t = {}
+    for who, n in pairs(holders[id] or {}) do t[#t + 1] = { who, n } end
+    table.sort(t, function(a, b) if a[2] ~= b[2] then return a[2] > b[2] end return a[1] < b[1] end)
+    return t
+end
+
+---------------------------------------------------------------------------------------------------
+-- Auctions on every character, undercut ones first. Listings last a day at most, so older records are dropped.
+
+function ns.Auctions()
+    local out, under = {}, 0
+    for who, own in pairs(ns.DB.owned) do
+        if own[3] and ns.now() - own[3] < DAY then
+            local mine = {}                                  -- same item at the same price is one row
+            for i, n, p in own[1]:gmatch("(%d+):(%d+):(%d+)") do
+                local key = i .. ":" .. p
+                if mine[key] then mine[key].qty = mine[key].qty + tonumber(n)
+                else
+                    local id = tonumber(i)
+                    local d = ns.Item(id)
+                    local r = { id = id, who = who, qty = tonumber(n), price = tonumber(p), name = nameOf(id), now = d and d.min or 0, seen = own[3] }
+                    r.under = r.now > 0 and r.price > 0 and r.now < r.price
+                    mine[key] = r; out[#out + 1] = r
+                end
+            end
+        end
+    end
+    for _, r in ipairs(out) do if r.under then under = under + 1 end end
+    table.sort(out, function(a, b)
+        if a.under ~= b.under then return a.under end
+        if a.who ~= b.who then return a.who < b.who end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.price < b.price
+    end)
+    return out, under
+end
+
+function ns.TellUndercut()
+    if ns.toldUndercut then return end
+    ns.toldUndercut = true
+    local _, under = ns.Auctions()
+    if under > 0 then ns.Say(("%d of your auctions %s undercut. Type /mt and open Auctions."):format(under, under == 1 and "is" or "are")) end
+end
+
+---------------------------------------------------------------------------------------------------
+-- Disenchants: compares your bags before and after, so the dashboard can work out the real profit.
+
+local DISENCHANT = 13262
+local MATS = {}
+for _, id in ipairs({ 10940, 11083, 11137, 11176, 16204, 10938, 10939, 10998, 11082, 11134, 11135, 11174, 11175, 16202, 16203,
+    10978, 11084, 11138, 11139, 11177, 11178, 14343, 14344, 20725 }) do MATS[id] = true end
+local before, finished
+
+local function everything() return scan(0, Enum.BagIndex and Enum.BagIndex.ReagentBag or 5, true) end
+function ns.DisenchantStart(spell) if spell == DISENCHANT then before, finished = everything(), nil end end
+function ns.DisenchantDone(spell) if spell == DISENCHANT and before then finished = ns.now() end end
+function ns.DisenchantStop(spell) if spell == DISENCHANT and not finished then before = nil end end
+function ns.DisenchantCheck()
+    if not before or not finished then return end
+    if ns.now() - finished > 20 then before, finished = nil, nil; return end
+    local after, lost, got = everything(), nil, {}
+    for id, e in pairs(before) do
+        local n = after[id] and after[id][1] or 0
+        if n == e[1] - 1 and not MATS[id] then
+            local class = select(6, C_Item.GetItemInfoInstant(id))
+            if class == 2 or class == 4 then lost = { id, e[2] } end
+        end
+    end
+    for id, e in pairs(after) do
+        local n = e[1] - (before[id] and before[id][1] or 0)
+        if MATS[id] and n > 0 then got[id] = { n, e[2] } end
+    end
+    if not lost or not next(got) then return end              -- the loot hasn't landed yet
+    before, finished = nil, nil
+    ns.Log("D", lost[1], lost[2], 1, pack(got))
+end

@@ -1,0 +1,278 @@
+-- The windows themselves: size, transparency, text size, snapping to an edge, and collapsing to a small tab.
+local _, ns = ...
+local SNAP = 30
+local DEFAULT = { text = 100, back = 90, away = 100, lock = false, snap = true, combat = false, tips = true, chat = true }
+local SHAPE = { main = { w = 640, h = 540, minW = 340, minH = 390, x = 0, label = "MT", title = "Market Trader" },
+                sell = { w = 350, h = 640, minW = 340, minH = 450, x = 300, label = "Sell", title = "Sell panel", dock = "AH" } }
+local ORDER, W, Font, hidden = { "main", "sell" }, {}, {}, false
+ns.Font, ns.Shape = Font, SHAPE
+
+-- Settings are shared by all characters and saved with the addon's other data.
+function ns.SetupUI()
+    local ui = type(ns.DB.ui) == "table" and ns.DB.ui or {}
+    ns.DB.ui = ui
+    for k, v in pairs(DEFAULT) do if type(ui[k]) ~= type(v) then ui[k] = v end end
+    for k, d in pairs(SHAPE) do
+        if type(ui[k]) ~= "table" then ui[k] = { scale = 100, dock = d.dock } end
+        ui[k].scale = tonumber(ui[k].scale) or 100
+        W[k] = W[k] or { key = k }
+    end
+end
+function ns.Say(msg) if ns.DB.ui.chat then print("|cff8fd0aeMarket Trader|r: " .. msg) end end
+local function set(w) return ns.DB.ui[w.key] end
+function ns.TextScale() return ns.DB.ui.text / 100 end
+
+-- Our own copies of the game's fonts, so changing the text size only changes this addon.
+local BASE = { title = "GameFontNormal", big = "GameFontNormalLarge", body = "GameFontHighlight", small = "GameFontHighlightSmall", dim = "GameFontDisableSmall", chat = "ChatFontSmall" }
+local function fonts()
+    local t = ns.TextScale()
+    for k, name in pairs(BASE) do
+        local base = _G[name]
+        Font[k] = Font[k] or CreateFont("MarketTraderFont" .. k)
+        Font[k]:CopyFontObject(base)
+        local file, size, flags = base:GetFont()
+        if t ~= 1 and file then Font[k]:SetFont(file, math.max(6, math.floor(size * t + .5)), flags) end
+    end
+end
+
+local function fill(f, layer, r, g, b, a)
+    local t = f:CreateTexture(nil, layer)
+    t:SetColorTexture(r, g, b, a or 1)
+    return t
+end
+function ns.Text(parent, font)
+    local t = parent:CreateFontString(nil, "OVERLAY")
+    t:SetFontObject(Font[font]); t:SetJustifyH("LEFT"); t:SetJustifyV("TOP")
+    return t
+end
+function ns.Button(parent, label, click)
+    local b = CreateFrame("Button", nil, parent)
+    b.face = fill(b, "BACKGROUND", .24, .25, .27, .95); b.face:SetAllPoints()
+    b:SetHighlightTexture("Interface\\Buttons\\WHITE8X8"); b:GetHighlightTexture():SetVertexColor(1, 1, 1, .12)
+    b:SetNormalFontObject(Font.small); b:SetHighlightFontObject(Font.small); b:SetDisabledFontObject(Font.dim)
+    b:SetText(label); b:SetScript("OnClick", click)
+    return b
+end
+
+---------------------------------------------------------------------------------------------------
+-- Where a window sits: free, on the left or right of the screen, or beside the auction house.
+
+local function auctionHouse()
+    local f = AuctionHouseFrame
+    return ns.atAuctionHouse and f and f:IsShown() and f or nil
+end
+local function within(v, lo, hi) return math.max(lo, math.min(v, math.max(lo, hi))) end
+
+local function place(w)
+    local f, s, d, t = w.frame, set(w), SHAPE[w.key], ns.TextScale()
+    local k, high, wide, ah = s.scale / 100, UIParent:GetHeight(), UIParent:GetWidth(), s.dock == "AH" and auctionHouse()
+    local minW, minH = d.minW * math.max(1, t), d.minH * math.max(1, t)
+    f:SetScale(k)
+    f:SetResizeBounds(minW, minH, math.max(minW, wide / k), math.max(minH, high / k))
+    f:SetSize(within(s.w or d.w, minW, wide / k), within(s.h or d.h, minH, high / k))
+    f:ClearAllPoints()
+    local y = s.y and within(s.y, math.min(high, f:GetHeight() * k), high) / k
+    if ah and s.side == "LEFT" then f:SetPoint("TOPRIGHT", ah, "TOPLEFT", -4, 0)
+    elseif ah then f:SetPoint("TOPLEFT", ah, "TOPRIGHT", 4, 0)
+    elseif s.dock == "LEFT" and y then f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 0, y)
+    elseif s.dock == "RIGHT" and y then f:SetPoint("TOPRIGHT", UIParent, "BOTTOMRIGHT", 0, y)
+    elseif s.x and y then f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", within(s.x, 0, wide - f:GetWidth() * k) / k, y)
+    elseif w.key == "sell" and ns.IsOpen("main") then f:SetPoint("TOPLEFT", W.main.frame, "TOPRIGHT", 4, 0)
+    else f:SetPoint("CENTER", UIParent, "CENTER", d.x / k, 0) end
+    -- The grip sits on the free side, so a window on the right grows to the left.
+    w.leftGrip = s.dock == "RIGHT" or (ah and s.side == "LEFT") or false
+    f.grip:ClearAllPoints(); f.grip:SetPoint(w.leftGrip and "BOTTOMLEFT" or "BOTTOMRIGHT", w.leftGrip and 2 or -2, 2)
+    f.grip:GetNormalTexture():SetTexCoord(w.leftGrip and 1 or 0, w.leftGrip and 0 or 1, 0, 1)
+    f.grip:SetShown(not ns.DB.ui.lock)
+end
+
+local function dropped(w)
+    local f, s = w.frame, set(w)
+    if not w.moving then return end
+    w.moving = false; f:StopMovingOrSizing()
+    local k = s.scale / 100
+    local l, t = (f:GetLeft() or 0) * k, (f:GetTop() or 0) * k
+    local r, b = l + f:GetWidth() * k, t - f:GetHeight() * k
+    s.x, s.y, s.dock, s.side, s.tab = l, t, nil, nil, nil
+    if ns.DB.ui.snap then
+        local ah = auctionHouse()
+        if ah and ah:GetLeft() then
+            local a = ah:GetEffectiveScale() / UIParent:GetEffectiveScale()
+            if b < ah:GetTop() * a and t > ah:GetBottom() * a then
+                if math.abs(l - ah:GetRight() * a) < SNAP then s.dock, s.side = "AH", "RIGHT"
+                elseif math.abs(r - ah:GetLeft() * a) < SNAP then s.dock, s.side = "AH", "LEFT" end
+            end
+        end
+        if not s.dock then s.dock = l < SNAP and "LEFT" or UIParent:GetWidth() - r < SNAP and "RIGHT" or nil end
+    end
+    place(w)
+end
+
+local function sized(w)
+    if not w.sizing then return end
+    local f, s = w.frame, set(w)
+    w.sizing = false; f:StopMovingOrSizing()
+    s.w, s.h = f:GetWidth(), f:GetHeight()
+    if s.dock ~= "AH" then s.x, s.y = (f:GetLeft() or 0) * s.scale / 100, (f:GetTop() or 0) * s.scale / 100 end
+    place(w); w.layout(f); ns.Refresh()
+end
+
+function ns.Window(key, name, layout)
+    if not Font.title then fonts() end
+    local w, f = W[key], CreateFrame("Frame", name, UIParent)
+    w.frame, w.layout = f, layout
+    f:Hide()
+    f:SetFrameStrata("HIGH"); f:SetToplevel(true); f:SetClampedToScreen(true); f:SetMovable(true); f:SetResizable(true); f:SetDontSavePosition(true)
+    f:EnableMouse(true); f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", function() if not ns.DB.ui.lock then w.moving = true; f:StartMoving() end end)
+    f:SetScript("OnDragStop", function() dropped(w) end)
+    f:SetScript("OnHide", function() dropped(w); sized(w) end)
+    UISpecialFrames[#UISpecialFrames + 1] = name                                    -- Escape closes it
+    f.back, f.bar = fill(f, "BACKGROUND", .055, .06, .07), fill(f, "BORDER", .12, .13, .15)
+    f.back:SetAllPoints(); f.bar:SetPoint("TOPLEFT"); f.bar:SetPoint("TOPRIGHT")
+    f.edge = {}
+    for i, p in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+        local e = fill(f, "ARTWORK", .35, .36, .39)
+        e:SetPoint(p[1]); e:SetPoint(p[2]); if i < 3 then e:SetHeight(1) else e:SetWidth(1) end
+        f.edge[i] = e
+    end
+    f.title = ns.Text(f, "small"); f.title:SetWordWrap(false)
+    f.close = ns.Button(f, "x", function() ns.Close(key) end)
+    f.fold = ns.Button(f, "-", function() ns.Collapse(key) end)
+    f.grip = CreateFrame("Button", nil, f); f.grip:SetSize(16, 16); f.grip:SetFrameLevel(f:GetFrameLevel() + 20)
+    f.grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    f.grip:SetScript("OnMouseDown", function() if not ns.DB.ui.lock then w.sizing = true; f:StartSizing(w.leftGrip and "BOTTOMLEFT" or "BOTTOMRIGHT") end end)
+    f.grip:SetScript("OnMouseUp", function() sized(w) end)
+    f:SetScript("OnSizeChanged", function() w.dirty = true end)
+    f:SetScript("OnUpdate", function(_, passed)
+        w.clock = (w.clock or 0) + passed
+        if w.clock < .05 then return end
+        w.clock = 0
+        if w.dirty and w.sizing then w.dirty = false; w.layout(f); ns.Refresh() end
+        local away = ns.DB.ui.away / 100                                             -- fade while the mouse is elsewhere
+        local goal = (away >= 1 or w.moving or w.sizing or f:IsMouseOver() or w.busy and w.busy()) and 1 or away
+        local a = f:GetAlpha()
+        if math.abs(a - goal) > .01 then f:SetAlpha(a < goal and math.min(goal, a + .2) or math.max(goal, a - .1)) end
+    end)
+    return f, w
+end
+
+local function dress(w)
+    local f, t, back = w.frame, ns.TextScale(), ns.DB.ui.back / 100
+    f.back:SetAlpha(back); f.bar:SetAlpha(back)
+    for _, e in ipairs(f.edge) do e:SetAlpha(math.max(.15, back)) end
+    f.barHeight = math.floor(8 + 16 * t + .5)
+    local b = f.barHeight - 6
+    f.bar:SetHeight(f.barHeight)
+    f.close:ClearAllPoints(); f.close:SetSize(b, b); f.close:SetPoint("TOPRIGHT", -3, -3)
+    f.fold:ClearAllPoints(); f.fold:SetSize(b, b); f.fold:SetPoint("TOPRIGHT", -6 - b, -3)
+    f.title:ClearAllPoints(); f.title:SetPoint("LEFT", f.bar, "LEFT", 8, 0); f.title:SetPoint("RIGHT", f.fold, "LEFT", -6, 0)
+end
+
+---------------------------------------------------------------------------------------------------
+-- The small tab a collapsed window leaves at the edge of the screen, or on the auction house.
+
+local function makeTab(w)
+    local b = ns.Button(UIParent, "", function() ns.Open(w.key) end)
+    w.tab = b
+    b:SetFrameStrata("HIGH"); b:SetClampedToScreen(true); b:SetMovable(true); b:SetDontSavePosition(true); b:RegisterForDrag("LeftButton"); b:SetAlpha(.55)
+    b:SetScript("OnEnter", function()
+        b:SetAlpha(1)
+        GameTooltip:SetOwner(b, "ANCHOR_CURSOR"); GameTooltip:SetText(SHAPE[w.key].title)
+        GameTooltip:AddLine(w.hint and w.hint() or "Click to open. Drag to move.", 1, 1, 1); GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() b:SetAlpha(.55); GameTooltip:Hide() end)
+    b:SetScript("OnDragStart", function() if not ns.DB.ui.lock then w.tabMoving = true; b:StartMoving() end end)
+    b:SetScript("OnDragStop", function()
+        if not w.tabMoving then return end
+        w.tabMoving = false; b:StopMovingOrSizing()
+        local s, x = set(w), ((b:GetLeft() or 0) + (b:GetRight() or 0)) / 2
+        local side = x < UIParent:GetWidth() / 2 and "LEFT" or "RIGHT"
+        s.tab = { side = side, y = b:GetTop() or 400 }
+        if s.dock == "LEFT" or s.dock == "RIGHT" then s.dock = side end             -- a snapped window follows its tab
+        ns.Tabs()
+    end)
+    b:Hide()
+end
+
+function ns.Tabs()
+    local used, t = {}, ns.TextScale()
+    for _, key in ipairs(ORDER) do
+        local w, s, d = W[key], set(W[key]), SHAPE[key]
+        local want = s.collapsed and not hidden and (key == "main" or ns.atAuctionHouse or w.byHand)
+        if want then
+            if not Font.title then fonts() end
+            if not w.tab then makeTab(w) end
+            local b, n, ah = w.tab, w.count and w.count() or 0, s.dock == "AH" and not s.tab and auctionHouse()
+            b:SetText(d.label .. (n > 0 and " |cffffd100" .. n .. "|r" or ""))
+            b:SetSize(math.floor((n > 0 and 52 or 38) * t), math.floor(8 + 12 * t)); b:ClearAllPoints()
+            local side = s.tab and s.tab.side or (s.dock == "LEFT" or s.dock == "RIGHT") and s.dock or (s.x or UIParent:GetWidth()) < UIParent:GetWidth() / 2 and "LEFT" or "RIGHT"
+            local y = within(s.tab and s.tab.y or s.y or UIParent:GetHeight() * .7, 60, UIParent:GetHeight())
+            if ah then
+                side = s.side == "LEFT" and "AHLEFT" or "AHRIGHT"; y = -40
+                if used[side] then y = used[side] - b:GetHeight() - 4 end
+                b:SetPoint(s.side == "LEFT" and "TOPRIGHT" or "TOPLEFT", ah, s.side == "LEFT" and "TOPLEFT" or "TOPRIGHT", 0, y)
+            else
+                if used[side] and math.abs(used[side] - y) < b:GetHeight() + 4 then y = used[side] - b:GetHeight() - 4 end   -- never on top of each other
+                b:SetPoint("TOP" .. side, UIParent, "BOTTOM" .. side, 0, y)
+            end
+            used[side] = y
+        end
+        if w.tab then w.tab:SetShown(want and true or false) end
+    end
+end
+
+---------------------------------------------------------------------------------------------------
+
+function ns.Open(key)
+    local w = W[key]
+    if not w.frame then w.build() end
+    set(w).collapsed, hidden = nil, false
+    place(w); dress(w); w.layout(w.frame); w.frame:SetAlpha(1); w.frame:Show()
+    ns.Tabs(); ns.Refresh()
+end
+function ns.Close(key)
+    local w = W[key]
+    set(w).collapsed, w.again = nil, nil
+    if w.frame then w.frame:Hide() end
+    ns.Tabs()
+end
+function ns.Collapse(key)
+    local w = W[key]
+    if w.frame then w.frame:Hide() end
+    set(w).collapsed = true; w.byHand = not ns.atAuctionHouse
+    ns.Tabs()
+end
+function ns.IsOpen(key) local f = W[key] and W[key].frame; return f and f:IsShown() or false end
+function ns.IsCollapsed(key) return ns.DB.ui[key].collapsed and true or false end
+function ns.Prepared(key, build, count, hint) local w = W[key]; w.build, w.count, w.hint = build, count, hint end
+
+-- Call after any setting changes.
+function ns.ApplyUI()
+    fonts()
+    for _, key in ipairs(ORDER) do
+        local w = W[key]
+        if w.frame then place(w); dress(w); w.layout(w.frame) end
+    end
+    ns.Tabs(); ns.Refresh()
+end
+function ns.ApplyBack() for _, key in ipairs(ORDER) do if W[key].frame then dress(W[key]) end end end
+function ns.ResetUI()
+    local open = { main = ns.IsCollapsed("main"), sell = ns.IsCollapsed("sell") }
+    ns.DB.ui, ns.DB.dock = nil, nil
+    ns.SetupUI()
+    for key, was in pairs(open) do ns.DB.ui[key].collapsed = was or nil end
+    ns.ApplyUI()
+end
+
+-- Optional: out of the way in a fight, and back afterwards.
+function ns.Combat(fighting)
+    if fighting and not ns.DB.ui.combat then return end
+    for _, key in ipairs(ORDER) do
+        local w = W[key]
+        if fighting then w.again = ns.IsOpen(key) or nil; if w.again then w.frame:Hide() end
+        elseif w.again then w.again = nil; w.frame:Show() end
+    end
+    hidden = fighting
+    ns.Tabs(); if not fighting then ns.Refresh() end
+end

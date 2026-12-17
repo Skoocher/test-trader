@@ -1,0 +1,13 @@
+## Interface: 16001
+## Title: Market Trader
+## Notes: Finds trading chances, prepares your listings and records your trades. Type /mt
+## Version: 1.5.0
+## SavedVariables: MarketTraderDB
+## AddonCompartmentFunc: MarketTrader_Toggle
+
+Data.lua
+Core.lua
+Sell.lua
+Stock.lua
+Window.lua
+UI.lua

@@ -1,0 +1,397 @@
+-- Market Trader: records your own trades and holds the price data. It never buys or cancels, and only lists when you click Post.
+local _, ns = ...
+local DB, char
+local HOUR, MAX_LOG = 3600, 20000
+
+-- The modern client can hand addons "secret" values that error when used. Treat those as missing.
+local function plain(v)
+    if v ~= nil and issecretvalue and issecretvalue(v) then return nil end
+    return v
+end
+local function num(v) return tonumber(plain(v)) or 0 end
+local function clean(s) return (tostring(plain(s) or ""):gsub("[|\"\\\r\n]", " ")) end
+local function now() return (GetServerTime and GetServerTime()) or time() end
+ns.num, ns.clean, ns.now = num, clean, now
+
+function ns.Money(c)
+    c = math.floor(num(c) + .5)
+    local sign = c < 0 and "-" or ""
+    c = math.abs(c)
+    local g, s, k = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+    local out = {}
+    if g > 0 then out[#out + 1] = g .. "g" end
+    if s > 0 then out[#out + 1] = s .. "s" end
+    if k > 0 and g < 10 then out[#out + 1] = k .. "c" end
+    return sign .. (#out > 0 and table.concat(out, " ") or "0c")
+end
+
+function ns.Item(id)
+    local d = MarketTrader_Data.items[id]
+    return d and { name = d[1], min = d[2], usual = d[3], sold = d[4], listed = d[5], signal = d[6], trend = d[7] or 0, curve = d[8] }
+end
+
+-- Which strategy currently recommends this item, so a purchase can be credited to it.
+function ns.Strategy(id)
+    for _, c in ipairs(MarketTrader_Data.chances) do
+        if c[2] == id and c[1] ~= "craft" then return c[1] end
+    end
+    return ""
+end
+
+local idByName
+function ns.IdFromName(name)
+    if not idByName then
+        idByName = {}
+        for id, d in pairs(MarketTrader_Data.items) do idByName[d[1]:lower()] = id end
+    end
+    return idByName[clean(name):lower()] or 0
+end
+
+-- One line per event: kind|time|character|item id|name|amount|...
+function ns.Log(kind, ...)
+    local t = { kind, now(), char }
+    for i = 1, select("#", ...) do t[#t + 1] = clean((select(i, ...))) end
+    local line, same = table.concat(t, "|"), 0
+    -- Two identical sales in the same second are still two sales, so number the repeats.
+    for k = #DB.log, math.max(1, #DB.log - 100), -1 do
+        if DB.log[k] == line or DB.log[k]:sub(1, #line + 2) == line .. "|#" then same = same + 1 end
+    end
+    if same > 0 then line = line .. "|#" .. same + 1 end
+    DB.log[#DB.log + 1] = line
+    if #DB.log > MAX_LOG then table.remove(DB.log, 1) end
+    if ns.Refresh then ns.Refresh() end
+end
+
+---------------------------------------------------------------------------------------------------
+-- Mail: the game's own invoices give exact sale prices, cuts and deposits.
+
+local function subjectName(subject, pattern)
+    if not pattern or type(subject) ~= "string" then return end
+    local p = pattern:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("%%s", "(.+)")
+    return subject:match("^" .. p .. "$")
+end
+
+local function attachments(index)
+    local id, qty = nil, 0
+    for a = 1, (ATTACHMENTS_MAX_RECEIVE or 16) do
+        local _, itemID, _, count = GetInboxItem(index, a)
+        itemID = plain(itemID)
+        if itemID then
+            id = id or itemID
+            if itemID == id then qty = qty + math.max(1, num(count)) end
+        end
+    end
+    return id, qty
+end
+
+-- Mail has no ID, so a letter is recognised by its contents and its expiry time.
+local function isNew(sig, expires, used)
+    for k, s in ipairs(DB.seen) do
+        if not used[k] and s[1] == sig and math.abs(s[2] - expires) <= 65 then used[k] = true; return false end
+    end
+    DB.seen[#DB.seen + 1] = { sig, expires }
+    used[#DB.seen] = true
+    return true
+end
+
+-- A sale, an expiry or a cancellation means those goods are no longer listed.
+local function unlist(id, qty, gross)
+    local own = DB.owned[char]
+    if not own or not id or id == 0 then return end
+    if gross and own[2] >= gross then own[2] = own[2] - gross; return end      -- already counted as sold, now paid
+    local out = {}
+    for i, n, p in own[1]:gmatch("(%d+):(%d+):(%d+)") do
+        n = tonumber(n)
+        if tonumber(i) == id and qty > 0 then local take = math.min(n, qty); n = n - take; qty = qty - take end
+        if n > 0 then out[#out + 1] = i .. ":" .. n .. ":" .. p end
+    end
+    own[1] = table.concat(out, ",")
+end
+
+function ns.ScanMail()
+    local t, used = now(), {}
+    for k = #DB.seen, 1, -1 do if DB.seen[k][2] < t - 86400 then table.remove(DB.seen, k) end end
+    for i = 1, num((GetInboxNumItems())) do
+        local _, _, _, subject, money, _, days, items = GetInboxHeaderInfo(i)
+        subject, money, items = plain(subject), num(money), num(items)
+        local expires = t + math.floor(num(days) * 86400)
+        local kind, name, _, bid, buyout, deposit, cut, _, _, _, count = GetInboxInvoiceInfo(i)
+        kind, name = plain(kind), plain(name)
+        if kind == "seller" and money > 0 then
+            local gross, qty = money - num(deposit) + num(cut), math.max(1, num(count))
+            if isNew(table.concat({ "S", clean(name), qty, money }, "|"), expires, used) then
+                unlist(ns.IdFromName(name), qty, gross)
+                ns.Log("S", ns.IdFromName(name), name, qty, gross, num(deposit), num(cut))
+            end
+        elseif kind == "buyer" and items > 0 then
+            local id, qty = attachments(i)
+            if qty == 0 then qty = math.max(1, num(count)) end
+            id = id or ns.IdFromName(name)
+            local paid = num(bid) > 0 and num(bid) or num(buyout)
+            if isNew(table.concat({ "B", id, qty, paid }, "|"), expires, used) then
+                local strat = ns.Strategy(id)
+                local best                               -- the price agreed at the auction house is the most reliable
+                for k, b in ipairs(DB.transit) do
+                    if b.id == id and b.char == char and b.qty >= qty and (not best or b.qty == qty and DB.transit[best].qty ~= qty) then best = k end
+                end
+                if best then                             -- a big purchase can arrive in several letters
+                    local b = DB.transit[best]
+                    paid, strat = math.floor(b.paid * qty / b.qty + .5), b.strat
+                    b.paid, b.qty = b.paid - paid, b.qty - qty
+                    if b.qty <= 0 then table.remove(DB.transit, best) end
+                end
+                ns.Log("B", id, name, qty, paid, strat)
+            end
+        elseif not kind and items > 0 then
+            local gone = subjectName(subject, AUCTION_EXPIRED_MAIL_SUBJECT)
+            local pulled = not gone and subjectName(subject, AUCTION_REMOVED_MAIL_SUBJECT)
+            if gone or pulled then
+                local id, qty = attachments(i)
+                if isNew(table.concat({ "X", id or 0, qty, subject }, "|"), expires, used) then
+                    unlist(id, qty)
+                    ns.Log(gone and "X" or "C", id or 0, ((gone or pulled):gsub("%s+%(%d+%)$", "")), qty)
+                end
+            end
+        end
+    end
+end
+
+---------------------------------------------------------------------------------------------------
+-- Auction house: what you agreed to pay, what you post, and what you have listed.
+
+local buying, posting
+
+local function hook(tbl, name, fn)
+    if tbl and tbl[name] then hooksecurefunc(tbl, name, function(...) pcall(fn, ...) end) end
+end
+
+local function notePost(kind)
+    return function(location, duration, qty, a, b)
+        local id = C_Item.GetItemID(location)
+        local deposit = kind == "commodity" and C_AuctionHouse.CalculateCommodityDeposit(id, duration, qty)
+            or kind == "item" and C_AuctionHouse.CalculateItemDeposit(location, duration, qty)
+        posting = { id = id, qty = qty, unit = kind == "commodity" and a or b or a, deposit = num(deposit), at = now() }
+    end
+end
+
+function ns.ReadOwned()
+    local list, pending = {}, 0
+    for _, o in ipairs(C_AuctionHouse.GetOwnedAuctions() or {}) do
+        local id, price = plain(o.itemKey and o.itemKey.itemID), num(o.buyoutAmount)
+        if o.status == (Enum.AuctionStatus and Enum.AuctionStatus.Sold or 1) then pending = pending + price
+        elseif id then
+            list[#list + 1] = id .. ":" .. num(o.quantity) .. ":" .. price
+            if o.itemLink and not ns.Item(id) then DB.names[id] = clean(o.itemLink:match("%[(.-)%]") or "") end
+        end
+    end
+    DB.owned[char] = { table.concat(list, ","), pending, now() }
+end
+
+---------------------------------------------------------------------------------------------------
+-- Net worth: gold, tracked goods in bags and bank, and goods on auction. One record an hour.
+
+function ns.Snapshot()
+    if not char then return end
+    local t, count, stock = now(), {}, {}
+    for id in pairs(MarketTrader_Data.items) do
+        local n = num(C_Item.GetItemCount(id, true, false, true))
+        if n > 0 then count[id] = n end
+    end
+    for k = #DB.transit, 1, -1 do                        -- bought but still in the post
+        local b = DB.transit[k]
+        if b.at < t - 3 * 86400 then table.remove(DB.transit, k)
+        elseif b.char == char then count[b.id] = (count[b.id] or 0) + b.qty end
+    end
+    for id, n in pairs(count) do stock[#stock + 1] = id .. ":" .. n end
+    table.sort(stock)
+    local own = DB.owned[char] or { "", 0 }
+    local line = table.concat({ "N", t, char, num(GetMoney()), table.concat(stock, ","), own[1], own[2] }, "|")
+    for k = #DB.log, math.max(1, #DB.log - 200), -1 do
+        local at, who = DB.log[k]:match("^N|(%d+)|([^|]*)|")
+        if at and who == char then
+            if math.floor(tonumber(at) / HOUR) == math.floor(t / HOUR) then table.remove(DB.log, k) end
+            break
+        end
+    end
+    DB.log[#DB.log + 1] = line
+    pcall(ns.Hold)
+end
+
+---------------------------------------------------------------------------------------------------
+-- Totals for the in-game Results tab.
+
+function ns.Totals(seconds)
+    local from, r = now() - seconds, { sales = 0, spent = 0, sold = 0, failed = 0 }
+    for _, line in ipairs(DB.log) do
+        local f = { strsplit("|", line) }
+        if tonumber(f[2]) >= from then
+            local k = f[1]
+            if k == "S" then r.sales = r.sales + num(f[7]) - num(f[9]); r.sold = r.sold + 1
+            elseif k == "W" then r.sales = r.sales + num(f[7])
+            elseif k == "B" or k == "V" then r.spent = r.spent + num(f[7])
+            elseif k == "X" or k == "C" then r.failed = r.failed + 1 end
+        end
+    end
+    return r
+end
+
+function ns.Export()
+    local t = {}
+    for _, line in pairs(DB.hold) do t[#t + 1] = line end
+    table.sort(t)
+    return table.concat(DB.log, "\n") .. "\n" .. table.concat(t, "\n")
+end
+
+---------------------------------------------------------------------------------------------------
+-- Live check: asks the auction house for one item's current prices.
+
+local checking
+function ns.Levels(id, done)
+    checking = { id = id, levels = done }
+    C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(id), { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }, false)
+end
+function ns.Check(id, limit, done)
+    if not ns.atAuctionHouse then return done("Open the auction house first.") end
+    local answered
+    C_Timer.After(6, function() if not answered then answered = true; done("No answer. Search for it in the auction house window.") end end)
+    ns.Levels(id, function(levels)
+        if answered then return end
+        answered = true
+        local units = 0
+        for _, l in ipairs(levels) do if l[1] <= limit then units = units + l[2] end end
+        local cheapest = levels[1] and levels[1][1]
+        if not cheapest then done("None for sale right now.")
+        elseif units > 0 then done(("Still there: %d at or below %s. Cheapest is %s."):format(units, ns.Money(limit), ns.Money(cheapest)))
+        else done(("Gone: the cheapest is now %s."):format(ns.Money(cheapest))) end
+    end)
+end
+
+local function checked(id)
+    if not checking or checking.id ~= id then return end
+    local done, levels = checking.levels, {}
+    checking = nil
+    for i = 1, num(C_AuctionHouse.GetNumCommoditySearchResults(id)) do
+        local r = C_AuctionHouse.GetCommoditySearchResultInfo(id, i)
+        -- your own listings are left out, so you never compete with yourself
+        if r then
+            local others = num(r.quantity) - num(r.numOwnerItems)
+            if others > 0 then levels[#levels + 1] = { num(r.unitPrice), others } end
+        end
+    end
+    table.sort(levels, function(a, b) return a[1] < b[1] end)
+    done(levels)
+end
+
+---------------------------------------------------------------------------------------------------
+
+local on = {}
+function on.ADDON_LOADED(name)
+    if name ~= "MarketTrader" then return end
+    MarketTraderDB = type(MarketTraderDB) == "table" and MarketTraderDB or {}
+    DB = MarketTraderDB
+    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names" }) do DB[k] = DB[k] or {} end
+    ns.DB = DB
+    ns.SetupUI(); ns.ReadyUI()
+
+    hook(C_AuctionHouse, "StartCommoditiesPurchase", function(id, qty) buying = { id = id, qty = qty } end)
+    hook(C_AuctionHouse, "PostCommodity", notePost("commodity"))
+    hook(C_AuctionHouse, "ConfirmPostCommodity", notePost("commodity"))
+    hook(C_AuctionHouse, "PostItem", notePost("item"))
+    if BuyMerchantItem then
+        hooksecurefunc("BuyMerchantItem", function(index, qty)
+            pcall(function()
+                local m = C_MerchantFrame.GetItemInfo(index)
+                local id, pack = GetMerchantItemID(index), math.max(1, num(m.stackCount))
+                qty = num(qty) > 0 and num(qty) or pack
+                if ns.Item(id) and num(m.price) > 0 then ns.Log("V", id, m.name, qty, math.floor(num(m.price) * qty / pack + .5)) end
+            end)
+        end)
+    end
+    hook(C_Container, "UseContainerItem", function(bag, slot)
+        if not ns.atMerchant then return end
+        local c = C_Container.GetContainerItemInfo(bag, slot)
+        local name, _, _, _, _, _, _, _, _, _, price = C_Item.GetItemInfo(c.itemID)
+        if num(price) > 0 then ns.Log("W", c.itemID, name, num(c.stackCount), num(price) * num(c.stackCount)) end
+    end)
+    if TooltipDataProcessor then
+        TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tip, data)
+            local ok, id = pcall(function() return plain(data.id) end)
+            if not ok or not id or not tip.AddDoubleLine or not DB.ui.tips then return end
+            local d, who = ns.Item(id), {}
+            for k, h in ipairs(ns.Holders(id)) do if k <= 5 then who[k] = h[1] .. " " .. h[2] end end
+            if #who > 0 then tip:AddDoubleLine("Held by", table.concat(who, ", "), .56, .82, .68, 1, 1, 1) end
+            if not d or d.min == 0 then return end
+            tip:AddDoubleLine("Market Trader", d.signal, .56, .82, .68, 1, 1, 1)
+            tip:AddDoubleLine("Cheapest / usual", ns.Money(d.min) .. " / " .. (d.usual > 0 and ns.Money(d.usual) or "?"), .7, .7, .7, 1, 1, 1)
+            tip:AddDoubleLine("Sold in 24h / listed", d.sold .. " / " .. d.listed, .7, .7, .7, 1, 1, 1)
+        end)
+    end
+end
+function on.PLAYER_LOGIN()
+    char = clean(UnitName("player"))
+    ns.char = char
+    C_Timer.After(8, function() ns.Snapshot(); ns.Gear(); ns.Tabs() end)
+    local age = (now() - MarketTrader_Data.ts) / HOUR
+    if MarketTrader_Data.ts == 0 then ns.Say("no prices yet. Install the addon from your dashboard.")
+    elseif age > 6 then ns.Say(("prices are %d hours old. Run \"Update prices\" in the addon folder, then /reload."):format(age))
+    else ns.Say("type /mt to see today's chances.") end
+end
+function on.PLAYER_LOGOUT() ns.Snapshot(); pcall(ns.Gear) end
+function on.MAIL_INBOX_UPDATE() ns.ScanMail(); pcall(ns.ScanMailGoods) end
+function on.MAIL_CLOSED() ns.Snapshot() end
+function on.MERCHANT_SHOW() ns.atMerchant = true end
+function on.MERCHANT_CLOSED() ns.atMerchant = false; ns.Snapshot() end
+function on.AUCTION_HOUSE_SHOW()
+    ns.atAuctionHouse, ns.toldUndercut = true, false
+    C_Timer.After(.1, function() if ns.atAuctionHouse then ns.AutoSide() end end)
+    C_Timer.After(2, function() if ns.atAuctionHouse then pcall(C_AuctionHouse.QueryOwnedAuctions, {}) end end)
+end
+function on.AUCTION_HOUSE_CLOSED() ns.atAuctionHouse = false; checking = nil; ns.sale = nil; ns.Snapshot(); ns.CloseSide() end
+function on.PLAYER_REGEN_DISABLED() ns.Combat(true) end
+function on.PLAYER_REGEN_ENABLED() ns.Combat(false) end
+function on.DISPLAY_SIZE_CHANGED() if DB then ns.ApplyUI() end end
+function on.UI_SCALE_CHANGED() if DB then ns.ApplyUI() end end
+function on.MAIL_SHOW() ns.Remind() end
+function on.BANKFRAME_OPENED()
+    ns.atBank = true
+    C_Timer.After(.5, function() pcall(ns.ScanBank) end)
+    ns.Remind()
+end
+function on.BANKFRAME_CLOSED() ns.atBank = false; ns.Snapshot() end
+-- Spell events can carry hidden values during fights, so read them carefully.
+local function spell(fn) return function(unit, _, id) if plain(unit) == "player" then pcall(fn, plain(id)) end end end
+on.UNIT_SPELLCAST_START = spell(function(id) ns.DisenchantStart(id) end)
+on.UNIT_SPELLCAST_SUCCEEDED = spell(function(id) ns.DisenchantDone(id) end)
+on.UNIT_SPELLCAST_INTERRUPTED = spell(function(id) ns.DisenchantStop(id) end)
+function on.LOOT_CLOSED() C_Timer.After(.5, function() pcall(ns.DisenchantCheck) end) end
+local redraw
+function on.BAG_UPDATE_DELAYED()                         -- keep the Sell panel in step with your bags
+    pcall(ns.DisenchantCheck)
+    if ns.atBank then pcall(ns.ScanBank) end
+    if redraw or not (ns.SideOpen() or ns.IsCollapsed("sell")) then return end
+    redraw = true
+    C_Timer.After(.3, function() redraw = false; ns.Refresh() end)
+end
+function on.OWNED_AUCTIONS_UPDATED() ns.ReadOwned(); pcall(ns.Hold); ns.TellUndercut(); if ns.Refresh then ns.Refresh() end end
+function on.AUCTION_HOUSE_SHOW_ERROR() posting = nil; ns.PostFailed() end
+function on.COMMODITY_PRICE_UPDATED(_, total) if buying then buying.paid = num(total) end end
+function on.COMMODITY_PURCHASE_FAILED() buying = nil end
+function on.COMMODITY_PURCHASE_SUCCEEDED()
+    if buying and buying.paid then
+        DB.transit[#DB.transit + 1] = { id = buying.id, qty = buying.qty, paid = buying.paid, strat = ns.Strategy(buying.id), char = char, at = now() }
+    end
+    buying = nil
+end
+function on.AUCTION_HOUSE_AUCTION_CREATED()
+    if posting and now() - posting.at < 60 then
+        local d = ns.Item(posting.id)
+        ns.Log("P", posting.id, d and d.name or "", posting.qty, posting.unit, posting.deposit)
+        ns.Posted(posting.id)
+    end
+    posting = nil
+end
+on.COMMODITY_SEARCH_RESULTS_UPDATED = checked
+
+local f = CreateFrame("Frame")
+for e in pairs(on) do f:RegisterEvent(e) end
+f:SetScript("OnEvent", function(_, e, ...) on[e](...) end)
