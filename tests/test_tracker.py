@@ -6,7 +6,7 @@ from tracker import analysis, blizzard, catalog, movement, strategies
 from tracker.store import Store
 
 H = 3600
-CFG = {**collect.config(), "starter_history": False}
+CFG = {**collect.config(), "starter_history": False, "min_chance_profit_copper": 0}
 many = lambda start, n, price, left="VERY_LONG", item=1, qty=1: {str(start + k): [item, price, qty, left] for k in range(n)}
 
 
@@ -77,7 +77,7 @@ class Analysis(unittest.TestCase):
 
 class Strategies(unittest.TestCase):
     def setup(self, **d):
-        base = dict(min=800, low=800, med=900, typical=1000, sold24=100, stock_hours=20, change24=0, change72=0, sold_before=100, signal="Moving")
+        base = dict(min=800, low=800, med=900, typical=1000, sold24=100, qty=100, stock_hours=20, change24=0, change72=0, sold_before=100, signal="Moving")
         return dict(items={1: {}}, vendor={}, sells={}, recipes=[]), {1: {**base, **d}}
     def find(self, cat, info, levels, other=None):
         return {c["strat"]: c for c in strategies.find(cat, info, {1: levels}, {1: []}, [], other, 1797379200, CFG)}
@@ -119,6 +119,34 @@ class Strategies(unittest.TestCase):
         self.assertEqual((s["hit"], s["ret"]), (0, -16.9))
 
 
+class LiveLessons(unittest.TestCase):
+    """Cases seen in the first real data, 17 December 2026."""
+    def test_one_wild_hour_is_not_a_pattern(self):
+        now, rows = 1797379200, []
+        for k in range(30 * 24, -1, -1):
+            h = (now - k * H) // H % 24; price = 1200 if h in (19, 20, 21) else 1000
+            if k == 100: price = 60000                                      # one silly hour on one day
+            rows.append([now - k * H, price, price, price, 5, 1, 1, 1, 0, 0])
+        b = analysis.best_hours(rows, now, "UTC"); self.assertEqual((b["sell"], b["swing"]), (20, 20.0)); self.assertLess(max(b["curve"]), 1300)
+
+    def test_penny_flips_and_wrong_vendor_prices_are_dropped(self):
+        base = dict(min=240, low=240, med=300, typical=300, signal="Surplus", sold24=0, change24=0, change72=0, sold_before=None, stock_hours=None)
+        cat = dict(items={1: dict(name="Hide", cat="")}, vendor={}, sells={1: 250}, recipes=[])
+        find = lambda levels, least=5000, **k: [c["strat"] for c in strategies.find(cat, {1: {**base, "qty": sum(q for _, q in levels), **k}}, {1: levels}, {1: []}, [], None, 1797379200, {**CFG, "min_chance_profit_copper": least})]
+        self.assertEqual(find([(249, 90), (300, 500)]), [])                                                  # 90 copper for 90 clicks
+        self.assertEqual(find([(100, 90), (300, 500)]), ["vendor"])
+        self.assertEqual(find([(85, 993), (300, 5)]), [])                                                    # nearly all of them under the vendor price: that price is out of date
+        self.assertEqual(find([(100, 90), (300, 500)], typical=150), [])
+
+
+class MarketHours(unittest.TestCase):
+    def test_new_items_borrow_the_market(self):
+        shape = {h: 1.1 if h == 20 else 1 for h in range(24)}
+        hours = {i: dict(days=20, shape=dict(shape)) for i in range(20)}; hours[99] = dict(days=2)
+        m = analysis.market_hours(hours); self.assertEqual((m[20], m[3]), (1100, 1000)); self.assertNotIn("shape", hours[1])
+        self.assertIsNone(analysis.market_hours({1: dict(days=20, shape=shape)}))
+
+
 class Seed(unittest.TestCase):
     """Uses the layout described on auctionhouse.tk.gg/data."""
     NOW = 1797379200
@@ -138,12 +166,12 @@ class Seed(unittest.TestCase):
     def test_fills_the_past_and_keeps_our_own(self):
         s, cat = self.setup(); p = self.run_(s, cat, lambda i: self.answer())
         h = s.items[1]["h"]
-        self.assertEqual((len(h), h[-1][4], h[1]), (721, 5, [self.NOW - 719 * H, 100, 100, 109, 50, 4, 2, 1, 0, 0]))
-        self.assertEqual([r[1:] for r in s.items[1]["d"]], [[80, 90, 90, 40, 7, 0]])
+        self.assertEqual((len(h), h[-1][4], h[1]), (28 * 24 + 1, 5, [self.NOW - (28 * 24 - 1) * H, 100, 100, 109, 50, 4, 2, 1, 0, 0]))
+        self.assertEqual(s.items[1]["d"], [])                                                           # the daily row from November is past the limit
         self.assertEqual(h, sorted(h)); self.assertEqual(p["done"], [1])
         d = analysis.describe(h, self.NOW)
         self.assertEqual((d["typical"], d["signal"]), (100, "High demand"))                             # useful from the first run
-        self.assertEqual(analysis.best_hours(h, self.NOW, "Europe/London")["days"] >= 28, True)
+        self.assertEqual(analysis.best_hours(h, self.NOW, "Europe/London")["days"] >= 27, True)
         calls = []; self.run_(s, cat, calls.append, p); self.assertEqual(calls, [])                      # never asked twice
 
     def test_wrong_house_units_or_layout_changes_nothing(self):
@@ -199,14 +227,22 @@ class Leatherworking(unittest.TestCase):
 
     def test_disenchant_value_by_hand(self):
         c = self.run_(None)                              # nobody sells the gloves, but the dust sells
-        # 75% x 1.5 dust x 28s50 + 20% x 1.5 essence x 95s + 5% shard x 3g80 = 3206.25 + 2850 + 1900
-        self.assertEqual((c["verdict"], c["cost"], c["sell"], c["profit"]), ("Disenchant", 2500, 7956, 5456))
+        # 75% x 1.5 dust x 28s50 + 20% x 1.5 essence x 95s = 3206.25 + 2850. The 5% shard is luck, so it isn't counted.
+        self.assertEqual((c["verdict"], c["cost"], c["sell"], c["profit"]), ("Disenchant", 2500, 6056, 3556))
 
     def test_sells_whole_when_that_pays_more(self):
         c = self.run_(30000, sold7=14); self.assertEqual((c["verdict"], c["profit"]), ("Craft", 26000)); self.assertIn("14 sell a week", c["why"])
 
     def test_dear_listing_nobody_buys_is_disenchanted_instead(self):
         self.assertEqual(self.run_(30000)["verdict"], "Disenchant")
+
+    def test_luck_is_not_a_plan(self):
+        self.info = None; c = self.run_(None, dust=400); self.assertEqual(c["verdict"], "Skip")              # 75% of the time you would lose gold
+        c = self.run_(None, facts=(3, 60, 4, 0)); self.assertEqual((c["verdict"], c["sell"]), ("Disenchant", round(40000 * .95 * .995)))     # a blue gives its shard every time
+        info = {20725: dict(min=9000000, typical=9000000), 14344: dict(min=40000, typical=40000)}
+        cat = dict(gear_facts={3: [3, 60, 4, 0], 4: [4, 60, 4, 0]}, sells={})
+        self.assertEqual(round(analysis.break_down(3, cat, info, CFG)["value"]), 37810)                      # a 900g Nexus Crystal adds nothing
+        self.assertIsNone(analysis.break_down(4, cat, info, CFG))                                            # and epics are never broken down for one
 
     def test_neither_pays(self):
         self.assertEqual(self.run_(None, dust=10, facts=(2, 12, 4, 0))["verdict"], "No price")          # its dust isn't listed at all
@@ -216,10 +252,10 @@ class Leatherworking(unittest.TestCase):
     def test_becomes_a_chance_sized_to_the_dust_market(self):
         c = self.run_(None)
         x = strategies.find(self.cat, self.info, self.books, __import__("collections").defaultdict(list), [c], None, 1797379200, CFG)[0]
-        self.assertEqual((x["strat"], x["units"], x["profit"]), ("disenchant", 18, 5456 * 18))            # a fifth of 100 dust / 1.125 each
+        self.assertEqual((x["strat"], x["units"], x["profit"]), ("disenchant", 18, 3556 * 18))            # a fifth of 100 dust / 1.125 each
 
     def test_recipes_for_the_same_dust_share_one_limit(self):
-        c = self.run_(None); self.assertEqual((c["main"], c["vs_raw"]), (16204, 7956 - 1900 - 500))
+        c = self.run_(None); self.assertEqual((c["main"], c["vs_raw"]), (16204, 6056 - 1900 - 500))
         two = {**c, "product": 4, "profit": 1}; self.cat["items"][4] = dict(name="4", cat=""); self.cat["gear_facts"][4] = [2, 58, 4, 0]
         self.cat["recipes"].append({**self.cat["recipes"][0], "product": 4})
         x = [v for v in strategies.find(self.cat, self.info, self.books, __import__("collections").defaultdict(list), [c, two], None, 1797379200, CFG) if v["strat"] == "disenchant"]
@@ -239,8 +275,8 @@ class Leatherworking(unittest.TestCase):
             live = [dict(product=13510, qty=1, reagents=[[13468, 1]], name="Flask")]
             c = catalog.load(CFG, os.path.join(d, "c"), lambda _: ({"8170": "Rugged Leather"}, live, gear, {"15063": [3, 59, 4]}), now=10 ** 9)
         self.assertEqual(c["gear_facts"], {15063: [3, 59, 4, 11701]}); self.assertEqual(c["vendor"][14341], 5000)
-        self.assertEqual((c["items"][15063]["cat"], c["items"][8170]["cat"], c["items"][16204]["cat"]), ("Leatherworking", "Leather and hides", "Enchanting"))
-        self.assertNotIn(5, c["items"])
+        self.assertEqual((c["items"][15063]["cat"], c["items"][8170]["cat"], c["items"][16204]["cat"]), ("Made with leatherworking", "Leather and hides", "Enchanting"))
+        self.assertEqual(c["items"][5]["cat"], "Made with tailoring")
 
 
 class Catalog(unittest.TestCase):
@@ -260,6 +296,90 @@ class Catalog(unittest.TestCase):
             self.assertEqual(a["items"][250001], dict(name="Death Lotus", cat="Herb")); self.assertNotIn(777, a["items"])
             b = catalog.load(CFG, p, broken, now=2 * 10 ** 9)
             self.assertEqual(len(b["recipes"]), 1); self.assertEqual(b["source"], "umbral")
+
+
+class AllProfessions(unittest.TestCase):
+    def test_every_profession_by_default_and_old_settings_are_replaced(self):
+        self.assertEqual(len(collect.config()["professions"]), 9); self.assertIn("first-aid", collect.config()["professions"])
+
+    def test_newly_added_professions_load_the_same_day(self):
+        calls = []
+        def fetch(_): calls.append(1); return {"13468": "Black Lotus"}, [dict(product=13510, qty=1, reagents=[[13468, 1]], name="Flask")], [], {}, {}
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "c.json"); t = 10 ** 9
+            catalog.load(CFG, p, fetch, t); catalog.load(CFG, p, fetch, t + 3600); self.assertEqual(len(calls), 1)
+            old = json.load(open(p)); del old["asked"]; json.dump(old, open(p, "w"))                      # saved by an earlier version
+            catalog.load(CFG, p, fetch, t + 7200); catalog.load(CFG, p, fetch, t + 10800); self.assertEqual(len(calls), 2)
+
+    def test_smelting_weaving_and_vendor_parts_feed_each_other(self):
+        """Robe = 2 bolts + vendor thread. A bolt is dear to buy but cheap to weave from cloth. Mooncloth has a cooldown."""
+        gear = [dict(product=1, qty=1, reagents=[[14048, 2], [14341, 1]], name="Robe", prof="tailoring"), dict(product=14048, qty=1, reagents=[[14047, 5]], name="Bolt of Runecloth", prof="tailoring"),
+                dict(product=14342, qty=1, reagents=[[14256, 2]], name="Mooncloth", prof="tailoring"), dict(product=3575, qty=1, reagents=[[2772, 1]], name="Smelt Iron", prof="mining")]
+        cat = catalog.add_professions(dict(items={}, recipes=[], vendor={}, names={}, gear=gear, facts={}, sells={}), CFG)
+        item = lambda p: dict(min=p, typical=p, signal="Moving", sold24=100, qty=10, sold7=700)
+        info = {1: item(60000), 14048: item(9000), 14047: item(1000), 14342: item(90000), 14256: item(10000), 3575: item(5000), 2772: item(2000)}
+        books = {i: [(d["min"], 10 ** 6)] for i, d in info.items()}
+        got = {c["product"]: c for c in analysis.crafting(cat, books, info, CFG)}
+        self.assertEqual((got[1]["cost"], got[1]["parts"][0]["how"], got[1]["profit"], got[1]["prof"]), (15000, "craft", 57000 - 15000, "tailoring"))
+        self.assertEqual((got[3575]["profit"], got[3575]["prof"]), (2750, "mining")); self.assertTrue(got[14342]["transmute"])
+        self.assertEqual(cat["items"][1]["cat"], "Made with tailoring")
+
+
+class Lessons(unittest.TestCase):
+    def test_where_recipes_come_from(self):
+        from tracker import addon
+        gear = [dict(product=15063, qty=1, reagents=[[8170, 1]], name="Devilsaur Gauntlets", prof="leatherworking", skill=290, taught=[15758]), dict(product=2302, qty=1, reagents=[[8170, 1]], name="Boots", prof="leatherworking", skill=None, taught=[]),
+                dict(product=250615, qty=1, reagents=[[8170, 1]], name="Thorium Poleaxe", prof="blacksmithing", skill=260, taught=[251467]), dict(product=14152, qty=1, reagents=[[8170, 1]], name="Robe", prof="tailoring")]
+        cat = catalog.lessons(catalog.add_professions(dict(items={}, recipes=[], vendor={}, names={}, gear=gear, facts={}, sells={}), CFG))
+        catalog.widen(cat, [dict(item={"id": 251467}, buyout=90000, quantity=1), dict(item={"id": 251467}, buyout=25000, quantity=1)], [], CFG)
+        l = {r["product"]: r["learn"] for r in cat["recipes"]}
+        self.assertEqual((l[2302]["from"], l[15063]["skill"], l[15063]["from"]), ("Trainer", 290, "Vendor"))
+        self.assertEqual((l[250615]["from"], l[250615]["auction"], addon.where(l[250615])), ("Unknown", 25000, "on the auction house for 2g 50s"))     # new in Forever, but someone is selling it
+        self.assertEqual((l[14152]["skill"], l[14152]["from"], addon.where(dict(**{"from": "Drop"}, info="Random drop"))), (300, "Drop", "Random drop"))                                                                    # no live facts, so Classic's
+
+
+class Saving(unittest.TestCase):
+    def test_hourly_saves_are_small_and_lose_nothing(self):
+        from tracker import seed
+        with tempfile.TemporaryDirectory() as d:
+            cat, t = dict(items={1: dict(name="a", cat="Herb"), 2: dict(name="b", cat="Cloth")}), 1797379200
+            full, writes = {1: [], 2: []}, 0
+            stamp = lambda i: os.stat(os.path.join(d, "items", f"{i}.json")).st_mtime_ns
+            for k in range(60):
+                s = Store(d); was = stamp(1) if k else 0
+                if k == 30: seed.merge(s.items[1], [[t - H, 7, 7, 7, 1, 1, 0, 0, 0, 0]], [], 0); full[1].insert(0, t - H)
+                s.add(t + k * H, {str(i): [i, 100 + k, 5, "LONG"] for i in (1, 2)}, cat); s.trim(); s.save()
+                for i in full: full[i].append(t + k * H)
+                writes += stamp(1) != was
+                back = Store(d).items
+                for i in full: self.assertEqual([r[0] for r in back[i]["h"]], full[i])
+                self.assertEqual(back[2]["ladder"][0][0], 99 + k if k else 100)
+            self.assertLess(writes, 6)
+
+    def test_old_files_still_load(self):
+        with tempfile.TemporaryDirectory() as d:
+            from tracker.store import write
+            write(os.path.join(d, "items", "1.json"), dict(id=1, name="a", cat="Herb", h=[[5, 1, 1, 1, 1, 1, 0, 0, 0, 0]], d=[], ladder=[[1, 1, None]]))
+            self.assertEqual(Store(d).items[1]["ladder"], [[1, 1, None]])
+
+
+class Materials(unittest.TestCase):
+    def widen(self, listed, known=(), **cfg):
+        c = {**CFG, "max_other_goods": 0, **cfg}; cat = catalog.build(c, {"5001": "Forever Ore", "5002": "Forever Stew", "5003": "Forever Dust", "5004": "Odd Book"})
+        cat.update(gear=[dict(product=1, qty=1, reagents=[[5003, 1]], name="x", prof="tailoring")], facts={}, kinds={"5001": [7, 7], "5002": [0, 5]})
+        return catalog.widen(catalog.add_professions(cat, c), [dict(item={"id": i}, unit_price=5) for i, n in listed.items() for _ in range(n)], list(known), c)["items"]
+
+    def test_every_listed_material_is_followed(self):
+        # Thorium Ore, Runecloth, Huge Emerald, Elemental Sharpening Stone, Brilliant Wizard Oil, Nightfin Soup, and Forever's own ore
+        got = self.widen({10620: 1, 14047: 1, 12364: 1, 18262: 1, 20749: 1, 13931: 3, 5001: 1, 5003: 1, 5004: 50})
+        self.assertEqual([got[i]["cat"] for i in (10620, 14047, 12364, 18262, 20749, 13931, 5001, 5003)],
+                         ["Ore, bars and stone", "Cloth", "Gems", "Weapon oils and stones", "Weapon oils and stones", "Food and drink", "Ore, bars and stone", "Other trade goods"])
+        self.assertNotIn(5004, got); self.assertNotIn(17771, got)                                       # not a material; not for sale
+        self.assertEqual((got[16204]["cat"], got[12360]["cat"]), ("Enchanting", "Ore, bars and stone"))
+
+    def test_odd_food_waits_until_a_few_are_listed(self):
+        self.assertNotIn(5002, self.widen({5002: 2})); self.assertIn(5002, self.widen({5002: 3})); self.assertIn(5002, self.widen({}, known=[5002]))
+        self.assertNotIn(14047, self.widen({14047: 5}, follow_all_materials=False))
 
 
 class GearRecipes(unittest.TestCase):
@@ -305,16 +425,70 @@ class WholeRun(unittest.TestCase):
                 mock.patch.dict(os.environ, BNET_CLIENT_ID="a", BNET_CLIENT_SECRET="b"), mock.patch.dict(catalog.load.__globals__):
             catalog.load.__defaults__ = (catalog.fetch_live, None)
             self.assertEqual([collect.main(d) for _ in range(3)], [True, False, True])
-            item = json.load(open(os.path.join(d, "data/items/13468.json")))
+            item = Store(os.path.join(d, "data")).items[13468]
             self.assertEqual([r[6] for r in item["h"]], [None, 12]); self.assertEqual(item["ladder"], [[400000, 3, 15]])
             self.assertTrue(os.path.exists(os.path.join(d, "index.html")))
 
-    def test_old_hours_become_days(self):
+    def test_nothing_is_kept_past_thirty_days(self):
+        """Blizzard's API terms (2.18). An older version saved 60 days and daily rows forever: those must go at the first run, from the files too."""
+        now = 1797379200; row = lambda k: [now - k * H, 100, 100, 100, 5, 1, 1, 1, 0, 0]
+        def oldest(d):
+            t = []
+            for sub in ("items", "recent"):
+                for f in os.listdir(os.path.join(d, sub)):
+                    with open(os.path.join(d, sub, f), encoding="utf-8") as h: x = json.load(h)
+                    for i in ([x] if sub == "items" else x.values()): t += [r[0] for r in i["h"]] + [r[0] for r in i.get("d", [])]
+            return min(t)
         with tempfile.TemporaryDirectory() as d:
-            s = Store(d); cat = dict(items={1: dict(name="x", cat="Herb")})
-            for k in range(24 * 70): s.add(1780000000 + k * H, {"1": [1, 100, 5, "VERY_LONG"]}, cat)
-            for _ in range(2): s.trim(60, "Europe/London")
-            self.assertTrue(9 <= len(s.items[1]["d"]) <= 11); self.assertTrue(len(s.items[1]["h"]) <= 61 * 24)
+            from tracker.store import write
+            write(os.path.join(d, "items", "1.json"), dict(id=1, name="a", cat="Herb", h=[row(k) for k in range(60 * 24, 0, -1)], d=[[now - k * 86400, 1, 1, 1, 1, 1, 1] for k in range(200, 60, -1)]))
+            write(os.path.join(d, "items", "2.json"), dict(id=2, name="gone", cat="Herb", h=[row(k) for k in range(60 * 24, 40 * 24, -1)], d=[]))     # no longer followed
+            write(os.path.join(d, "state.json"), dict(ts=now - H, listings={}, known=[1]))
+            cat = dict(items={1: dict(name="a", cat="Herb")})
+            for k in range(0, 24 * 9):
+                s = Store(d); s.add(now + k * H, {"1": [1, 100, 5, "LONG"]}, cat); s.trim(); s.save()
+                self.assertGreater(oldest(d), now + k * H - 30 * 86400)
+            self.assertFalse(os.path.exists(os.path.join(d, "items", "2.json"))); self.assertEqual(len(s.items[1]["h"]), 28 * 24 + 1)
+        rec = dict(open=[], done=[dict(strat="deal", id=1, ts=now - k * 86400, end=now - k * 86400 + H, cost=1, sell=2, ret=1, won=True) for k in (40, 29, 20)])
+        strategies.score(rec, [], {}, now, dict(sells={}), CFG); self.assertEqual(len(rec["done"]), 1)
+
+
+class Daily(unittest.TestCase):
+    NOW = 1797379200 + 5 * H
+    def feed(self, house=113, **more):
+        day = self.NOW // 86400 * 86400; days = [day - k * 86400 for k in range(89, -1, -1)]
+        history = dict(region="eu", house=house, res="1d", days=days, fields=["minp", "mkt", "med", "qty"], items={"1": [[500 + k, 700, 800, 9] for k in range(90)], "2": [None] * 89 + [[5, 5, 5, 5]], "77": [[1, 1, 1, 1]] * 90}, **more)
+        items = dict(fields=["id", "name", "sold_per_day"], rows=[[1, "a", 12.345], [2, "b", None], [77, "z", 3]])
+        calls = []
+        def fetch(path, **q): calls.append((path, q)); return dict(history=history, items=items)[path]
+        return fetch, calls
+    def store(self):
+        s = Store("/nonexistent"); s.state["ts"] = self.NOW; own = [[self.NOW - k * H, 9, 9, 9, 5, 1, 1, 1, 0, 0] for k in range(50, -1, -1)]
+        s.items = {1: dict(id=1, h=own, d=[], saved=5), 2: dict(id=2, h=[[self.NOW, 5, 5, 5, 1, 1, None, None, None, None]], d=[], saved=5)}
+        return s, dict(items={1: {}, 2: {}})
+
+    def test_one_request_fills_every_item(self):
+        from tracker import daily
+        s, cat = self.store(); fetch, calls = self.feed(); seen = {}
+        daily.run(s, cat, CFG, seen, fetch)
+        d = s.items[1]["d"]; self.assertEqual((len(d), d[-1][1], d[0][5]), (25, 586, None))                      # 28 days, less the ones our own hours cover
+        self.assertTrue(all(r[0] + 86400 <= s.items[1]["h"][0][0] for r in d)); self.assertNotIn("saved", s.items[1]); self.assertIn("saved", s.items[2])
+        self.assertEqual(seen["rates"], {"1": 12.35} if round(12.345, 2) == 12.35 else {"1": round(12.345, 2)})
+        self.assertEqual([c[0] for c in calls], ["history", "items"]); self.assertEqual(calls[0][1], dict(region="eu", house=113))
+        daily.run(s, cat, CFG, seen, fetch); self.assertEqual(len(calls), 2)                                    # once a day
+        s.state["ts"] += 86400; daily.run(s, cat, CFG, seen, fetch); self.assertEqual(len(calls), 4)
+
+    def test_a_bad_answer_changes_nothing(self):
+        from tracker import daily
+        for fetch in (self.feed(house=110)[0], lambda p, **q: {"x": 1}, lambda p, **q: None, mock.Mock(side_effect=blizzard.ApiError(500, "down"))):
+            s, cat = self.store(); seen = {}; daily.run(s, cat, CFG, seen, fetch); self.assertEqual((seen, s.items[1]["d"]), ({}, []))
+
+    def test_fills_in_usual_price_and_sales_until_we_know_better(self):
+        one = [[self.NOW, 900, 900, 900, 5, 1, None, None, None, None]]; daily = [[self.NOW - k * 86400, 700, 700, 800, 5, None, None] for k in range(20, 0, -1)]
+        d = analysis.describe(one, self.NOW, daily, 40); self.assertEqual((d["typical"], d["rate"], d["signal"]), (700, 40, "Not enough data"))
+        d = analysis.describe(one, self.NOW); self.assertEqual((d["typical"], d["rate"]), (None, None))
+        own = [[self.NOW - k * H, 900, 900, 900, 5, 1, 2, 2, 0, 0] for k in range(30, -1, -1)]
+        d = analysis.describe(own, self.NOW, daily, 40); self.assertEqual((d["typical"], d["rate"]), (900, 48))                                       # ours wins
 
 
 if __name__ == "__main__": unittest.main()

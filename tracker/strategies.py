@@ -2,7 +2,9 @@
 from collections import defaultdict
 from statistics import mean, median
 from . import analysis
+from .catalog import label
 from .analysis import DAY, HOUR, LOW, MIN, QTY, SELLING, SOLD, T, fee
+from .store import KEEP
 
 HOLD = dict(deal=72, trend=72, gap=48, timing=168, craft=48, route=48)      # hours a call gets to work out
 RISK = dict(vendor="None", deal="Low", craft="Medium", route="Medium", disenchant="Medium", timing="Medium", trend="High", gap="High")
@@ -45,7 +47,7 @@ def find(cat, info, books, histories, crafts, other, now, cfg):
     def add(strat, i, limit, units, cost, sell, why, **extra):
         each = cost / units
         gain = (sell if strat in ("vendor", "disenchant") else net(sell, i, cat, cfg)) - each
-        if units < 1 or gain <= 0: return
+        if units < 1 or gain <= 0 or gain * units < cfg["min_chance_profit_copper"]: return
         out.append(dict(strat=strat, id=i, buy=round(limit), cost=max(1, round(each)), sell=round(sell), units=int(units),
                         profit=round(gain * units), margin=round(gain / each * 100, 1), risk=RISK[strat], why=why, **extra))
 
@@ -54,7 +56,8 @@ def find(cat, info, books, histories, crafts, other, now, cfg):
         if not levels or i in cat["vendor"]: continue
         pays = cat.get("sells", {}).get(i, 0)
         n, cost = up_to(levels, pays - 1, 10 ** 9)
-        if n: add("vendor", i, pays - 1, n, cost, pays, f"{n:,} listed for less than a vendor pays.")
+        # If most of them are listed under the vendor price, that price (from Classic) must be out of date: nobody sells at a loss.
+        if n and n <= max(20, d["qty"] * .5) and not (d["typical"] and d["typical"] < pays * .9): add("vendor", i, pays - 1, n, cost, pays, f"{n:,} listed for less than a vendor pays.")
         if not d["typical"] or d["signal"] not in SELLING: continue
         usual, share = d["typical"], max(1, round(d["sold24"] * .2))          # never more than a fifth of a day's sales
         falling = (d["change24"] or 0) <= -10 and (d["change72"] or 0) <= -25
@@ -114,14 +117,14 @@ def find(cat, info, books, histories, crafts, other, now, cfg):
             n = n * 2 // 3 if n > 1 else 0
         if n and apart:
             dust[c["main"]] += n * c["qty"] / c["daily"]
-            add("disenchant", i, cost / n / c["qty"], n * c["qty"], cost, c["sell"], f"{c['prof'].capitalize()}: {c['why']} An average, so it evens out over several.")
-        elif n: add("craft", i, cost / n / c["qty"], n * c["qty"], cost, c["sell"], f"{c['prof'].capitalize()}: the ingredients cost less than the finished item sells for.")
+            add("disenchant", i, cost / n / c["qty"], n * c["qty"], cost, c["sell"], f"{label(c['prof'])}: {c['why']} An average, so it evens out over several.", prof=c["prof"])
+        elif n: add("craft", i, cost / n / c["qty"], n * c["qty"], cost, c["sell"], f"{label(c['prof'])}: the ingredients cost less than the finished item sells for.", prof=c["prof"])
     return sorted(out, key=lambda x: -x["profit"])
 
 
 def score(record, chances, histories, now, cat, cfg):
     """Follows every call after it is made. A call wins if the item later sells while its cheapest price is at or
-    above the target. When time runs out it is closed at whatever the price is then, good or bad."""
+    above the target. When time runs out it is closed at whatever the price is then, good or bad. Scores cover the last four weeks."""
     record.setdefault("open", []); record.setdefault("done", []); still = []
     for c in record["open"]:
         rows = [r for r in histories.get(c["id"], []) if r[T] > c["ts"]]
@@ -136,7 +139,7 @@ def score(record, chances, histories, now, cat, cfg):
     for c in chances:
         if c["strat"] in HOLD and (c["strat"], c["id"]) not in busy:
             still.append({k: c[k] for k in ("strat", "id", "cost", "sell")} | {"ts": now})
-    record["open"], record["done"] = still, record["done"][-5000:]
+    record["open"], record["done"] = still, [c for c in record["done"] if c["ts"] > now - KEEP][-5000:]
     out = {}
     for s in HOLD:
         done = [c for c in record["done"] if c["strat"] == s]

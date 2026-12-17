@@ -69,46 +69,101 @@ end
 -- The lowest price that gets your money back after the cut and the deposits you can expect to lose.
 function ns.BreakEven(paid, deposit) return math.ceil((paid + (deposit or 0) * FAILED_PER_SALE) / cut()) end
 
--- The price to match. A few odd cheap units are ignored, because they sell out within about an hour.
-function ns.MarketPrice(levels, soldPerDay)
-    local ignore, seen = math.floor((soldPerDay or 0) * .05), 0
-    for _, l in ipairs(levels) do
-        seen = seen + l[2]
-        if seen > ignore then return l[1] end
+-- The price to list at. Units at least 10% cheaper than the next block are skipped when they will be gone soon: in under two
+-- hours at the rate this item sells, or within six when they are no more than a tenth of the block above them. A pile that
+-- would take longer isn't skipped. The dashboard uses the same rule (postPrice in web/index.html), so change both together.
+local GAP, QUICK, LATER, FEW, USUAL, DEAR = .9, 2, 6, .1, .9, 1.5
+local function step() return C_AuctionHouse.SupportsCopperValues and C_AuctionHouse.SupportsCopperValues() and 1 or 100 end
+local function below(price) local s = step(); return math.max(s, math.ceil(price / s) * s - s) end
+local function about(h) return h < 1 and "under an hour" or h < 1.5 and "about an hour" or h < 36 and ("about %d hours"):format(math.floor(h + .5)) or ("about %d days"):format(math.floor(h / 24 + .5)) end
+
+-- levels: { { price, units }, ... } cheapest first. rate: sold per day, nil if unknown. usual: 0 if unknown.
+-- Returns { price, base = the price it sits just under, skip = units skipped, most = units to list, wait = true to hold, why, buy } or nil.
+function ns.PostPrice(levels, rate, usual, cheapest)
+    if not levels or not levels[1] then return end
+    local first = levels[1][1]
+    if cheapest then return { price = below(first), base = first, skip = 0, why = "Just below the cheapest, as you ticked." } end
+    local from, skip, gone, units, cost, wall = 1, 0, nil, 0, 0, nil
+    for k = 1, #levels - 1 do
+        local here, next = levels[k][1], levels[k + 1][1]
+        units, cost = units + levels[k][2], cost + here * levels[k][2]
+        if here <= next * GAP then
+            if next > (usual > 0 and usual * DEAR or first * 2) then break end                     -- nobody would pay that
+            local block = 0
+            for j = k + 1, #levels do if levels[j][1] <= next * 1.1 then block = block + levels[j][2] end end
+            local hours, few = rate and (rate > 0 and units / rate * 24 or math.huge), units <= block * FEW
+            if hours and (hours < QUICK or hours <= LATER and few) or not hours and few then from, skip, gone = k + 1, units, hours
+            else wall = { units = units, cost = cost, next = next, hours = hours }; break end
+        end
     end
-    return levels[#levels] and levels[#levels][1]
+    local base = levels[from][1]
+    local r = { price = below(base), base = base, skip = skip }
+    if wall then
+        local here, long = wall.units - skip, wall.hours and (wall.hours == math.huge and "None have sold lately" or "They would take " .. about(wall.hours) .. " to sell")
+        r.most = rate and math.max(1, math.ceil(rate)) or nil
+        if usual == 0 or base >= usual * USUAL then
+            r.why = ("%d at %s are too many to skip. %s, so this goes just below them%s."):format(here, ns.Money(base), long or "How fast they sell isn't known", r.most and ", at most a day's worth" or "")
+        else
+            r.wait = true
+            r.why = ("%d at %s are too many to skip, and that is %d%% under usual. %s. Better to hold%s."):format(here, ns.Money(base), math.floor((1 - base / usual) * 100 + .5), long or "How fast they sell isn't known",
+                r.most and ". If you want to sell anyway, list at most a day's worth just below them" or "")
+        end
+        local sell = below(wall.next)
+        local gain = sell * cut() * wall.units - wall.cost
+        if usual > 0 and wall.hours and wall.hours <= 72 and sell <= usual * 1.1 and gain >= math.max(5000, wall.cost * .1) then
+            r.buy = { units = wall.units, cost = wall.cost, sell = sell, gain = math.floor(gain) }
+        end
+    elseif skip > 0 then
+        r.why = ("Skips %d cheaper %s, %s. This goes just below the next block at %s."):format(skip, skip == 1 and "unit" or "units",
+            gone and "which should sell in " .. about(gone) or "too few to matter, though how fast they sell isn't known", ns.Money(base))
+    else r.why = ("Just below the cheapest, %s."):format(ns.Money(base)) end
+    return r
+end
+
+-- The rule applied to one item with what is known right now.
+function ns.PlanPrice(id, levels)
+    local d = ns.Item(id)
+    local rough
+    if not levels then levels, rough = ns.Book(id) end
+    local r = ns.PostPrice(levels, d and d.rate, d and d.usual or 0, ns.DB.ui.below)
+    if r then r.rough = rough end
+    return r
 end
 
 -- Whether now is a good moment to list. Returns a state and the reason.
 function ns.Advice(d, price)
-    if not d or price <= 0 or d.usual <= 0 then return NOW, "Not enough history to time this one yet." end
-    local gap = (price / d.usual - 1) * 100
+    if not d or price <= 0 then return NOW, "No price for this one yet." end
+    -- An item's own daily pattern needs two weeks of prices. Until then, go by how the whole market moves.
+    local curve, own = d.curve, d.curve ~= nil
+    if not curve and d.days < 14 then curve = MarketTrader_Data.market end
+    local gap, about = 0, d.usual > 0 and "Around its usual price." or "Too new to know its usual price."
+    if d.usual > 0 then gap = (price / d.usual - 1) * 100 end
     if gap <= -10 then
         return HOLD, ("%d%% under its usual %s.%s"):format(math.floor(-gap + .5), ns.Money(d.usual),
             d.trend <= -15 and " Still falling, so holding is a gamble." or " Keep it for now.")
     end
     if gap >= 10 then return NOW, ("%d%% over its usual price."):format(math.floor(gap + .5)) end
-    if d.curve then
+    if curve then
         local hour = math.floor((ns.now() + (MarketTrader_Data.utc or 0)) / 3600) % 24
         local best = 0
-        for k = 1, 23 do best = math.max(best, d.curve[(hour + k) % 24 + 1]) end
-        if best >= d.curve[hour + 1] * 1.05 then
+        for k = 1, 23 do best = math.max(best, curve[(hour + k) % 24 + 1]) end
+        if best >= curve[hour + 1] * 1.05 then
             for k = 1, 23 do
                 local h = (hour + k) % 24
-                if d.curve[h + 1] >= best * .98 then
-                    return WAIT, ("Usually %d%% higher around %02d:00."):format(math.floor((best / d.curve[hour + 1] - 1) * 100 + .5), h)
+                if curve[h + 1] >= best * .98 then
+                    return WAIT, (own and "Usually %d%% higher around %02d:00." or "The whole market is usually %d%% higher around %02d:00."):format(math.floor((best / curve[hour + 1] - 1) * 100 + .5), h)
                 end
             end
         end
-        return NOW, "A good time of day for it."
+        return NOW, own and "A good time of day for it." or about .. " A good time of day to sell."
     end
-    return NOW, "Around its usual price."
+    return NOW, d.usual > 0 and d.days >= 14 and "Around its usual price, and that hardly changes through the day." or about
 end
 
 -- The shortest listing that should still sell: longer ones cost a bigger deposit. Returns 1, 2 or 3 and the reason.
 function ns.Period(d, qty)
-    if not d or d.sold <= 0 then return 2, "8 hours, as its sales aren't known." end
-    local hours = qty / (d.sold / 24)
+    if not d or not d.rate or d.rate <= 0 then return 2, "8 hours, as its sales aren't known." end
+    local hours = qty / (d.rate / 24)
     local about = hours < 1 and "under an hour" or ("about %d hours"):format(math.ceil(hours))
     if hours <= 1 then return 1, "2 hours: this many sell in " .. about .. "." end
     if hours <= 5 then return 2, "8 hours: this many sell in " .. about .. "." end
@@ -122,12 +177,16 @@ function ns.SellList()
     local function row(id, qty, bank)
         local d = ns.Item(id)
         local listed, mine = ns.Listed(id)
-        local paid, price = ns.PaidEach(id, qty), d and d.min or 0
+        local plan = d and d.signal ~= "Vendor" and ns.PlanPrice(id)
+        local paid, price = ns.PaidEach(id, qty), plan and plan.price or d and d.min or 0
         if not ((d and d.signal ~= "Vendor" and price > 0) or paid) then return end
         local r = { id = id, name = d and d.name or names[id] or ("Item " .. id), have = qty, listed = listed, paid = paid, price = price, bank = bank,
             qty = math.min(qty, math.max(0, ns.Batch(id) - listed)) }
         r.each = price > 0 and price * cut() - (paid or 0) or 0
-        r.state, r.why = ns.Advice(d, price)
+        r.state, r.why = ns.Advice(d, plan and plan.base or price)
+        if plan and plan.wait then r.state, r.why = HOLD, plan.why
+        elseif plan and plan.skip > 0 then r.why = r.why .. (" Skips %d cheaper."):format(plan.skip) end
+        if plan and plan.most and not plan.wait then r.qty = math.min(r.qty, math.max(0, plan.most - listed)) end
         if paid and price > 0 and price < ns.BreakEven(paid) then r.state = HOLD; r.why = ("Below what you paid (%s). "):format(ns.Money(paid)) .. (r.why:find("falling") and "Still falling." or "Wait if you can.")
         elseif r.qty == 0 then r.state = LISTED; r.why = ("%d already listed. Holding %d back."):format(listed, qty)
         elseif r.state == NOW then
@@ -136,7 +195,7 @@ function ns.SellList()
         end
         local stored = not bank and d and num(C_Item.GetItemCount(id, true, false, true)) - num(C_Item.GetItemCount(id)) or 0
         if stored > 0 then r.why = r.why .. (" %d more in your bank."):format(stored) end
-        if mine and price > 0 and price < mine then r.why = ("Undercut: yours %s, cheapest %s. "):format(ns.Money(mine), ns.Money(price)) .. r.why end
+        if mine and plan and plan.base < mine then r.why = ("Undercut: yours %s, others %s. "):format(ns.Money(mine), ns.Money(plan.base)) .. r.why end
         if bank then
             if r.state ~= NOW then return end          -- no need to fetch it yet
             r.state = BANK
@@ -177,40 +236,52 @@ local function tell(note, stage)
     if ns.ShowSale then ns.ShowSale() end
 end
 
+-- Works out the price again from the last live answer. Also runs when you tick or untick "Post below the cheapest".
+function ns.Reprice()
+    local s = ns.sale
+    if not s or not s.levels or (s.stage ~= "ready" and s.stage ~= "confirm") then return end
+    local d, plan = ns.Item(s.id), ns.PlanPrice(s.id, s.levels)
+    local deposit = num(C_AuctionHouse.CalculateCommodityDeposit(s.id, s.duration, 1))
+    local floor = s.paid and ns.BreakEven(s.paid, deposit)
+    local vendor = num((select(11, C_Item.GetItemInfo(s.id))))
+    local note, state, why
+    s.price = plan and plan.price or (d and d.usual > 0 and d.usual) or s.guess
+    if s.price <= 0 then s.price = floor or vendor * 2 end
+    if plan then
+        note = plan.why
+        if plan.most and plan.most < s.qty and s.qty == s.asked then s.qty = plan.most; s.asked = s.qty end
+        if plan.buy and plan.buy.cost <= num(GetMoney()) then note = note .. (" Or buy all %d for %s and sell at %s: about %s profit if they all sell. High risk."):format(plan.buy.units, ns.Money(plan.buy.cost), ns.Money(plan.buy.sell), ns.Money(plan.buy.gain)) end
+        state, why = ns.Advice(d, plan.base)
+    else
+        note = s.levels.late and "The live check didn't answer, so this price may be out of date. Click the item to try again." or "None listed by anyone else, so this is the usual price. Check it."
+    end
+    if floor and s.price < floor then
+        note = ("The price is %s, below your break-even of %s. Set to break-even; it may be better to wait."):format(ns.Money(s.price), ns.Money(floor)); s.price = floor
+    end
+    if vendor > 0 and s.price * cut() <= vendor then note = ("A vendor pays %s each, which beats this. Sell it there instead."):format(ns.Money(vendor)) end
+    local period
+    s.duration, period = ns.Period(d, s.qty)
+    if plan and not plan.wait and (state == WAIT or state == HOLD) then note = note .. " " .. ns.STATE[state] .. ": " .. why end
+    note = note .. " " .. period
+    if d and d.rate and d.rate > 0 and s.qty > d.rate / 2 and not (plan and plan.most) then note = note .. (" Only about %d sell in a day, so consider fewer."):format(math.max(1, math.floor(d.rate + .5))) end
+    s.price = math.ceil(s.price / step()) * step()
+    s.fresh, s.wake = true, true
+    tell(note, "ready")
+end
+
 function ns.Prepare(row)
     if not ns.atAuctionHouse then ns.sale = { note = "Open the auction house first.", stage = "idle" }; return tell(ns.sale.note) end
     if row.bank then ns.sale = { note = "Take the " .. row.name .. " out of your bank first.", stage = "idle" }; return tell(ns.sale.note) end
     if not ns.Location(row.id) then ns.sale = { note = row.name .. " isn't a stacking good. List it on the game's own Sell tab" .. (row.price > 0 and " at about " .. ns.Money(math.max(row.price, row.paid and ns.BreakEven(row.paid) or 0)) or "") .. ".", stage = "idle" }; return tell(ns.sale.note) end
     ns.sale = { id = row.id, name = row.name, qty = math.max(1, row.qty > 0 and row.qty or math.min(row.have, ns.Batch(row.id))), have = row.have,
-        paid = row.paid, price = row.price, listed = row.listed, duration = 2, stage = "checking" }
+        paid = row.paid, price = row.price, guess = row.price, listed = row.listed, duration = 2, stage = "checking" }
     ns.sale.asked = ns.sale.qty
-    local period
-    ns.sale.duration, period = ns.Period(ns.Item(row.id), ns.sale.qty)
     tell("Checking live prices...")
     local this = ns.sale
     local function ready(levels)
-        local s = ns.sale
-        if s ~= this or s.stage ~= "checking" then return end
-        local d = ns.Item(s.id)
-        local market = ns.MarketPrice(levels, d and d.sold)
-        local deposit = num(C_AuctionHouse.CalculateCommodityDeposit(s.id, s.duration, 1))
-        local floor = s.paid and ns.BreakEven(s.paid, deposit)
-        local vendor = num((select(11, C_Item.GetItemInfo(s.id))))
-        s.price = market or (d and d.usual > 0 and d.usual) or s.price
-        if s.price <= 0 then s.price = floor or vendor * 2 end
-        local note = market and ("Matches the live price, %s."):format(ns.Money(market)) or levels.late and "The live check didn't answer, so this price may be out of date. Click the item to try again."
-            or "None listed by anyone else, so this is the usual price. Check it."
-        if floor and s.price < floor then
-            note = ("The price is %s, below your break-even of %s. Set to break-even; it may be better to wait."):format(ns.Money(s.price), ns.Money(floor)); s.price = floor
-        end
-        if vendor > 0 and s.price * cut() <= vendor then note = ("A vendor pays %s each, which beats this. Sell it there instead."):format(ns.Money(vendor)) end
-        local state, why = ns.Advice(d, market or 0)
-        if market and (state == WAIT or state == HOLD) then note = note .. " " .. ns.STATE[state] .. ": " .. why end
-        note = note .. " " .. period
-        if d and d.sold > 0 and s.qty > d.sold / 2 then note = note .. (" Only about %d sell in a day, so consider fewer."):format(d.sold) end
-        if not C_AuctionHouse.SupportsCopperValues or not C_AuctionHouse.SupportsCopperValues() then s.price = math.ceil(s.price / 100) * 100 end
-        s.fresh, s.wake = true, true
-        tell(note, "ready")
+        if ns.sale ~= this or this.stage ~= "checking" then return end
+        this.levels, this.stage = levels, "ready"
+        ns.Reprice()
     end
     ns.Levels(row.id, ready)
     C_Timer.After(6, function() ready({ late = true }) end)      -- the game sometimes drops a search when it is busy

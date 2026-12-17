@@ -1,0 +1,341 @@
+[
+ {
+  "name": "a couple of cheap ones sell within two hours",
+  "levels": [
+   [
+    5000,
+    2
+   ],
+   [
+    7300,
+    300
+   ]
+  ],
+  "rate": 240,
+  "usual": 7000,
+  "want": {
+   "price": 7299,
+   "base": 7300,
+   "skip": 2
+  }
+ },
+ {
+  "name": "80 then 200, sold within two hours",
+  "levels": [
+   [
+    5000,
+    80
+   ],
+   [
+    7300,
+    200
+   ]
+  ],
+  "rate": 1200,
+  "usual": 7000,
+  "want": {
+   "price": 7299,
+   "base": 7300,
+   "skip": 80
+  }
+ },
+ {
+  "name": "80 then 200, four hours: not few enough to skip",
+  "levels": [
+   [
+    5000,
+    80
+   ],
+   [
+    7300,
+    200
+   ]
+  ],
+  "rate": 480,
+  "usual": 5200,
+  "want": {
+   "price": 4999,
+   "base": 5000,
+   "most": 480
+  }
+ },
+ {
+  "name": "few units, four hours",
+  "levels": [
+   [
+    5000,
+    20
+   ],
+   [
+    7300,
+    200
+   ]
+  ],
+  "rate": 120,
+  "usual": 7000,
+  "want": {
+   "price": 7299,
+   "base": 7300,
+   "skip": 20
+  }
+ },
+ {
+  "name": "few units, but nine hours",
+  "levels": [
+   [
+    5000,
+    20
+   ],
+   [
+    7300,
+    200
+   ]
+  ],
+  "rate": 53,
+  "usual": 5000,
+  "want": {
+   "price": 4999,
+   "base": 5000,
+   "most": 53
+  }
+ },
+ {
+  "name": "the pile would take three days and is well under usual",
+  "levels": [
+   [
+    5000,
+    80
+   ],
+   [
+    7300,
+    200
+   ]
+  ],
+  "rate": 27,
+  "usual": 7300,
+  "want": {
+   "price": 4999,
+   "base": 5000,
+   "most": 27,
+   "wait": true,
+   "gain": 154724
+  }
+ },
+ {
+  "name": "the pile would take days, near its usual price",
+  "levels": [
+   [
+    5000,
+    80
+   ],
+   [
+    7300,
+    200
+   ]
+  ],
+  "rate": 10,
+  "usual": 5300,
+  "want": {
+   "price": 4999,
+   "base": 5000,
+   "most": 10
+  }
+ },
+ {
+  "name": "sales unknown, few units",
+  "levels": [
+   [
+    5000,
+    5
+   ],
+   [
+    7300,
+    200
+   ]
+  ],
+  "rate": null,
+  "usual": 7000,
+  "want": {
+   "price": 7299,
+   "base": 7300,
+   "skip": 5
+  }
+ },
+ {
+  "name": "sales unknown, many units",
+  "levels": [
+   [
+    5000,
+    80
+   ],
+   [
+    7300,
+    200
+   ]
+  ],
+  "rate": null,
+  "usual": 5200,
+  "want": {
+   "price": 4999,
+   "base": 5000
+  }
+ },
+ {
+  "name": "nothing stands out",
+  "levels": [
+   [
+    7000,
+    80
+   ],
+   [
+    7300,
+    200
+   ]
+  ],
+  "rate": 100,
+  "usual": 7000,
+  "want": {
+   "price": 6999,
+   "base": 7000
+  }
+ },
+ {
+  "name": "two steps, both gone soon",
+  "levels": [
+   [
+    3000,
+    2
+   ],
+   [
+    5000,
+    10
+   ],
+   [
+    7300,
+    200
+   ]
+  ],
+  "rate": 400,
+  "usual": 7000,
+  "want": {
+   "price": 7299,
+   "base": 7300,
+   "skip": 12
+  }
+ },
+ {
+  "name": "first step goes, the second pile doesn't",
+  "levels": [
+   [
+    3000,
+    2
+   ],
+   [
+    5000,
+    200
+   ],
+   [
+    7300,
+    200
+   ]
+  ],
+  "rate": 100,
+  "usual": 5000,
+  "want": {
+   "price": 4999,
+   "base": 5000,
+   "skip": 2,
+   "most": 100
+  }
+ },
+ {
+  "name": "the next price is a silly one",
+  "levels": [
+   [
+    5000,
+    2
+   ],
+   [
+    90000,
+    3
+   ]
+  ],
+  "rate": 500,
+  "usual": 5000,
+  "want": {
+   "price": 4999,
+   "base": 5000
+  }
+ },
+ {
+  "name": "has not sold at all",
+  "levels": [
+   [
+    5000,
+    2
+   ],
+   [
+    7300,
+    3
+   ]
+  ],
+  "rate": 0,
+  "usual": 7300,
+  "want": {
+   "price": 4999,
+   "base": 5000,
+   "most": 1,
+   "wait": true
+  }
+ },
+ {
+  "name": "tick box",
+  "levels": [
+   [
+    5000,
+    2
+   ],
+   [
+    7300,
+    300
+   ]
+  ],
+  "rate": 240,
+  "usual": 7000,
+  "below": true,
+  "want": {
+   "price": 4999,
+   "base": 5000
+  }
+ },
+ {
+  "name": "one copper",
+  "levels": [
+   [
+    1,
+    5
+   ]
+  ],
+  "rate": 5,
+  "usual": 1,
+  "want": {
+   "price": 1,
+   "base": 1
+  }
+ },
+ {
+  "name": "only one seller",
+  "levels": [
+   [
+    7300,
+    300
+   ]
+  ],
+  "rate": 240,
+  "usual": 7000,
+  "want": {
+   "price": 7299,
+   "base": 7300
+  }
+ }
+]

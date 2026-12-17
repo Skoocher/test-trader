@@ -1,8 +1,14 @@
-"""Saved history: one small file per item, plus the last snapshot."""
+"""Saved history. items/<id>.json holds an item's older rows and is rewritten about once a day. recent/<n>.json holds the latest
+hours for many items together, so an hourly save only uploads a little. Nothing read from the auction house is kept for more than
+30 days: that is a condition of Blizzard's API terms, so it isn't a setting."""
 import json, os
-from statistics import median
 from . import movement
-from .analysis import day_of, T, MIN, LOW, MED, QTY, SOLD, ADDED
+from .analysis import T
+
+
+SHELVES = 40
+DAY = 86400
+KEEP = 28 * DAY                            # what is used. A saved file is rewritten before anything in it is 30 days old.
 
 
 def read(path, default):
@@ -31,7 +37,15 @@ class Store:
         self.items = {}
         d = os.path.join(folder, "items")
         for f in os.listdir(d) if os.path.isdir(d) else []:
-            if f.endswith(".json"): self.items[int(f[:-5])] = read(os.path.join(d, f), None)
+            if f.endswith(".json"):
+                h = read(os.path.join(d, f), None); self.items[int(f[:-5])] = h
+                h["saved"] = h["h"][-1][T] if h["h"] else 0                         # how far this file goes
+                h["first"] = min([r[T] for r in h["h"][:1] + h["d"][:1]], default=0)  # and how far back
+        for n in range(SHELVES):
+            for i, r in read(os.path.join(folder, "recent", f"{n}.json"), {}).items():
+                h = self.items.get(int(i))
+                if not h: continue
+                h["h"] += [x for x in r["h"] if x[T] > h["saved"]]; h["ladder"] = r["ladder"]
 
     def add(self, ts, cur, cat):
         """Records one snapshot. Returns False if it is not newer than the last one."""
@@ -54,21 +68,26 @@ class Store:
         self.state = {"ts": ts, "listings": cur, "known": sorted(cat["items"])}
         return True
 
-    def trim(self, keep_days, tz, other_days=None):
-        """Older hours become one row per day: [time, cheapest, low, median, average units, sold, added]."""
+    def trim(self):
+        """Drops everything past the limit. Daily rows only fill the days before the hourly ones begin."""
+        edge = self.state["ts"] - KEEP
         for h in self.items.values():
-            cutoff = self.state["ts"] - (other_days if other_days and h.get("cat") == "Other goods" else keep_days) * 86400
-            old = [r for r in h["h"] if r[T] < cutoff]
-            days = {}
-            for r in old: days.setdefault(day_of(r[T], tz), []).append(r)
-            edge = day_of(cutoff, tz)
-            for day, rows in sorted(days.items()):
-                if day >= edge: continue                         # only whole days
-                p = [r for r in rows if r[QTY]]
-                if p: h["d"].append([rows[0][T], min(r[MIN] for r in p), round(median(r[LOW] for r in p)), round(median(r[MED] for r in p)),
-                                     round(sum(r[QTY] for r in rows) / len(rows)), sum(r[SOLD] or 0 for r in rows), sum(r[ADDED] or 0 for r in rows)])
-            h["h"] = [r for r in h["h"] if day_of(r[T], tz) >= edge]
+            h["h"] = [r for r in h["h"] if r[T] >= edge]
+            start = h["h"][0][T] if h["h"] else self.state["ts"]
+            h["d"] = [r for r in h["d"] if edge <= r[T] and r[T] + DAY <= start]
 
     def save(self):
-        for i, h in self.items.items(): write(os.path.join(self.folder, "items", f"{i}.json"), h)
+        shelves = [{} for _ in range(SHELVES)]
+        for i, h in self.items.items():
+            file = os.path.join(self.folder, "items", f"{i}.json")
+            if not h["h"] and not h["d"]:                                           # never for sale, or not for a month
+                if os.path.exists(file): os.remove(file)
+                continue
+            new = [r for r in h["h"] if r[T] > h["saved"]] if "saved" in h else None
+            stale = h.get("first") and h["first"] < self.state["ts"] - 29 * DAY
+            if new is None or stale or len(new) >= 20 + i % 8:                      # spread out, so they don't all roll over at once
+                write(file, {k: v for k, v in h.items() if k not in ("saved", "first", "ladder")})
+                h["saved"], new = h["h"][-1][T] if h["h"] else 0, []
+            shelves[i % SHELVES][i] = dict(h=new, ladder=h.get("ladder", []))
+        for n, s in enumerate(shelves): write(os.path.join(self.folder, "recent", f"{n}.json"), s)
         write(os.path.join(self.folder, "state.json"), self.state)

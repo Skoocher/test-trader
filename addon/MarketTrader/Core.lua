@@ -1,4 +1,4 @@
--- Market Trader: records your own trades and holds the price data. It never buys or cancels, and only lists when you click Post.
+-- Market Trader: records your own trades and holds the price data. It never buys, and only lists or cancels when you click the button for it.
 local _, ns = ...
 local DB, char
 local HOUR, MAX_LOG = 3600, 20000
@@ -25,15 +25,10 @@ function ns.Money(c)
     return sign .. (#out > 0 and table.concat(out, " ") or "0c")
 end
 
-function ns.Item(id)
-    local d = MarketTrader_Data.items[id]
-    return d and { name = d[1], min = d[2], usual = d[3], sold = d[4], listed = d[5], signal = d[6], trend = d[7] or 0, curve = d[8] }
-end
-
 -- Which strategy currently recommends this item, so a purchase can be credited to it.
 function ns.Strategy(id)
-    for _, c in ipairs(MarketTrader_Data.chances) do
-        if c[2] == id and c[1] ~= "craft" then return c[1] end
+    for _, c in ipairs(ns.Chances()) do
+        if c[2] == id and c[1] ~= "craft" and c[1] ~= "disenchant" then return c[1] end
     end
     return ""
 end
@@ -148,7 +143,7 @@ function ns.ScanMail()
             if gone or pulled then
                 local id, qty = attachments(i)
                 if isNew(table.concat({ "X", id or 0, qty, subject }, "|"), expires, used) then
-                    unlist(id, qty)
+                    if gone then unlist(id, qty) end      -- a cancelled one was already taken off when you cancelled it
                     ns.Log(gone and "X" or "C", id or 0, ((gone or pulled):gsub("%s+%(%d+%)$", "")), qty)
                 end
             end
@@ -175,15 +170,19 @@ local function notePost(kind)
 end
 
 function ns.ReadOwned()
-    local list, pending = {}, 0
+    local list, pending, ids = {}, 0, {}
     for _, o in ipairs(C_AuctionHouse.GetOwnedAuctions() or {}) do
         local id, price = plain(o.itemKey and o.itemKey.itemID), num(o.buyoutAmount)
         if o.status == (Enum.AuctionStatus and Enum.AuctionStatus.Sold or 1) then pending = pending + price
         elseif id then
             list[#list + 1] = id .. ":" .. num(o.quantity) .. ":" .. price
+            local key = id .. ":" .. price
+            ids[key] = ids[key] or {}
+            if num(o.auctionID) > 0 then table.insert(ids[key], { num(o.auctionID), num(o.quantity) }) end
             if o.itemLink and not ns.Item(id) then DB.names[id] = clean(o.itemLink:match("%[(.-)%]") or "") end
         end
     end
+    ns.ids = ids                                         -- what Cancel needs; only good while the auction house is open
     DB.owned[char] = { table.concat(list, ","), pending, now() }
 end
 
@@ -237,7 +236,7 @@ end
 
 function ns.Export()
     local t = {}
-    for _, line in pairs(DB.hold) do t[#t + 1] = line end
+    for _, list in ipairs({ DB.hold, DB.known, DB.source }) do for _, line in pairs(list) do t[#t + 1] = line end end
     table.sort(t)
     return table.concat(DB.log, "\n") .. "\n" .. table.concat(t, "\n")
 end
@@ -266,10 +265,8 @@ function ns.Check(id, limit, done)
     end)
 end
 
-local function checked(id)
-    if not checking or checking.id ~= id then return end
-    local done, levels = checking.levels, {}
-    checking = nil
+local function read(id)
+    local levels = {}
     for i = 1, num(C_AuctionHouse.GetNumCommoditySearchResults(id)) do
         local r = C_AuctionHouse.GetCommoditySearchResultInfo(id, i)
         -- your own listings are left out, so you never compete with yourself
@@ -279,7 +276,49 @@ local function checked(id)
         end
     end
     table.sort(levels, function(a, b) return a[1] < b[1] end)
+    return levels
+end
+local function answered(id)
+    local levels = read(id)
+    ns.Live(id, levels); ns.SearchAnswer(id, levels)
+    if ns.Watching() then ns.RefreshSoon() end
+    if not checking or checking.id ~= id then return end
+    local done = checking.levels
+    checking = nil
     done(levels)
+end
+
+---------------------------------------------------------------------------------------------------
+-- Cancelling: one click, one auction, and only for the character you are on.
+
+local cancelling
+function ns.Cancel(row, say)
+    local own = ns.ids and ns.ids[row.id .. ":" .. row.price]
+    local x = own and own[1]
+    if not ns.atAuctionHouse or row.who ~= char then return say("Open the auction house on " .. row.who .. " to cancel this.") end
+    if not x then return say("The game hasn't listed your auctions yet. Open its own Auctions tab once, then try again.") end
+    if not C_AuctionHouse.CanCancelAuction(x[1]) then return say("The game won't let this one be cancelled. It may have just sold.") end
+    cancelling = { id = x[1], say = say, text = ("Cancelled %d %s. Collect them from your mailbox, then they are under Sell again."):format(x[2], row.name) }
+    say("Cancelling...")
+    C_AuctionHouse.CancelAuction(x[1])
+end
+
+---------------------------------------------------------------------------------------------------
+-- What vendors really charge, read whenever you open one. Better than the list that comes with the addon.
+
+local wanted
+function ns.ReadVendor()
+    if not GetMerchantNumItems then return end
+    if not wanted then
+        wanted = {}
+        for _, r in ipairs(MarketTrader_Data.recipes or {}) do for k = 1, #r[6], 2 do wanted[r[6][k]] = true end end
+    end
+    for i = 1, num(GetMerchantNumItems()) do
+        local id, m = GetMerchantItemID(i), C_MerchantFrame.GetItemInfo(i)
+        if id and m and wanted[id] and num(m.price) > 0 and num(m.numAvailable) < 0 and not m.hasExtendedCost then
+            DB.vendor[id] = math.ceil(num(m.price) / math.max(1, num(m.stackCount)))
+        end
+    end
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -289,7 +328,7 @@ function on.ADDON_LOADED(name)
     if name ~= "MarketTrader" then return end
     MarketTraderDB = type(MarketTraderDB) == "table" and MarketTraderDB or {}
     DB = MarketTraderDB
-    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names" }) do DB[k] = DB[k] or {} end
+    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor" }) do DB[k] = DB[k] or {} end
     ns.DB = DB
     ns.SetupUI(); ns.ReadyUI()
 
@@ -331,22 +370,28 @@ function on.PLAYER_LOGIN()
     char = clean(UnitName("player"))
     ns.char = char
     C_Timer.After(8, function() ns.Snapshot(); ns.Gear(); ns.Tabs() end)
-    local age = (now() - MarketTrader_Data.ts) / HOUR
+    local age = (now() - (ns.PricesFrom())) / HOUR
     if MarketTrader_Data.ts == 0 then ns.Say("no prices yet. Install the addon from your dashboard.")
-    elseif age > 6 then ns.Say(("prices are %d hours old. Run \"Update prices\" in the addon folder, then /reload."):format(age))
-    else ns.Say("type /mt to see today's chances.") end
+    elseif age > 6 then ns.Say(("prices are %d hours old. Run \"Update prices\" in the addon folder and /reload, or click Scan at the auction house."):format(age))
+    else ns.Say("type /mkt to see today's chances.") end
+    local meta = C_AddOns and C_AddOns.GetAddOnMetadata
+    local v = meta and plain(meta("MarketTrader", "Version"))
+    if v and MarketTrader_Data.version and v ~= MarketTrader_Data.version then ns.Say(("version %s was installed while the game was running. Close the game completely and start it again."):format(MarketTrader_Data.version)) end
+    local h = MarketTrader_Data.history
+    if h and h[1] < h[2] then ns.Say(("older prices are still loading on your dashboard: %d of %d items so far. Run \"Update prices\" again later for better advice."):format(h[1], h[2])) end
 end
 function on.PLAYER_LOGOUT() ns.Snapshot(); pcall(ns.Gear) end
 function on.MAIL_INBOX_UPDATE() ns.ScanMail(); pcall(ns.ScanMailGoods) end
 function on.MAIL_CLOSED() ns.Snapshot() end
-function on.MERCHANT_SHOW() ns.atMerchant = true end
+function on.MERCHANT_SHOW() ns.atMerchant = true; pcall(ns.ReadVendor) end
+function on.MERCHANT_UPDATE() if ns.atMerchant then pcall(ns.ReadVendor) end end
 function on.MERCHANT_CLOSED() ns.atMerchant = false; ns.Snapshot() end
 function on.AUCTION_HOUSE_SHOW()
     ns.atAuctionHouse, ns.toldUndercut = true, false
     C_Timer.After(.1, function() if ns.atAuctionHouse then ns.AutoSide() end end)
     C_Timer.After(2, function() if ns.atAuctionHouse then pcall(C_AuctionHouse.QueryOwnedAuctions, {}) end end)
 end
-function on.AUCTION_HOUSE_CLOSED() ns.atAuctionHouse = false; checking = nil; ns.sale = nil; ns.Snapshot(); ns.CloseSide() end
+function on.AUCTION_HOUSE_CLOSED() ns.atAuctionHouse = false; checking, cancelling, ns.ids, ns.sale = nil, nil, nil, nil; ns.ScanClosed(); ns.Snapshot(); ns.CloseSide() end
 function on.PLAYER_REGEN_DISABLED() ns.Combat(true) end
 function on.PLAYER_REGEN_ENABLED() ns.Combat(false) end
 function on.DISPLAY_SIZE_CHANGED() if DB then ns.ApplyUI() end end
@@ -365,15 +410,36 @@ on.UNIT_SPELLCAST_SUCCEEDED = spell(function(id) ns.DisenchantDone(id) end)
 on.UNIT_SPELLCAST_INTERRUPTED = spell(function(id) ns.DisenchantStop(id) end)
 function on.LOOT_CLOSED() C_Timer.After(.5, function() pcall(ns.DisenchantCheck) end) end
 local redraw
-function on.BAG_UPDATE_DELAYED()                         -- keep the Sell panel in step with your bags
-    pcall(ns.DisenchantCheck)
-    if ns.atBank then pcall(ns.ScanBank) end
-    if redraw or not (ns.SideOpen() or ns.IsCollapsed("sell")) then return end
+function ns.RefreshSoon()
+    if redraw then return end
     redraw = true
     C_Timer.After(.3, function() redraw = false; ns.Refresh() end)
 end
+function on.BAG_UPDATE_DELAYED()                         -- keep the Sell panel in step with your bags
+    pcall(ns.DisenchantCheck)
+    if ns.atBank then pcall(ns.ScanBank) end
+    if ns.SideOpen() or ns.IsCollapsed("sell") or ns.Watching() then ns.RefreshSoon() end
+end
+function on.SKILL_LINES_CHANGED() if ns.char then pcall(ns.ReadProfessions) end end
+local reading
+local function readSoon()                                -- the window fills in over a moment, and announces it several times
+    if reading then return end
+    reading = true
+    C_Timer.After(.6, function() reading = false; pcall(ns.ReadRecipes) end)
+end
+on.TRADE_SKILL_SHOW, on.TRADE_SKILL_LIST_UPDATE, on.NEW_RECIPE_LEARNED = readSoon, readSoon, readSoon
 function on.OWNED_AUCTIONS_UPDATED() ns.ReadOwned(); pcall(ns.Hold); ns.TellUndercut(); if ns.Refresh then ns.Refresh() end end
-function on.AUCTION_HOUSE_SHOW_ERROR() posting = nil; ns.PostFailed() end
+function on.AUCTION_CANCELED(id)
+    if cancelling and (num(id) == 0 or num(id) == cancelling.id) then
+        for _, t in pairs(ns.ids or {}) do for k = #t, 1, -1 do if t[k][1] == cancelling.id then table.remove(t, k) end end end
+        cancelling.say(cancelling.text); cancelling = nil
+    end
+    C_Timer.After(1, function() if ns.atAuctionHouse then pcall(C_AuctionHouse.QueryOwnedAuctions, {}) end end)
+end
+function on.AUCTION_HOUSE_SHOW_ERROR()
+    posting = nil; ns.PostFailed()
+    if cancelling then cancelling.say("The game refused to cancel that one. Nothing was changed."); cancelling = nil end
+end
 function on.COMMODITY_PRICE_UPDATED(_, total) if buying then buying.paid = num(total) end end
 function on.COMMODITY_PURCHASE_FAILED() buying = nil end
 function on.COMMODITY_PURCHASE_SUCCEEDED()
@@ -381,6 +447,7 @@ function on.COMMODITY_PURCHASE_SUCCEEDED()
         DB.transit[#DB.transit + 1] = { id = buying.id, qty = buying.qty, paid = buying.paid, strat = ns.Strategy(buying.id), char = char, at = now() }
     end
     buying = nil
+    if ns.Watching() then ns.RefreshSoon() end
 end
 function on.AUCTION_HOUSE_AUCTION_CREATED()
     if posting and now() - posting.at < 60 then
@@ -390,7 +457,10 @@ function on.AUCTION_HOUSE_AUCTION_CREATED()
     end
     posting = nil
 end
-on.COMMODITY_SEARCH_RESULTS_UPDATED = checked
+on.COMMODITY_SEARCH_RESULTS_UPDATED = answered
+function on.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED() ns.BrowseAnswer() end
+function on.AUCTION_HOUSE_BROWSE_RESULTS_ADDED() ns.BrowseAnswer() end
+function on.AUCTION_HOUSE_BROWSE_FAILURE() ns.BrowseFailed() end
 
 local f = CreateFrame("Frame")
 for e in pairs(on) do f:RegisterEvent(e) end

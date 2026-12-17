@@ -64,10 +64,26 @@ d=G.results(G.readLog('B|1797000000|A|1|Hide|4|400|\nD|1797000900|A|3|Gloves|1|1
 d=G.results(G.readLog('D|1797000900|A|3|Gloves|1|16204:2:Dust\nS|1797086400|A|16204|Dust|2|700|0|35'),X);A.equal(d.byStrat.length,0);A.equal(d.other,665);          // found gear: no known cost
 const H=G.readLog('H|1797000010|A|1:5:Hide|||\nH|1797000020|A|1:7:Hide|||1:2:Hide');A.equal(H.length,1);A.equal(G.readLog('H|1797000015|A|1:6:Hide|||',H)[0],'H|1797000020|A|1:7:Hide|||1:2:Hide');
 const st=fs.readFileSync(path.join(__dirname,'../web/index.html'),'utf8').split('/*STOCK*/')[1].split('/*ENDSTOCK*/')[0];
-const Z=new Function(st+';return {whoHolds,myAuctions,aheadOf,undercutAdvice}')(),m=c=>c+'c';
+const Z=new Function(st+';return {whoHolds,myAuctions,aheadOf,undercutAdvice,postPrice}')(),m=c=>c+'c';
 const C={A:{name:'A',ts:1e6,hold:{ts:1,bags:[{id:1,n:5,name:'Hide'}],bank:[{id:1,n:2,name:'Hide'}],mail:[],up:[{id:1,n:3,name:'Hide'}]},bags:{1:7},auctions:[[1,3,100],[1,1,100],[1,2,80]]},B:{name:'B',ts:1e6-90000,bags:{1:4},auctions:[[1,9,90]]}};
 A.deepEqual(Z.whoHolds(C)[0].who,{A:{total:10,bags:5,bank:2,'on auction':3},B:{total:13,'bags and bank':4,'on auction':9}});
 const au=Z.myAuctions(C,()=>70,1e6+10);A.equal(au.old,1);A.deepEqual(au.rows.map(r=>[r.n,r.p,r.under]),[[2,80,true],[4,100,true]]);
 const ah=Z.aheadOf(au.rows[1],[[70,10],[80,2],[100,4]],au.rows);A.deepEqual(ah,{n:10,more:false});
-A.match(Z.undercutAdvice(au.rows[1],ah,240,0,m),/Leave it.*an hour/);A.match(Z.undercutAdvice(au.rows[1],ah,2,0,m),/Relist at 70c/);A.match(Z.undercutAdvice(au.rows[1],ah,2,0,m,100),/^Hold. The price is 30% under/);A.match(Z.undercutAdvice(au.rows[1],ah,2,90,m),/lose money/);A.match(Z.undercutAdvice(au.rows[1],{n:0,more:false},2,0,m),/Only your own/);
+A.match(Z.undercutAdvice(au.rows[1],ah,0,m),/Relist at 70c/);A.match(Z.undercutAdvice(au.rows[1],ah,0,m,100),/^Hold. The price is 30% under/);A.match(Z.undercutAdvice(au.rows[1],ah,90,m),/lose money/);A.match(Z.undercutAdvice(au.rows[1],{n:0,more:false},0,m),/Only your own/);
+// The same pricing cases the addon is tested with.
+for(const c of JSON.parse(fs.readFileSync(path.join(__dirname,'pricing.json'),'utf8'))){const r=Z.postPrice(c.levels,c.rate,c.usual,c.below),got={price:r.price,base:r.base,skip:r.skip};if(r.most)got.most=r.most;if(r.wait)got.wait=true;if(r.buy)got.gain=r.buy.gain;A.deepEqual(got,{skip:0,...c.want},c.name)}
+// 3 cheap ones that sell in an hour don't count; 300 do.
+const led=n=>Z.myAuctions({A:{name:'A',ts:1e6,auctions:[[1,4,100]]}},()=>70,1e6+10,{1:[[70,n,0],[100,400,0]]},()=>({rate:100,typical:100})).rows[0];
+A.equal(led(3).under,false);A.match(Z.undercutAdvice(led(3),null,0,m,100),/The 3 cheaper ones should be gone soon/);A.equal(led(300).under,true);A.match(Z.undercutAdvice(led(300),null,0,m,100),/^Hold/);
+// Only a little cheaper, but gone within two hours: cancelling would waste the deposit.
+const near=n=>Z.myAuctions({A:{name:'A',ts:1e6,auctions:[[1,4,100]]}},()=>95,1e6+10,{1:[[95,n,0],[100,400,0]]},()=>({rate:100,typical:100})).rows[0];A.equal(near(5).under,false);A.equal(near(5).plan.skip,5);A.equal(near(50).under,true);
+const J=new Function(fs.readFileSync(path.join(__dirname,'../web/index.html'),'utf8').split('/*LOAD*/')[1].split('/*ENDLOAD*/')[0]+';return join')();
+A.deepEqual(J({id:1,h:[[1],[2]]},{h:[[2],[3]],ladder:[[9,1,null]]}),{id:1,h:[[1],[2],[3]],ladder:[[9,1,null]]});A.deepEqual(J({h:[[1]]},undefined),{h:[[1]],ladder:[]});
+const Q=new Function(fs.readFileSync(path.join(__dirname,'../web/index.html'),'utf8').split('/*RECIPES*/')[1].split('/*ENDRECIPES*/')[0]+';return {gameSources,recipeState,recipeFrom}')();
+const kl=G.readLog('K|1797000000|A|tailoring|5,6\nK|1797000100|A|tailoring|5,6,7\nK|1797000000|A|cooking|9\nR|1797000000|tailoring|8~Vendor: Nergal. Cost: 1g^9~Drop: Boss');A.equal(kl.length,3);
+A.deepEqual(Q.gameSources(kl),{8:'Vendor: Nergal. Cost: 1g',9:'Drop: Boss'});A.equal(G.results(kl,W).sales,0);
+const who=[{name:'A',profs:{tailoring:260},known:{tailoring:new Set([7])}},{name:'B',profs:{tailoring:300}}],cr=(product,skill)=>({prof:'tailoring',product,learn:{skill}});
+A.deepEqual(Q.recipeState(cr(7,300),who),{is:'known',who:'A'});A.deepEqual(Q.recipeState(cr(8,250),who),{is:'learn',who:'A'});A.deepEqual(Q.recipeState(cr(8,300),who),{is:'unread',who:'B'});
+A.deepEqual(Q.recipeState(cr(8,300),who,'A'),{is:'skill',who:'A',rank:260});A.equal(Q.recipeState({prof:'cooking',product:1},who).is,'none');
+A.deepEqual([...Q.recipeFrom({learn:{from:'Drop',auction:5}},'Vendor: X. Faction: Thorium Brotherhood')],['Vendor','Reputation','Auction house']);A.deepEqual([...Q.recipeFrom({learn:{from:'Drop'}},'')],['Drop']);A.deepEqual([...Q.recipeFrom({},'')],['Unknown']);
 console.log('plan, gold, gear and timing ok');

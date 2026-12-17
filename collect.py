@@ -1,44 +1,63 @@
 """Runs every hour: read the auction house, compare with last time, score the strategies, refresh the dashboard and addon."""
 import json, os, shutil, sys
-from tracker import addon, analysis, catalog, gear, movement, seed, strategies
+from tracker import addon, analysis, catalog, daily, gear, movement, seed, strategies
 from tracker.blizzard import ApiError, Blizzard
 from tracker.store import Store, read, write
+
+
+def ladder(levels, most):
+    """The cheapest price levels as [price, units], same prices added together."""
+    out = []
+    for price, qty in levels:
+        if out and out[-1][0] == price: out[-1][1] += qty
+        elif len(out) < most: out.append([price, qty])
+        else: break
+    return out
+
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 # Used when config.json is from an older version and lacks a setting.
 DEFAULTS = dict(max_other_goods=500, deal_discount_percent=15, min_trade_margin_percent=10, deposit_percent_of_vendor_price=20,
-                failed_posts_per_sale=.6, compare_with_house_id=116, compare_with_house_name="Blackwater", keep_hourly_days_other_goods=30,
-                always_follow=["Ironweb Spider Silk"], ah_ledger_market="forever.pvp.horde.eu", starter_history=True, starter_history_items=600, professions=["alchemy", "leatherworking"])
+                failed_posts_per_sale=.6, compare_with_house_id=116, compare_with_house_name="Blackwater",
+                always_follow=["Ironweb Spider Silk"], ah_ledger_market="forever.pvp.horde.eu", follow_all_materials=True, starter_history=True, min_chance_profit_copper=5000, crafting="all")
 
 
 def config():
-    with open(os.path.join(ROOT, "config.json"), encoding="utf-8") as f: return {**DEFAULTS, **json.load(f)}
+    with open(os.path.join(ROOT, "config.json"), encoding="utf-8") as f: c = {**DEFAULTS, **json.load(f)}
+    c["professions"] = list(catalog.PROFESSIONS) if c["crafting"] == "all" else [p for p in c["crafting"] if p in catalog.PROFESSIONS]
+    return c
 
 
-def summarise(store, cat, cfg, record, other=None, demo=False):
+def summarise(store, cat, cfg, record, other=None, demo=False, rates=None):
     now, books = store.state["ts"], movement.book(store.state["listings"])
     info, hours, histories = {}, {}, {}
     for i in cat["items"]:
         rows = store.items.get(i, {}).get("h")
         if not rows: continue
         histories[i] = rows
-        info[i] = analysis.describe(rows, now)
+        info[i] = analysis.describe(rows, now, store.items[i]["d"], (rates or {}).get(str(i)))
         hours[i] = analysis.best_hours(rows, now, cfg["timezone"])
+    market = analysis.market_hours(hours)
     crafts = analysis.crafting(cat, books, info, cfg)
     chances = strategies.find(cat, info, books, histories, crafts, other, now, cfg)
     score = strategies.score(record, chances, histories, now, cat, cfg)
     first = min((h["h"][0][0] for h in store.items.values() if h["h"]), default=now)
     return dict(updated=now, house=cfg["house_name"], ledger=cfg["ah_ledger_market"], tz=cfg["timezone"], cut=cfg["auction_house_cut_percent"], demo=demo,
                 first=first, source=cat["source"], missing=cat["missing"], batch=cfg["crafts_per_batch"], other=cfg["compare_with_house_name"] if other else None,
-                names={i: d["name"] for i, d in cat["items"].items()},
+                names={i: d["name"] for i, d in cat["items"].items()}, filled=any(h["d"] for h in store.items.values()),
                 items=[dict(id=i, name=cat["items"][i]["name"], cat=cat["items"][i]["cat"], vendor=cat["vendor"].get(i), timing=hours[i],
                             fee=round(analysis.fee(i, cat, cfg), 1), **d) for i, d in info.items()],
+                books={i: ladder(books.get(i, ()), 8) for i in info},
                 chances=chances, score=score, crafts=crafts, depth=analysis.depth(cat, books, chances, crafts), vendor=cat["vendor"],
-                recipes=[[r["product"], r["qty"], r["reagents"]] for r in cat["recipes"]], professions=cfg["professions"])
+                recipes=[[r["product"], r["qty"], r["reagents"]] for r in cat["recipes"]],
+                makes=[[r["product"], r["qty"], r.get("prof", "alchemy"), (r.get("learn") or {}).get("skill") or 0, int(r["transmute"]), r["reagents"]] for r in cat["recipes"]], professions=cfg["professions"], market=market,
+                rules=dict(deal=cfg["deal_discount_percent"], margin=cfg["min_trade_margin_percent"], least=cfg["min_chance_profit_copper"],
+                           fee=cfg["deposit_percent_of_vendor_price"] / 100 * cfg["failed_posts_per_sale"]),
+                pays={i: v for i, v in cat.get("sells", {}).items() if i in info})
 
 
 def publish(folder, summary):
-    write(os.path.join(folder, "data", "summary.json"), summary)
+    write(os.path.join(folder, "data", "summary.json"), {k: v for k, v in summary.items() if k not in ("books", "makes")})
     shutil.copy(os.path.join(ROOT, "web", "index.html"), os.path.join(folder, "index.html"))
     owner, _, repo = os.environ.get("GITHUB_REPOSITORY", "").partition("/")
     url = "" if not repo else f"https://{owner.lower()}.github.io/" + ("" if repo.lower() == owner.lower() + ".github.io" else repo + "/")
@@ -75,8 +94,10 @@ def main(folder="site"):
     store.add(ts, cur, cat)
     began = read(os.path.join(data, "seed.json"), {})
     seed.run(store, cat, cfg, began)
-    store.trim(cfg["keep_hourly_days"], cfg["timezone"], cfg["keep_hourly_days_other_goods"])
-    summary = summarise(store, cat, cfg, record, other)
+    bulk = began.setdefault("daily", {})
+    if cfg["use_umbral_market_for_names_and_recipes"]: daily.run(store, cat, cfg, bulk)
+    store.trim()
+    summary = summarise(store, cat, cfg, record, other, rates=bulk.get("rates"))
     summary["seed"] = dict(done=len(began.get("done", [])), total=began.get("total", 0), off=began.get("off"))
     past = read(os.path.join(data, "gear-history.json"), {})
     wares = gear.build(cat, raw, past, ts)

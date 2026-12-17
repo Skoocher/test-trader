@@ -1,7 +1,7 @@
 -- The windows themselves: size, transparency, text size, snapping to an edge, and collapsing to a small tab.
 local _, ns = ...
 local SNAP = 30
-local DEFAULT = { text = 100, back = 90, away = 100, lock = false, snap = true, combat = false, tips = true, chat = true }
+local DEFAULT = { text = 100, back = 90, away = 100, lock = false, snap = true, fit = true, mine = true, recipes = "known", combat = false, tips = true, chat = true, chime = true, below = false }
 local SHAPE = { main = { w = 640, h = 540, minW = 340, minH = 390, x = 0, label = "MT", title = "Market Trader" },
                 sell = { w = 350, h = 640, minW = 340, minH = 450, x = 300, label = "Sell", title = "Sell panel", dock = "AH" } }
 local ORDER, W, Font, hidden = { "main", "sell" }, {}, {}, false
@@ -18,6 +18,7 @@ function ns.SetupUI()
         W[k] = W[k] or { key = k }
     end
 end
+function ns.Chime() if ns.DB.ui.chime and PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.IG_QUEST_LIST_COMPLETE or 878) end end
 function ns.Say(msg) if ns.DB.ui.chat then print("|cff8fd0aeMarket Trader|r: " .. msg) end end
 local function set(w) return ns.DB.ui[w.key] end
 function ns.TextScale() return ns.DB.ui.text / 100 end
@@ -126,7 +127,7 @@ function ns.Window(key, name, layout)
     f:EnableMouse(true); f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", function() if not ns.DB.ui.lock then w.moving = true; f:StartMoving() end end)
     f:SetScript("OnDragStop", function() dropped(w) end)
-    f:SetScript("OnHide", function() dropped(w); sized(w) end)
+    f:SetScript("OnHide", function() dropped(w); sized(w); ns.CloseMenu() end)
     UISpecialFrames[#UISpecialFrames + 1] = name                                    -- Escape closes it
     f.back, f.bar = fill(f, "BACKGROUND", .055, .06, .07), fill(f, "BORDER", .12, .13, .15)
     f.back:SetAllPoints(); f.bar:SetPoint("TOPLEFT"); f.bar:SetPoint("TOPRIGHT")
@@ -139,6 +140,7 @@ function ns.Window(key, name, layout)
     f.title = ns.Text(f, "small"); f.title:SetWordWrap(false)
     f.close = ns.Button(f, "x", function() ns.Close(key) end)
     f.fold = ns.Button(f, "-", function() ns.Collapse(key) end)
+    f.scan = ns.Button(f, "Scan", function() ns.Scan() end)
     f.grip = CreateFrame("Button", nil, f); f.grip:SetSize(16, 16); f.grip:SetFrameLevel(f:GetFrameLevel() + 20)
     f.grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     f.grip:SetScript("OnMouseDown", function() if not ns.DB.ui.lock then w.sizing = true; f:StartSizing(w.leftGrip and "BOTTOMLEFT" or "BOTTOMRIGHT") end end)
@@ -166,8 +168,47 @@ local function dress(w)
     f.bar:SetHeight(f.barHeight)
     f.close:ClearAllPoints(); f.close:SetSize(b, b); f.close:SetPoint("TOPRIGHT", -3, -3)
     f.fold:ClearAllPoints(); f.fold:SetSize(b, b); f.fold:SetPoint("TOPRIGHT", -6 - b, -3)
-    f.title:ClearAllPoints(); f.title:SetPoint("LEFT", f.bar, "LEFT", 8, 0); f.title:SetPoint("RIGHT", f.fold, "LEFT", -6, 0)
+    f.title:ClearAllPoints(); f.title:SetPoint("LEFT", f.bar, "LEFT", 8, 0); f.title:SetPoint("RIGHT", f.scan, "LEFT", -6, 0)
+    f.scan:ClearAllPoints(); f.scan:SetSize(44 * t, b); f.scan:SetPoint("TOPRIGHT", -12 - 2 * b, -3)
 end
+
+-- The Scan buttons: grey away from the auction house, and Stop while one is running.
+function ns.ScanButtons()
+    for _, key in ipairs(ORDER) do
+        local f = W[key].frame
+        if f then
+            f.scan:SetText(ns.Scanning() and "Stop" or "Scan"); f.scan:SetEnabled(ns.atAuctionHouse and true or false)
+            if ns.scanText then f.title:SetText(ns.scanText) elseif f.plainTitle then f.title:SetText(f.plainTitle) end
+        end
+    end
+end
+function ns.Title(f, text) f.plainTitle = text; if not ns.scanText then f.title:SetText(text) end end
+
+-- A drop-down list. options = { { text, value }, ... }
+local menu
+function ns.Menu(anchor, options, current, pick)
+    if menu and menu:IsShown() then menu:Hide(); return end
+    if not menu then
+        menu = CreateFrame("Button", nil, anchor)                                     -- covers the screen, so a click elsewhere closes it
+        menu.box = CreateFrame("Frame", nil, menu); menu.rows = {}
+        menu.back = fill(menu.box, "BACKGROUND", .09, .10, .11, .98); menu.back:SetAllPoints()
+        menu:SetScript("OnClick", function() menu:Hide() end)
+    end
+    local t = ns.TextScale()
+    menu:SetParent(anchor); menu:ClearAllPoints(); menu:SetPoint("TOPLEFT", UIParent, "TOPLEFT"); menu:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT")
+    menu:SetFrameStrata("DIALOG"); menu.box:SetFrameStrata("DIALOG"); menu.box:SetFrameLevel(menu:GetFrameLevel() + 5)
+    menu.box:ClearAllPoints(); menu.box:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2); menu.box:SetSize(170 * t, #options * 22 * t + 6)
+    for i, o in ipairs(options) do
+        local b = menu.rows[i]
+        if not b then b = ns.Button(menu.box, "", function(x) menu:Hide(); menu.pick(x.value) end); menu.rows[i] = b end
+        b.value = o[2]; b:SetText(o[1]); b:ClearAllPoints(); b:SetPoint("TOPLEFT", 3, -3 - (i - 1) * 22 * t); b:SetSize(170 * t - 6, 21 * t)
+        if o[2] == current then b.face:SetColorTexture(.16, .40, .31, .95) else b.face:SetColorTexture(.16, .17, .19, .95) end
+        b:Show()
+    end
+    for i = #options + 1, #menu.rows do menu.rows[i]:Hide() end
+    menu.pick = pick; menu:Show()
+end
+function ns.CloseMenu() if menu then menu:Hide() end end
 
 ---------------------------------------------------------------------------------------------------
 -- The small tab a collapsed window leaves at the edge of the screen, or on the auction house.

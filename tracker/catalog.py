@@ -10,7 +10,12 @@ Grave Moss|Kingsblood|Liferoot|Fadeleaf|Goldthorn|Khadgar's Whisker|Wintersbite|
 Arthas' Tears|Sungrass|Blindweed|Ghost Mushroom|Gromsblood|Golden Sansam|Dreamfoil|Mountain Silversage|Plaguebloom|
 Icecap|Black Lotus|Bloodvine|Death Lotus|Demonsage|Marefoil|Frilled Lichen|Stranglevine|Rosecap|Peculiar Fungus|
 Nightmare Seed""".replace("\n", "").split("|"))
-GEAR_PROFESSIONS = ("blacksmithing", "leatherworking", "tailoring", "engineering", "enchanting")
+GEAR_PROFESSIONS = ("blacksmithing", "leatherworking", "tailoring", "engineering", "enchanting", "cooking", "first-aid", "mining")
+PROFESSIONS = ("alchemy", *GEAR_PROFESSIONS)
+ASKED = [*PROFESSIONS, "sources"]                                          # changes when more is wanted from the live list
+COOLDOWN = {"Mooncloth", "Refined Deeprock Salt"}                    # can only be made every few days
+label = lambda prof: prof.replace("-", " ").capitalize()
+made_with = lambda prof: "Made with " + label(prof).lower()
 TRANSMUTED = {"Arcanite Bar", "Gold Bar", "Truesilver Bar", "Legionite Bar", "Living Essence", "Elemental Fire",
               "Essence of Fire", "Essence of Earth", "Essence of Water", "Essence of Air", "Essence of Undeath"}
 
@@ -55,7 +60,7 @@ def build(cfg, names=None, live=None):
             if not r.get("product") or not r.get("reagents"): continue
             name_of.setdefault(r["product"], r.get("name") or f"Item {r['product']}")
             recipes.append(dict(product=r["product"], qty=r.get("qty") or 1,
-                                reagents=[list(x) for x in r["reagents"]], label=r.get("name") or ""))
+                                reagents=[list(x) for x in r["reagents"]], label=r.get("name") or "", skill=r.get("skill"), taught=r.get("taught")))
     else:
         for n, qty, rs in fallback:
             gone = [x for x in [n, *(r for r, _ in rs)] if x not in ids]
@@ -98,9 +103,9 @@ def add_professions(cat, cfg):
         if r["prof"] not in use: continue
         p = r["product"]
         cat["names"].setdefault(p, r["name"])
-        cat["recipes"].append(dict(product=p, qty=r["qty"], reagents=[list(x) for x in r["reagents"]], label=r["name"], prof=r["prof"],
-                                   transmute="transmute" in r["name"].lower()))
-        cat["items"].setdefault(p, dict(name=name(p), cat=r["prof"].capitalize()))
+        cat["recipes"].append(dict(product=p, qty=r["qty"], reagents=[list(x) for x in r["reagents"]], label=r["name"], prof=r["prof"], skill=r.get("skill"), taught=r.get("taught"),
+                                   transmute="transmute" in r["name"].lower() or name(p) in COOLDOWN))
+        cat["items"].setdefault(p, dict(name=name(p), cat=made_with(r["prof"])))
         if p in facts: cat["gear_facts"][p] = facts[p]
         for i, _ in r["reagents"]:
             if i in shop: cat["vendor"].setdefault(i, shop[i][1])
@@ -111,19 +116,78 @@ def add_professions(cat, cfg):
     return cat
 
 
+# The game's own item classes: 7 trade goods, 5 reagents, 3 gems, 0 consumables, each with a subclass.
+TRADE = {1: "Engineering", 2: "Engineering", 3: "Engineering", 4: "Gems", 5: "Cloth", 6: "Leather and hides", 7: "Ore, bars and stone",
+         8: "Meat and cooking", 9: "Herb", 10: "Elemental", 12: "Enchanting"}
+CONSUMABLE = {0: "Engineering", 1: "Potion", 2: "Elixir", 3: "Flask", 4: "Scrolls", 5: "Food and drink", 6: "Weapon oils and stones", 7: "Bandages"}
+ODD = "Power Might Flurry Chill Ember Escape Guile Force Ward Spire Yield Charge Restore".split()
+ZANDALAR = "Blue Bronze Gold Green Orange Purple Red Silver Yellow Zulian Razzashi Hakkari Gurubashi Vilebranch Witherbark Sandfury Skullsplitter Bloodscalp".split()
+EVERYDAY = ("Food and drink", "Bandages", "Other consumables", "Scrolls")             # followed once a few are listed
+
+
+def kinds(cat):
+    """item id -> the kind of crafting material or consumable it is."""
+    with open(os.path.join(HERE, "kinds.json"), encoding="utf-8") as f: out = {i: k for k, ids in json.load(f).items() for i in ids}
+    for i, (cls, sub) in (cat.get("kinds") or {}).items():                   # Forever's own list wins over Classic's
+        k = {7: TRADE.get(sub, "Other trade goods"), 5: "Reagents", 3: "Gems", 0: CONSUMABLE.get(sub, "Other consumables")}.get(cls)
+        if k and not (int(i) in out and k in ("Other trade goods", "Other consumables")): out[int(i)] = k
+    for r in cat.get("gear", []):                                            # anything a profession uses is a crafting material
+        for i, _ in r["reagents"]: out.setdefault(i, "Other trade goods")
+    out.update(dict.fromkeys(disenchant.MATERIALS, "Enchanting"))
+    for i, n in cat["names"].items():                                        # raid goods the game files under "quest"
+        if i not in out and (n.startswith(("Juju ", "Crystal ")) and n.split()[-1] in ODD or n.endswith(("Hakkari Bijou", " Coin")) and n.split()[0] in ZANDALAR):
+            out[i] = "Other consumables" if n.split()[-1] in ODD else "Reagents"
+    for i, k in out.items():                                                 # sharpening stones and oils sit among the odds and ends
+        if k in ("Other consumables", "Other trade goods", "Weapon oils and stones"):
+            n = cat["names"].get(i) or ""
+            if any(w in n for w in ("Sharpening Stone", "Weightstone", "Wizard Oil", "Mana Oil", "Shadow Oil", "Frost Oil")): out[i] = "Weapon oils and stones"
+            elif "Armor Kit" in n or "Spike" in n or "Counterweight" in n: out[i] = "Armor kits and spikes"
+    return out
+
+
+def lessons(cat):
+    """Adds learn = {skill, items, from, info, cost} to every recipe: what it takes to learn it. The recipe items come from
+    Forever's live list; what is known about where each one is found comes from Classic, so Forever's new ones say Unknown
+    until the addon has read the game's own text from your profession window."""
+    with open(os.path.join(HERE, "recipes_from.json"), encoding="utf-8") as f: ref = json.load(f)
+    for r in cat["recipes"]:
+        skill, old = ref["learn"].get(f"{r['prof']}:{r['product']}", [None, None])
+        items = r.get("taught") if r.get("taught") is not None else old
+        known = [ref["items"][str(i)] for i in items or [] if str(i) in ref["items"]]
+        best = next((k for k in known if k[1] != "Unknown"), None)
+        where = "Unknown" if items is None else "Trainer" if not items else best[1] if best else "Unknown"
+        r["learn"] = {"skill": r.get("skill") or skill or None, "items": items or [], "from": where, "info": best[2] if best else "", "cost": best[3] if best and where == "Vendor" else 0}
+    return cat
+
+
 def widen(cat, raw, known, cfg):
-    """Adds the busiest other goods on the auction house, so trends outside alchemy are seen too."""
-    count = {}
+    """Adds every crafting material and consumable on the auction house, then the busiest other goods."""
+    count, listed = {}, {}
     for a in raw:
-        if a.get("unit_price"): count[a["item"]["id"]] = count.get(a["item"]["id"], 0) + 1
+        i = a["item"]["id"]; listed[i] = listed.get(i, 0) + 1
+        if a.get("unit_price"): count[i] = count.get(i, 0) + 1
     ref = goods()
+    for i, (n, _) in ref.items(): cat["names"].setdefault(i, n)
+    kind = kinds(cat) if cfg["follow_all_materials"] else {}
     name = lambda i: cat["names"].get(i) or ref.get(i, [None])[0]
+    for i, d in cat["items"].items():
+        if d["cat"] in ("Material", "Other crafted", *map(made_with, PROFESSIONS)) and i in kind: d["cat"] = kind[i]
+    for i in dict.fromkeys([*known, *listed]):
+        if i in kind and i not in cat["items"] and name(i) and (i in known or kind[i] not in EVERYDAY or listed[i] >= 3):
+            cat["items"][i] = dict(name=name(i), cat=kind[i])
     already = [i for i in known if i not in cat["items"] and name(i)]        # keep following what we follow
     busy = [i for i, n in sorted(count.items(), key=lambda x: -x[1]) if n >= 8 and i not in cat["items"] and name(i)]
     for i in list(dict.fromkeys(already + busy))[:cfg["max_other_goods"]]:
         cat["items"][i] = dict(name=name(i), cat="Other goods")
     cat["sells"] = {i: ref[i][1] for i in cat["items"] if i in ref and ref[i][1]}
     cat["sells"].update({i: v[3] for i, v in cat.get("gear_facts", {}).items() if v[3]})
+    price = {}                                                               # recipes themselves for sale
+    for a in raw:
+        p = a.get("buyout") or a.get("unit_price")
+        if p: price[a["item"]["id"]] = min(p, price.get(a["item"]["id"], p))
+    for r in cat["recipes"]:
+        offers = [price[i] for i in (r.get("learn") or {}).get("items", []) if i in price]
+        if offers: r["learn"]["auction"] = min(offers)
     return cat
 
 
@@ -134,7 +198,7 @@ def fetch_live(cfg):
     for p in GEAR_PROFESSIONS:
         try: more, _ = request(UMBRAL + "/recipes?profession=" + p, tries=2, timeout=60)
         except ApiError as e: print(f"No {p} recipes this time: {e}"); continue
-        gear += [dict(product=r["product"], qty=r.get("qty") or 1, reagents=r["reagents"], name=r.get("name") or "", prof=p, skill=r.get("skill"))
+        gear += [dict(product=r["product"], qty=r.get("qty") or 1, reagents=r["reagents"], name=r.get("name") or "", prof=p, skill=r.get("skill"), taught=r.get("taught_by"))
                  for r in more.get("recipes", []) if r.get("product") and r.get("reagents")]
     q = urllib.parse.urlencode(dict(region=cfg["region"], set=cfg["umbral_set"], faction=cfg["umbral_faction"]))
     items, _ = request(UMBRAL + "/items?" + q, tries=2, timeout=60)
@@ -147,10 +211,14 @@ def fetch_live(cfg):
     if all(k in items["fields"] for k in ("q", "ilvl", "cls")):
         q_, l_, c_ = (items["fields"].index(k) for k in ("q", "ilvl", "cls"))
         facts = {str(r[i]): [r[q_], r[l_], r[c_]] for r in items["rows"] if r[i] in made and all(isinstance(r[k], int) for k in (q_, l_, c_))}
-    recipes = [{k: r.get(k) for k in ("product", "qty", "reagents", "name")} for r in rec["recipes"]]
+    sorts = {}
+    if all(k in items["fields"] for k in ("cls", "sub")):
+        c_, s_ = items["fields"].index("cls"), items["fields"].index("sub")
+        sorts = {str(r[i]): [r[c_], r[s_]] for r in items["rows"] if r[c_] in (0, 3, 5, 7) and isinstance(r[c_], int) and isinstance(r[s_], int)}
+    recipes = [{**{k: r.get(k) for k in ("product", "qty", "reagents", "name", "skill")}, "taught": r.get("taught_by")} for r in rec["recipes"]]
     if len(recipes) < 50:
         raise ValueError("recipe list looks incomplete")
-    return names, recipes, gear, facts
+    return names, recipes, gear, facts, sorts
 
 
 def load(cfg, cache_path, fetch=fetch_live, now=None):
@@ -159,17 +227,18 @@ def load(cfg, cache_path, fetch=fetch_live, now=None):
     cache = {}
     if os.path.exists(cache_path):
         with open(cache_path, encoding="utf-8") as f: cache = json.load(f)
-    if cfg.get("use_umbral_market_for_names_and_recipes") and (now - cache.get("fetched", 0) > 86400 or "facts" not in cache):
+    if cfg.get("use_umbral_market_for_names_and_recipes") and (now - cache.get("fetched", 0) > 86400 or "kinds" not in cache or cache.get("asked") != ASKED):      # new professions are fetched at once
         try:
-            names, recipes, gear, facts = fetch(cfg)
+            names, recipes, gear, facts, *sorts = fetch(cfg)
             merged = {**cache.get("names", {}), **names}
             got = {r["prof"] for r in gear}               # if one profession failed today, keep yesterday's
             gear = gear + [r for r in cache.get("gear", []) if r["prof"] not in got]
-            cache = dict(fetched=now, names=merged, recipes=recipes, gear=gear, facts={**cache.get("facts", {}), **facts})
+            cache = dict(fetched=now, asked=ASKED, names=merged, recipes=recipes, gear=gear, facts={**cache.get("facts", {}), **facts},
+                         kinds={**cache.get("kinds", {}), **(sorts[0] if sorts else {})})
             with open(cache_path, "w", encoding="utf-8") as f: json.dump(cache, f, separators=(",", ":"))
         except (ApiError, KeyError, ValueError, TypeError) as e:
             print(f"Live recipe list unavailable ({e}); using the saved copy.")
     cat = build(cfg, cache.get("names"), cache.get("recipes"))
-    cat["gear"], cat["facts"] = cache.get("gear", []), cache.get("facts", {})
+    cat["gear"], cat["facts"], cat["kinds"] = cache.get("gear", []), cache.get("facts", {}), cache.get("kinds", {})
     cat["source"] = "umbral" if cache.get("recipes") else "bundled"
-    return add_professions(cat, cfg)
+    return lessons(add_professions(cat, cfg))

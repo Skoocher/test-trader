@@ -1,5 +1,8 @@
 """What gear disenchants into. Item-level brackets come from Forever's client data and match Classic's; the chances are
-community averages from thousands of recorded disenchants. One item can give more or less, so values are averages."""
+community averages from thousands of recorded disenchants. One item can give more or less, so values are averages.
+
+Only results you can count on are valued: anything rarer than DEPENDABLE is treated as a bonus, not as profit. Nexus Crystals
+are never counted, since they come from epics or from luck."""
 
 MATERIALS = {10940: "Strange Dust", 11083: "Soul Dust", 11137: "Vision Dust", 11176: "Dream Dust", 16204: "Illusion Dust",
              10938: "Lesser Magic Essence", 10939: "Greater Magic Essence", 10998: "Lesser Astral Essence", 11082: "Greater Astral Essence",
@@ -8,6 +11,7 @@ MATERIALS = {10940: "Strange Dust", 11083: "Soul Dust", 11137: "Vision Dust", 11
              11138: "Small Glowing Shard", 11139: "Large Glowing Shard", 11177: "Small Radiant Shard", 11178: "Large Radiant Shard",
              14343: "Small Brilliant Shard", 14344: "Large Brilliant Shard", 20725: "Nexus Crystal"}
 WEAPON, ARMOR = 2, 4
+DEPENDABLE, NEXUS = .15, 20725
 UNCOMMON, RARE, EPIC = 2, 3, 4
 
 # top item level, (dust, from, to), (essence, from, to), shard, armor chances, weapon chances (dust, essence, shard)

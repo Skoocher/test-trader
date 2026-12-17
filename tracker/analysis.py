@@ -29,8 +29,9 @@ def recent(rows, now, seconds):
     return [r for r in rows if r[T] > now - seconds]
 
 
-def describe(rows, now):
-    """Everything known about one item right now, with a label and the reason for it."""
+def describe(rows, now, daily=(), about=None):
+    """Everything known about one item right now, with a label and the reason for it. daily: one row per day from before the
+    hourly rows begin. about: how many sell a day according to others, used only until this tracker can tell for itself."""
     last = rows[-1]
     live = last if last[T] == now and last[QTY] else None
     day = [r for r in recent(rows, now, DAY) if r[SOLD] is not None]
@@ -42,6 +43,9 @@ def describe(rows, now):
              qty=live[QTY] if live else 0, n=live[N] if live else 0, sold24=sold, added24=added, hours=hours,
              typical=round(median(week)) if len(week) >= 24 else None, change24=None, stock_hours=None,
              change72=None, sold_before=None, sold7=None)
+    if d["typical"] is None:
+        old = [r[LOW] for r in daily if r[T] > now - 8 * DAY] + ([median(week)] if week else [])
+        if len(old) >= 3: d["typical"] = round(median(old))
     long = [r[SOLD] for r in recent(rows, now, 7 * DAY) if r[SOLD] is not None]
     if len(long) >= 48: d["sold7"] = round(sum(long) / len(long) * 168, 1)
     old = [r[LOW] for r in rows if now - 84 * HOUR <= r[T] <= now - 60 * HOUR and r[QTY]]
@@ -50,6 +54,8 @@ def describe(rows, now):
     if len(past) >= 24: d["sold_before"] = round(sum(past) / len(past) * 24, 1)
     if live and before:
         d["change24"] = round((live[LOW] / min(before, key=lambda r: abs(r[T] - (now - DAY)))[LOW] - 1) * 100, 1)
+    # The best figure for how many sell in a day. None = nobody knows yet.
+    d["rate"] = round(sold / hours * 24, 1) if hours >= 12 and sold else round(d["sold7"] / 7, 2) if d["sold7"] is not None else about
     if hours < 12:
         return {**d, "signal": "Not enough data", "why": f"{hours} of the 12 hours needed have been compared so far."}
     if sold: d["stock_hours"] = round(d["qty"] / (sold / hours), 1)
@@ -74,7 +80,7 @@ def human(h):
 def best_hours(rows, now, tz):
     """Cheapest and dearest hour of the day, comparing each hour with that same day's middle price."""
     days = defaultdict(list)
-    for r in recent(rows, now, 60 * DAY):
+    for r in recent(rows, now, 30 * DAY):
         if r[QTY]:
             date, _, hour = local(r[T], tz)
             days[date].append((hour, r[LOW]))
@@ -85,12 +91,22 @@ def best_hours(rows, now, tz):
     for v in days.values():
         mid = median(p for _, p in v)
         for h, p in v: by[h].append(p / mid)
-    avg = {h: mean(v) for h, v in by.items() if len(v) >= PATTERN_DAYS / 2}
-    if not avg: return dict(days=len(days))
+    # The middle of all days, not the average, then blended with the hours either side: one wild hour on one day isn't a pattern.
+    mid = {h: median(v) for h, v in by.items() if len(v) >= PATTERN_DAYS / 2}
+    if len(mid) < 24: return dict(days=len(days))
+    avg = {h: (mid[(h - 1) % 24] + 2 * mid[h] + mid[(h + 1) % 24]) / 4 for h in range(24)}
     buy, sell = min(avg, key=avg.get), max(avg, key=avg.get)
-    out = dict(days=len(days), swing=round((avg[sell] / avg[buy] - 1) * 100, 1))
+    out = dict(days=len(days), swing=round((avg[sell] / avg[buy] - 1) * 100, 1), shape=avg)
     if out["swing"] >= 3: out.update(buy=buy, sell=sell, curve=[round(avg.get(h, 1) * 1000) for h in range(24)])
     return out
+
+
+def market_hours(hours):
+    """How prices move through the day across all goods with enough history. A stand-in for items that are still too new."""
+    shapes = [h.pop("shape") for h in hours.values() if "shape" in h]
+    if len(shapes) < 20: return None
+    curve = [round(median(s[h] for s in shapes) * 1000) for h in range(24)]
+    return curve if max(curve) >= min(curve) * 1.03 else None
 
 
 def buy_total(levels, n):
@@ -131,14 +147,20 @@ def break_down(item, cat, info, cfg):
     if not out: return None
     cut, value = 1 - cfg["auction_house_cut_percent"] / 100, 0
     main = max(out, key=lambda x: x[1])
+    if main[0] == disenchant.NEXUS: return None
+    worth = []                                         # (chance, value) of every dependable result, to judge the luck involved
     for mat, chance, lo, hi in out:
+        if chance < disenchant.DEPENDABLE: continue
         d = info.get(mat) or {}
         if not d.get("min"):
             if mat == main[0]: return None             # can't value it without its usual result
             continue                                   # a missing rare result counts as nothing
         price = min(d["min"], d["typical"] or d["min"])
-        value += chance * (lo + hi) / 2 * max(0, price * cut - fee(mat, cat, cfg))
-    return dict(value=value, main=main[0], per=main[1] * (main[2] + main[3]) / 2, parts=[list(x) for x in out])
+        each = max(0, price * cut - fee(mat, cat, cfg))
+        value += chance * (lo + hi) / 2 * each
+        worth += [(chance / (hi - lo + 1), n * each) for n in range(lo, hi + 1)]
+    spread = max(0, sum(c * v * v for c, v in worth) - value ** 2) ** .5
+    return dict(value=value, spread=spread, main=main[0], per=main[1] * (main[2] + main[3]) / 2, parts=[list(x) for x in out])
 
 
 def depth(cat, books, chances, crafts, levels=60):
@@ -168,7 +190,7 @@ def crafting(cat, books, info, cfg):
             parts.append(dict(id=i, n=q, cost=round(c[0] / batch) if c else None, how=c[1] if c else None))
             if not c: short.append(cat["items"][i]["name"])
         row = dict(product=r["product"], qty=r["qty"], transmute=r["transmute"], batch=batch, parts=parts, prof=r.get("prof", "alchemy"),
-                   signal=p.get("signal"), sold24=p.get("sold24", 0), sold7=p.get("sold7"))
+                   learn=r.get("learn"), signal=p.get("signal"), sold24=p.get("sold24", 0), sold7=p.get("sold7"))
         gear = r["product"] in cat.get("gear_facts", {})
         apart = None if short or not gear else break_down(r["product"], cat, info, cfg)
         if short or not (p.get("min") or apart):
@@ -192,7 +214,10 @@ def crafting(cat, books, info, cfg):
             de_income = apart["value"] * r["qty"]
             row["de"] = dict(value=round(apart["value"]), profit=round(de_income - cost), parts=apart["parts"])
             moving = (info.get(apart["main"]) or {}).get("signal") in SELLING
-            if worth(de_income - cost) and moving and not (sells and profit >= de_income - cost):
+            # Ten in a row should make gold about nine times in ten. Otherwise it is a gamble, not a trade.
+            lucky = (apart["value"] - cost / r["qty"]) * 10 ** .5 < 1.28 * apart["spread"]
+            row["de"]["lucky"] = lucky
+            if worth(de_income - cost) and moving and not lucky and not (sells and profit >= de_income - cost):
                 name = cat["items"][apart["main"]]["name"]
                 row.update(verdict="Disenchant", sell=round(apart["value"]), income=round(de_income), profit=round(de_income - cost), cost=round(cost),
                            margin=round((de_income / cost - 1) * 100, 1) if cost else None, vs_raw=round(de_income - raw - bought), main=apart["main"], daily=info[apart["main"]]["sold24"] / apart["per"],

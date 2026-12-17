@@ -4,9 +4,10 @@ import time
 from datetime import datetime, timezone
 from statistics import median
 from .blizzard import ApiError, request
+from .store import KEEP
 
 SITE = "https://auctionhouse.tk.gg"
-PER_RUN, PAUSE = 150, 1.5
+PER_RUN, PAUSE, LONGEST = 250, 1.5, 600                 # items, seconds between them, seconds in all
 
 
 class Unusable(ValueError):
@@ -49,9 +50,9 @@ def merge(h, hourly, daily, keep_from):
     """Adds only what is older than this tracker's own records, which always win."""
     start = h["h"][0][0] if h["h"] else 10 ** 12
     old = [r for r in hourly if keep_from <= r[0] < start - 1800]
-    h["h"] = old + h["h"]
+    h["h"] = old + h["h"]; h.pop("saved", None)             # older rows were added, so its file must be rewritten
     edge = min([r[0] for r in h["h"]] + [r[0] for r in h["d"]] + [start])
-    h["d"] = [r for r in daily if r[0] + 86400 <= edge] + h["d"]
+    h["d"] = [r for r in daily if keep_from <= r[0] and r[0] + 86400 <= edge] + h["d"]
     return len(old)
 
 
@@ -62,11 +63,12 @@ def run(store, cat, cfg, progress, fetch=None, sleep=time.sleep):
     fetch = fetch or (lambda i: request(f"{SITE}/api/m/{cfg['region']}-2-{cfg['house_id']}/item/{i}?hours=720", tries=2, timeout=40)[0])
     first = set(cfg["always_follow"])
     rank = lambda i: (cat["items"][i]["name"] not in first, cat["items"][i]["cat"] == "Other goods", -(store.items[i]["h"][-1][5] if store.items[i]["h"] else 0))
-    queue = sorted((i for i in cat["items"] if i in store.items), key=rank)[:cfg["starter_history_items"]]
+    queue = sorted((i for i in cat["items"] if i in store.items), key=rank)
     progress["total"] = len(queue)
     done = set(progress["done"]); todo = [i for i in queue if i not in done][:PER_RUN]
-    got, ratios = {}, []
+    got, ratios, began = {}, [], time.time()
     for k, i in enumerate(todo):
+        if time.time() - began > LONGEST: break
         if k: sleep(PAUSE)
         try: hourly, daily = convert(fetch(i), cfg["region"], cfg["house_id"])
         except ApiError as e:
@@ -86,8 +88,7 @@ def run(store, cat, cfg, progress, fetch=None, sleep=time.sleep):
     if progress["off"]: return progress
     rows = 0
     for i, (hourly, daily) in got.items():
-        days = cfg["keep_hourly_days_other_goods"] if cat["items"][i]["cat"] == "Other goods" else cfg["keep_hourly_days"]
-        rows += merge(store.items[i], hourly, daily, store.state["ts"] - days * 86400)
+        rows += merge(store.items[i], hourly, daily, store.state["ts"] - KEEP)
     progress["done"] = sorted(done | set(got))
     if todo: print(f"Starter history: {len(progress['done'])} of {len(queue)} items, {rows:,} hours added.")
     return progress

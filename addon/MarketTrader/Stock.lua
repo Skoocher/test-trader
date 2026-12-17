@@ -66,31 +66,100 @@ function ns.ScanMailGoods()
     ns.DB.mail[ns.char] = pack(out)
 end
 
--- One line per character, always replaced: H|time|character|bags|bank|mailbox|on auction, each id:count:name
+-- Each character's professions and skill, so you are only shown crafts that somebody can make.
+local SKILL = { [171] = "alchemy", [164] = "blacksmithing", [165] = "leatherworking", [197] = "tailoring", [202] = "engineering", [333] = "enchanting", [185] = "cooking", [129] = "first-aid", [186] = "mining" }
+function ns.ReadProfessions()
+    if not ns.char or not GetProfessions or not GetProfessionInfo then return end
+    local t, any = {}, false
+    for k, index in pairs({ GetProfessions() }) do
+        local _, _, rank, _, _, _, line = GetProfessionInfo(index)
+        if SKILL[num(line)] then t[SKILL[num(line)]] = math.max(1, num(rank)); any = true end
+    end
+    if any or ns.DB.prof[ns.char] then ns.DB.prof[ns.char] = t end
+end
+-- True if one of your characters has the profession. Unknown until at least one character has been read.
+function ns.Has(prof)
+    local read = false
+    for _, t in pairs(ns.DB.prof) do read = true; if t[prof] then return true end end
+    return not read
+end
+function ns.CanMake(c)
+    if c[1] == "disenchant" and not ns.Has("enchanting") then return false end
+    return not c[11] or ns.Has(c[11])
+end
+
+-- One line per character, always replaced: H|time|character|bags|bank|mailbox|on auction|professions. Goods are id:count:name.
 local holders
 function ns.Hold()
     if not ns.char then return end
     local up = {}
+    pcall(ns.ReadProfessions)
+    local function skills()
+        local t = {}
+        for p, rank in pairs(ns.DB.prof[ns.char] or {}) do t[#t + 1] = p .. ":" .. rank end
+        table.sort(t); return table.concat(t, ",")
+    end
     for i, n in ((ns.DB.owned[ns.char] or { "" })[1]):gmatch("(%d+):(%d+):%d+") do put(up, tonumber(i), tonumber(n), nameOf(tonumber(i))) end
     ns.DB.hold[ns.char] = table.concat({ "H", ns.now(), ns.char, pack(scan(0, Enum.BagIndex and Enum.BagIndex.ReagentBag or 5)), pack(bank()),
-        ns.DB.mail[ns.char] or "", pack(up) }, "|")
+        ns.DB.mail[ns.char] or "", pack(up), skills() }, "|")
     holders = nil
 end
 
--- { { character, count }, ... } for one item, most first.
-function ns.Holders(id)
+-- The bags are read again for the pages that show them, but not more than once a second.
+local heldAt = 0
+function ns.HoldSoon() if ns.now() ~= heldAt then heldAt = ns.now(); ns.Hold() end end
+
+-- { [id] = { name, total, who = { [character] = { bags, bank, mailbox, on auction } } } }
+local PLACES = { "in bags", "in the bank", "in the mailbox", "on auction" }
+function ns.AllStock()
     if not holders then
         holders = {}
         for who, line in pairs(ns.DB.hold) do
-            for i, n in line:gmatch("(%d+):(%d+):") do
-                i = tonumber(i); holders[i] = holders[i] or {}; holders[i][who] = (holders[i][who] or 0) + tonumber(n)
+            local k = 0
+            for part in (line .. "|"):gmatch("([^|]*)|") do
+                k = k + 1
+                if k >= 4 and k <= 7 then
+                    for i, n, name in part:gmatch("(%d+):(%d+):([^,]*)") do
+                        i, n = tonumber(i), tonumber(n)
+                        local x = holders[i] or { name = name, total = 0, who = {} }; holders[i] = x
+                        local w = x.who[who] or { 0, 0, 0, 0 }; x.who[who] = w
+                        w[k - 3] = w[k - 3] + n; x.total = x.total + n
+                    end
+                end
             end
         end
     end
-    local t = {}
-    for who, n in pairs(holders[id] or {}) do t[#t + 1] = { who, n } end
+    return holders
+end
+
+-- { { character, count, where }, ... } for one item, most first. free: leave out what is on auction.
+function ns.Holders(id, free)
+    local t, x = {}, ns.AllStock()[id]
+    for who, w in pairs(x and x.who or {}) do
+        local n, at = 0, {}
+        for k = 1, free and 3 or 4 do if w[k] > 0 then n = n + w[k]; at[#at + 1] = w[k] .. " " .. PLACES[k] end end
+        if n > 0 then t[#t + 1] = { who, n, table.concat(at, ", ") } end
+    end
     table.sort(t, function(a, b) if a[2] ~= b[2] then return a[2] > b[2] end return a[1] < b[1] end)
     return t
+end
+
+-- Everything your characters hold whose name, or holder, contains the search. Most valuable first.
+function ns.StockList(search)
+    local out, total = {}, 0
+    search = tostring(search or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    for id, x in pairs(ns.AllStock()) do
+        local name = x.name ~= "" and x.name or nameOf(id)
+        local hit = name:lower():find(search, 1, true)
+        for who in pairs(x.who) do hit = hit or who:lower():find(search, 1, true) end
+        if hit then
+            local worth = ns.PriceOf(id) * x.total
+            total = total + worth
+            out[#out + 1] = { id = id, name = name, total = x.total, worth = worth }
+        end
+    end
+    table.sort(out, function(a, b) if a.worth ~= b.worth then return a.worth > b.worth end if a.name ~= b.name then return a.name < b.name end return a.id < b.id end)
+    return out, total
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -106,9 +175,17 @@ function ns.Auctions()
                 if mine[key] then mine[key].qty = mine[key].qty + tonumber(n)
                 else
                     local id = tonumber(i)
-                    local d = ns.Item(id)
-                    local r = { id = id, who = who, qty = tonumber(n), price = tonumber(p), name = nameOf(id), now = d and d.min or 0, seen = own[3] }
-                    r.under = r.now > 0 and r.price > 0 and r.now < r.price
+                    local r = { id = id, who = who, qty = tonumber(n), price = tonumber(p), name = nameOf(id), now = ns.PriceOf(id), seen = own[3] }
+                    -- Cheaper units only count if they won't be gone soon: the same rule that sets your price.
+                    local plan = r.price > 0 and ns.PlanPrice(id) or nil
+                    r.under = plan and plan.base < r.price or false
+                    if plan then r.base, r.skip, r.wait, r.relist = plan.base, plan.skip, plan.wait, plan.price end
+                    if r.under and not ns.DB.ui.below then             -- everything ahead of yours sells within two hours: not worth a deposit
+                        local d, ahead = ns.Item(id), 0
+                        local levels, rough = ns.Book(id)
+                        for _, l in ipairs(levels) do if l[1] < r.price then ahead = ahead + l[2] end end
+                        if not rough and #levels > 0 and levels[#levels][1] >= r.price and d and d.rate and d.rate > 0 and ahead / d.rate * 24 < 2 then r.under, r.skip = false, ahead end
+                    end
                     mine[key] = r; out[#out + 1] = r
                 end
             end
@@ -128,7 +205,7 @@ function ns.TellUndercut()
     if ns.toldUndercut then return end
     ns.toldUndercut = true
     local _, under = ns.Auctions()
-    if under > 0 then ns.Say(("%d of your auctions %s undercut. Type /mt and open Auctions."):format(under, under == 1 and "is" or "are")) end
+    if under > 0 then ns.Say(("%d of your auctions %s undercut. Type /mkt and open Auctions."):format(under, under == 1 and "is" or "are")) end
 end
 
 ---------------------------------------------------------------------------------------------------

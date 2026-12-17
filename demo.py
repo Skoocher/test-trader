@@ -96,6 +96,11 @@ def trader(record, store, cat, cfg, rnd):
     ups = lambda w: ",".join(good(int(a.split(":")[0]), a.split(":")[1]) for a in last[w][5].split(",") if a)
     lines += [f"H|{last['Sample'][1]}|Sample|{inbag},5500:3:Iridescent Pearl|{inbank}|{good(16202, 1)}|{ups('Sample')}",
               f"H|{last['Samplebank'][1]}|Samplebank|{good(14227, 60)}|{good(14047, 260)},{good(8170, 140)}||{ups('Samplebank')}"]
+    # Professions and recipes, as the addon reads them from the profession windows.
+    lines = [l + "|alchemy:300,leatherworking:265" if l.startswith("H|") and "|Sample|" in l else l + "|enchanting:300" if l.startswith("H|") else l for l in lines]
+    known = [r["product"] for r in cat["recipes"] if r["prof"] == "alchemy"]
+    lines += [f"K|{end - 3600}|Sample|alchemy|{','.join(map(str, known))}", f"K|{end - 3600}|Sample|leatherworking|15083,15564,15092",
+              f"R|{end - 3600}|leatherworking|15076~Drop: Firetail Scorpid. Zone: Silithus^8197~Trainer: Una. Zone: Thunder Bluff^15063~Vendor: Nergal. Zone: Un'Goro Crater. Cost: 1g 60s"]
     return "\n".join(lines)
 
 
@@ -115,14 +120,14 @@ def wares(store, cat):
 
 def run(folder, days=28, seed=7):
     rnd = random.Random(seed)
-    cfg = config()
+    cfg = {**config(), "professions": ["alchemy", "leatherworking"]}
     fake = {str(900001 + k): n for k, n in enumerate(["Death Lotus", "Demonsage", "Marefoil", "Flask of Natural Aggression", "Flask of Natural Swiftness"])}
     cat = catalog.build({**cfg, "extra_items": []}, fake)
     cat["recipes"] = [r for r in cat["recipes"] if cat["items"][r["product"]]["name"] in KEEP]
     ids = {r["product"] for r in cat["recipes"]} | {i for r in cat["recipes"] for i, _ in r["reagents"]}
     cat["items"] = {i: d for i, d in cat["items"].items() if i in ids}
     cat["gear"] = [dict(product=i, qty=1, reagents=v[2], name=v[0], prof="leatherworking") for i, v in LEATHER.items()]
-    catalog.add_professions(cat, cfg); ids |= set(LEATHER) | {i for v in LEATHER.values() for i, _ in v[2]}
+    catalog.lessons(catalog.add_professions(cat, cfg)); ids |= set(LEATHER) | {i for v in LEATHER.values() for i, _ in v[2]}
     cat["items"] = {i: d for i, d in cat["items"].items() if i in ids}
     cat.update(source="demo", missing=[], vendor={i: v for i, v in cat["vendor"].items() if i in ids})
     for i, (n, price) in OTHER.items(): cat["items"].setdefault(i, dict(name=n, cat="Enchanting" if i in disenchant.MATERIALS else "Other goods")); ids.add(i); BASE[n] = price

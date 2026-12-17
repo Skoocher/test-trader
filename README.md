@@ -1,13 +1,13 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 17 December 2026, for addon version 1.5.0.
+For WoW Forever, EU PvP Horde. Guide written 17 December 2026, for addon version 1.9.0.
 
 You get two things:
 
 - **The Command Centre**, a web page that updates itself about once an hour: net worth, alerts, trades, crafting profit, gear, your auctions and what each character holds.
 - **The Market Trader addon**, which shows the best trades in game, prepares your listings and records your results.
 
-It never buys or cancels for you, and it only lists something when you click Post.
+It never buys for you, and it only lists or cancels something when you click the button for it.
 
 **Time needed:** about 20 minutes, plus 5 minutes for the first run. It's free.
 
@@ -37,8 +37,13 @@ The two preview files only show you what it looks like. You don't install them.
 ### Step 1. Get your Blizzard API keys
 1. Go to https://develop.battle.net and log in.
 2. Open **API Access**, then press **Create Client**.
-3. Give it any name, such as `Market app` and your name. If it needs a redirect URL, type `https://localhost`. If it asks for a service URL, tick that you don't have one. For the description, write "Personal auction house prices".
-4. Save it. Keep the page open, because you need the **Client ID** and **Client Secret** in step 3.
+3. Fill in the form:
+   - **Client name**: it must be different from every other developer's in the world, and the form doesn't warn you if it's taken. Use something nobody else would, such as your character's name plus random numbers: `thrallson-ah-prices-58213`.
+   - **Redirect URLs**: `https://localhost`
+   - **Service URL**: tick that you don't have one.
+   - **Intended use**: `Personal auction house prices`
+4. Save it. If you get **500 INTERNAL_SERVER_ERROR**, change the name to something more unusual and save again.
+5. Keep the page open, because you need the **Client ID** and **Client Secret** in step 3. If no secret is shown, open the client and generate one.
 
 Treat the secret like a password. Only ever paste it into step 3, never into a chat or a file.
 
@@ -90,12 +95,13 @@ Do this on your gaming PC, after the first green tick.
 
 ## Part 3: first time in game
 
-1. Log in and type `/mt`. The window should open, with the age of your prices at the top.
+1. Log in and type `/mkt`. The window should open, with the age of your prices at the top.
 2. Open **Settings** in that window and set the size, text and opacity you like.
 3. On **each character**, do this once:
    - open the bank
    - open the mailbox
    - open the auction house and click its **Auctions** tab
+   - open each profession window, such as Tailoring, and wait for the chat message
 4. Type `/reload`. This makes the game save what the addon has seen.
 5. On your dashboard, open **My gold > Add your trades** and choose this file:
    `World of Warcraft\_forever_\WTF\Account\(your account)\SavedVariables\MarketTrader.lua`
@@ -108,13 +114,16 @@ Do this on your gaming PC, after the first green tick.
 ## Part 4: your routine
 
 **Before you play**
-1. Double-click **Update prices.bat** in the `MarketTrader` folder. Windows may ask you to confirm the first time. All it does is download the latest price file from your dashboard, and you can open it in Notepad to check.
-2. Log in. If you're already in game, type `/reload`.
+1. Double-click **Update prices.bat** in the `MarketTrader` folder. Windows may ask you to confirm the first time. It downloads the addon and its latest prices from your own dashboard and replaces the files in that folder. You can open it in Notepad to check.
+2. Do what it says at the end: usually just log in, or type `/reload` if you're already playing. If it installed a new version, close the game completely and start it again.
 
 **While you play**
-1. Open the auction house. The Sell panel opens beside it. Click an item, check it, click **Post**.
-2. Open **Chances** in `/mt` for what to buy or craft, and **Auctions** for what has been undercut.
-3. Empty your mail with this addon on, so your sales are recorded.
+1. Open the auction house. The Sell panel opens beside it.
+2. Click **Scan** at the top of the window to get live prices. It takes about 10 to 30 seconds.
+3. Click an item, check it, click **Post**.
+4. Open **Chances** in `/mkt` for what to buy or craft, and **Auctions** for what has been undercut.
+5. Going to craft? Open **Shopping**, pick the item and the amount, and buy what it lists.
+6. Empty your mail with this addon on, so your sales are recorded.
 
 **After you play**
 1. Type `/reload` or log out.
@@ -125,16 +134,40 @@ Do this on your gaming PC, after the first green tick.
 
 | Type | To |
 |---|---|
-| `/mt` | Open or close the main window |
-| `/mt sell` | Open the Sell panel |
-| `/mt settings` | Change size, text, opacity and more |
-| `/mt reset` | Bring back a lost window and reset the settings. Your trades are kept. |
+| `/mkt` | Open or close the main window |
+| `/mkt sell` | Open the Sell panel |
+| `/mkt shop` | Open the shopping list |
+| `/mkt stock` | Open the list of who holds what |
+| `/mkt settings` | Change size, text, opacity and more |
+| `/mkt reset` | Bring back a lost window and reset the settings. Your trades are kept. |
 
 # How each part works
 
+## What it prices
+
+- **Every crafting material for sale**: ore, bars and stone, cloth, leather and hides, herbs, gems, elementals, meat and fish, engineering parts, and anything else a profession uses.
+- **All enchanting materials**: dust, essences, shards and crystals.
+- **Consumables**: flasks, elixirs, potions, weapon oils and sharpening stones, food, scrolls, bandages, Juju, and so on. Everyday food, scrolls, bandages and odds and ends are included once three or more are listed.
+- **Everything the professions make**, plus the 500 busiest other goods.
+
+On **All items**, choose **All crafting materials**, **All consumables** or a single type. In game, hover over any of them for its prices. Something appears once it has been for sale at least once.
+
+Crafting profit is worked out for every profession too. See **Crafting and disenchanting** below.
+
+## Scanning in game
+
+Click **Scan** at the top of either window while you're at your own faction's auction house. It updates:
+- the cheapest price and amount for everything the tracker follows, and for other goods you hold
+- which of your auctions are undercut, on every character
+- the chances: new deals and vendor flips appear, and ones that have gone are removed. Crafting and disenchanting profit moves with the new prices.
+
+It doesn't update how fast things sell, usual prices or best hours. Those come from comparing prices hour by hour, so they still come from your dashboard. The scan stays in the addon, and doesn't change the dashboard.
+
+Your scan is used until you load a newer price file with **Update prices.bat**. Click **Stop** to cancel. If you search for something while it runs, it stops and changes nothing. You can scan once a minute. A chime plays when it finishes; you can turn that off in Settings. It won't scan at a neutral auction house, because those prices would mix with your own.
+
 ## Listing in batches (the Sell panel)
 
-The panel opens beside the auction house by itself. You can also type `/mt sell`. To open it by hand instead, untick **Open the Sell panel with the auction house** in Settings.
+The panel opens beside the auction house by itself. You can also type `/mkt sell`. To open it by hand instead, untick **Open the Sell panel with the auction house** in Settings.
 
 1. It lists what is in your bags, with the things to list now at the top.
 2. Click an item. It checks the live price and fills in the price, the amount and how long to list for. Nothing is listed yet.
@@ -142,7 +175,7 @@ The panel opens beside the auction house by itself. You can also type `/mt sell`
 
 What the labels mean:
 - **List now**: the price is around or above its usual level, and no better hour is coming up soon.
-- **Wait**: the price is usually at least 5% higher later in the day. It tells you the hour, in UK time.
+- **Wait**: the price is usually at least 5% higher later in the day. It tells you the hour, in UK time. If an item is too new to have its own pattern, it uses how the whole market moves and says so.
 - **Hold**: the price is 10% or more under its usual level, or below what you paid. It warns you if the price is still falling, because holding can then cost you more.
 - **In your bank**: a good time to sell, so take it out. Goods in the bank stay hidden until then.
 - **Listed**: your batch is already up.
@@ -150,12 +183,43 @@ What the labels mean:
 You can still click and post anything, whatever its label. Your mailbox and bank also remind you in chat what is good to list, at most once an hour.
 
 How it fills in the listing:
-- **Amount:** 100 at a time, minus what you already have listed. Post a different amount when none are listed and it remembers that for the item.
-- **Price:** matches the cheapest listing that isn't yours. A few odd cheap units are ignored, because they sell out quickly.
+- **Amount:** 100 at a time, minus what you already have listed. Use the slider or type a number: the far left is 1, the far right is everything in your bags. Post a different amount when none are listed and it remembers that for the item.
+- **Price:** 1 copper below the listings that matter. See **How the price is chosen** below.
 - **Floor:** it never suggests less than your break-even, counting the cut and the deposits you can expect to lose.
 - **Time:** the shortest of 2, 8 or 24 hours that should still sell the batch, because longer listings cost a bigger deposit.
 
-The labels are only as fresh as your last price update, so run **Update prices** before a selling session. The live check happens when you click an item. It lists goods that stack. Use the game's own Sell tab for gear.
+The labels are only as fresh as your last scan or price update, so click **Scan** before a selling session. The live check happens when you click an item. It lists goods that stack. Use the game's own Sell tab for gear.
+
+## How the price is chosen
+
+A few odd cheap units shouldn't drag your price down, but a big pile should. So if some units are at least 10% cheaper than the next block, it works out how long they will take to sell:
+
+| The cheap ones will be gone in | What it does |
+|---|---|
+| Under 2 hours | Skips them and posts 1 copper below the next block. |
+| 2 to 6 hours | Skips them only if there are few: no more than a tenth of the next block. |
+| Over 6 hours | Doesn't skip them. Near the usual price, it posts 1 copper below them, at most a day's worth. If they are 10% or more under usual, it says **Hold**, and fills in a price just below them in case you want to sell anyway. |
+
+- If nobody knows how fast an item sells, it only skips cheap units when there are few, and says so.
+- If nothing stands out, it posts 1 copper below the cheapest.
+- It never skips to a price more than half as much again as usual.
+- If buying the cheap pile and relisting it would pay, and you have the gold, it says so. Treat that as high risk.
+
+The panel always says why it chose a price. Tick **Post below the cheapest, however few there are** to ignore all of this. The same rule decides whether an auction counts as undercut, in game and on the dashboard.
+
+## Shopping list
+
+Open **Shopping** in `/mkt`.
+
+1. Type part of a name and press **Pick**. Crafts you know come first.
+2. Type how many to make.
+3. Each ingredient says **Auction house**, **Buy from a vendor**, **Make it yourself** or **You have enough**, whichever is cheapest. If making one is cheaper, its own ingredients join the list.
+
+- It takes off what all your characters hold, and says who has it. Goods on auction don't count, but ones you just bought and are still in the post do.
+- Tick **Buy the full amount, whatever I hold** to ignore all of that.
+- The cost is for the whole amount, working up from the cheapest listing. **Pay up to** is the dearest price you need.
+- At the auction house, press **Check prices** for live prices, and **Search** to look an item up in the game's own window. You do the buying.
+- Vendor prices come from Classic until you open that vendor with the addon on. After that it uses the real price.
 
 ## Windows and settings
 
@@ -164,37 +228,62 @@ The labels are only as fresh as your last price update, so run **Update prices**
 - **Collapse**: press **-** to shrink a window to a small tab at the edge. Click the tab to open it again, or drag it up, down or to the other side. The number on **MT** is how many auctions are undercut; on **Sell** it is how many goods are good to list now. A collapsed window stays collapsed next time you play.
 - **Close**: press **x** or Escape.
 
-Open **Settings** in `/mt`, or type `/mt settings`, to change:
+Open **Settings** in `/mkt`, or type `/mkt settings`, to change:
 - the size of each window, and the text size
 - background opacity, and how far windows fade while your mouse is elsewhere
 - locking windows in place, snapping, and opening the Sell panel with the auction house
-- hiding the windows in combat, item tooltips and chat messages
+- fitting chances to the gold you are carrying: no more than a quarter of it goes into one thing, and anything you can't afford one of is hidden
+- hiding the windows in combat, item tooltips, chat messages and the chime
 
-Settings are shared by the characters on your account. If a window goes missing, type `/mt reset`. That also puts the settings back to normal, but keeps your trades.
+Settings are shared by the characters on your account. If a window goes missing, type `/mkt reset`. That also puts the settings back to normal, but keeps your trades.
 
 ## Your auctions and stock
 
-Open **My stock** on the dashboard, or the **Auctions** tab in `/mt`.
+Open **My stock** on the dashboard, or **Auctions** and **Stock** in `/mkt`.
 
 - **My auctions** lists every character's auctions with undercut ones first, how many cheaper units are ahead of yours, and whether to leave it or relist.
-- **Who holds what** lists your tradeable goods by character: bags, bank, mailbox and on auction. You can search it or pick one character. In game, hovering over an item shows who holds it.
+- **Who holds what** lists your tradeable goods by character: bags, bank, mailbox and on auction. You can search it or pick one character. In game, **Stock** shows the same list, and you can search it by item or character. Also in game, hovering over an item shows who holds it.
 
 Each character's list is as fresh as your last visit on it. The game only shows your auctions to the character that posted them, so the addon can't see a sale on another character until you log in to it. Auctions recorded more than a day ago are hidden, because they have probably ended.
 
-When you open your auctions at the auction house, the addon says in chat how many are undercut. The prices it compares are from your last price update. **Check** gives the live price for the character you are on. It never cancels or relists by itself.
+When you open your auctions at the auction house, the addon says in chat how many are undercut. The prices it compares are from your last scan or price update. For the character you are on there are two buttons:
+- **Check** gets the live price.
+- **Cancel** appears on undercut auctions. One click cancels one auction. You lose its deposit, and the game sends the goods to your mailbox. Collect them, and they are under **Sell** again with a new price.
 
-## Leatherworking and disenchanting
+It never cancels or relists by itself. An auction isn't called undercut if the cheaper ones should be gone soon.
 
-The **Craft** page covers alchemy and leatherworking. For leather gear it works out both ways to earn from it and shows the better one:
+## Crafting and disenchanting
+
+The **Craft** page covers all nine crafts: alchemy, blacksmithing, leatherworking, tailoring, engineering, enchanting, cooking, first aid and mining (smelting). It uses the cheapest way to get each ingredient: buy it, make it yourself, or get it from a vendor. So a robe may say to weave the bolts and a helm to smelt the bars.
+
+**You only see crafts for professions your characters have.** The addon reads each character's professions when you log in to it, so log in to each crafter once. On the dashboard, open **My professions** on the Craft page to see or change the list. In game, untick **Only crafts my characters have the profession for** in Settings to see everything.
+
+**Recipe filters.** Open each profession window once per crafter. The addon notes which recipes that character knows, and where the game says the others come from. Do it again after learning something new. On the Craft page you can then filter by:
+- **Character**
+- **Recipes**: I know it, I can learn it now, I need more skill, or not checked yet
+- **Where it comes from**: a trainer, vendor, drop, quest, reputation, or on the auction house now
+
+If the recipe itself is for sale on the auction house, it shows the price and how many crafts would pay it back. In game, use the second drop-down on **Chances**: **Recipes I know**, **Recipes I can learn** or **Every recipe**.
+
+Once a profession window has been read, Trade, Plan, Home and Chances leave out recipes nobody knows. Before that, sources come from Forever's recipe list and Classic, so some new Forever recipes say the source isn't known. Enchants put straight onto gear aren't included, because they can't be sold.
+
+Crafts that don't pay are hidden until you press **Show**. Anything with a long cooldown, such as Mooncloth, is marked and limited to one.
+
+For gear it works out both ways to earn from it and shows the better one:
 
 - **Craft**: sell it whole, if it really sells. Gear sells slowly, so it needs at least 2 sales a week.
 - **Disenchant**: make it, disenchant it and sell the dust, essences and shards, if that pays more or the gear rarely sells.
 
-Disenchant values are averages. One item may give less than it cost, so judge it over ten or more. The chances come from players' recorded results, not from Blizzard. You need Enchanting on one of your characters, with enough skill for the item's level. Gear that binds when crafted can't be sent to another character, so the leatherworker must also be the enchanter for those.
+Disenchant values are averages. One item may give less than it cost, so judge it over ten or more. The chances come from players' recorded results, not from Blizzard.
+
+It leaves out anything that depends on luck:
+- Results rarer than 15%, such as the odd shard, count as nothing.
+- Nexus Crystals are never counted, and epics are never suggested for disenchanting.
+- It is only suggested if making ten would turn a profit about nine times in ten.
+
+ You need Enchanting on one of your characters, with enough skill for the item's level. Gear that binds when crafted can't be sent to another character, so the crafter must also be the enchanter for those.
 
 Recipes that give the same dust share one limit, so a plan doesn't flood the dust market. The addon records what you disenchant, so **My gold** shows your real profit from it.
-
-To cover more professions, add them to `professions` in `config.json`: `blacksmithing`, `tailoring` or `engineering`. Each one adds more to follow.
 
 ## Gear lists
 
@@ -221,6 +310,7 @@ Your trades, gear lists and watched items are saved in one browser. To move them
 - Auction house sales, purchases, expired and cancelled auctions, read from your mail. Open your mailbox before another addon empties it.
 - What you list and the deposit paid.
 - What you disenchant and what it gives.
+- Which professions each character has, the recipes it knows, and where the others come from.
 - Tradeable goods in your bags, bank, mailbox and auctions.
 - Vials and other followed goods bought from a vendor, and anything you sell to one.
 - The gear each character is wearing.
@@ -230,7 +320,9 @@ Purchases are credited to whichever strategy was recommending the item when you 
 
 ## What to expect
 
-The tracker loads older price history for its 600 busiest goods, up to 30 days by the hour, so most features work early. This arrives in batches of 150 over the first four hourly runs, starting with the goods you always follow and alchemy. Those runs take about 5 minutes each.
+The tracker loads older price history for everything it follows, up to 28 days by the hour, so most features work early. On top of that, one daily download fills in day-by-day prices and rough sales figures for everything else, so most items have a usual price from the first run. The hourly history arrives in batches of up to 250 an hour, so allow most of a day for all of it. It starts with the goods you always follow and the busiest crafting materials and consumables. Those runs take up to 10 minutes each. The dashboard shows how far it has got, and so does the addon when you log in.
+
+**"Too new to know its usual price"** means an item is still waiting for that history, or has less than a day of prices. Load a newer price file later and it clears.
 
 | Feature | With older history | Without it |
 |---|---|---|
@@ -244,11 +336,14 @@ The tracker loads older price history for its 600 busiest goods, up to 30 days b
 
 - **Blizzard**: every price from the hour you start.
 - **auctionhouse.tk.gg**: the history from before that. It reads the same Blizzard data. The tracker checks its prices against Blizzard's and ignores it if they don't match. Set `starter_history` to `false` in `config.json` to turn it off.
+- **Umbral Market**: once a day, daily prices for every item, and roughly how many sell in a day. Both only fill in where the tracker can't judge for itself yet.
 - **AH Ledger**: its live price and last 7 days appear on each item's page as a second opinion. Its terms don't allow saving its data, so nothing is stored and it isn't used in the calculations.
+
+**Nothing from the auction house is kept longer than 30 days.** Blizzard's terms for its API require that, so there is no setting for it. Your own trades aren't affected. They are kept for as long as you like.
 
 ## How strategies are scored
 
-Every call the tracker makes is followed, whether or not you act on it. It hits its target if the item later sells while its cheapest price is at or above the target price. If that doesn't happen in time (two to three days, or a week for Day of week), it is closed at the price then, win or lose. Price gaps are scored as if nobody bought the cheap units, so they look a little worse than they are.
+Every call the tracker makes is followed, whether or not you act on it. It hits its target if the item later sells while its cheapest price is at or above the target price. If that doesn't happen in time (two to three days, or a week for Day of week), it is closed at the price then, win or lose. Scores cover the last four weeks. Price gaps are scored as if nobody bought the cheap units, so they look a little worse than they are.
 
 On **My gold**, a strategy is *Working* after 5 or more sales if at least 55% made a profit and the return is 10% or more. *Not working* means it has lost gold overall.
 
@@ -267,13 +362,19 @@ Open `config.json` on GitHub and press the pencil. Prices are in copper: 1 silve
 - `auction_house_cut_percent`: 5 for faction houses.
 - `deposit_percent_of_vendor_price`: 5, 20 or 60 for 2, 8 or 24 hour auctions.
 - `always_follow`: goods to follow even when few are listed, by exact name.
-- `max_other_goods`: how many non-alchemy goods to follow.
+- `follow_all_materials`: `true` follows every crafting material and consumable. `false` goes back to the busiest goods only.
+- `max_other_goods`: how many other goods to follow on top.
 - `deal_discount_percent`, `min_trade_margin_percent`: how picky to be.
-- `professions`: which crafts to cost.
+- `min_chance_profit_copper`: chances worth less than this in total are left out. 5000 is 50 silver.
+- `crafting`: `"all"`, or a list such as `["alchemy", "tailoring"]`. A shorter list makes the dashboard quicker.
 - `item_ids`: add this if an item can't be found, for example `"item_ids": {"Death Lotus": 123456},`
 - `house_id`: 110 Alliance, 113 Horde, 116 Blackwater (all PvP).
 
 ## If something goes wrong
+
+**On Blizzard's site**
+- **500 INTERNAL_SERVER_ERROR when you save the client**: the name is usually taken already. Change it and try again.
+- **"TOU Acceptance Required"**: log out of the developer site, log in again, and accept the terms if it shows them. Then retry.
 
 **On GitHub** (open **Actions**, click the red run, then the red step)
 
@@ -289,23 +390,33 @@ Open `config.json` on GitHub and press the pencil. Prices are in copper: 1 silve
 
 **On the dashboard**
 - **The page isn't found**: wait a few minutes after the first green tick, then reload.
-- **Leatherworking recipes haven't loaded yet**: they are tried again every day.
+- **"Recipes haven't loaded yet"**: they are tried again every day.
 
 **In game**
-- **`/mt` does nothing**: check the folder in Part 2, step 3, and that the addon is ticked on the character screen.
+- **"You are not in a party"**: you typed `/mt`, which the game uses for "main tank". Type `/mkt`.
+- **`/mkt` does nothing**: check the folder in Part 2, step 3, and that the addon is ticked on the character screen.
 - **"No prices loaded yet"**: install the addon from your dashboard, not from the project zip.
 - **Update prices.bat can't download**: check that your dashboard opens in a browser.
-- **A window is missing**: type `/mt reset`.
+- **A window is missing**: type `/mkt reset`.
+- **Scan is greyed out**: open the auction house first.
+- **The scan doesn't answer**: the auction house is busy. Try again in a minute. Your last prices are kept.
+- **Cancel says the game hasn't listed your auctions yet**: open the auction house's own **Auctions** tab once, then try again.
+- **It says to close the game completely**: a new version was installed while you were playing. `/reload` isn't enough for that.
 - **An error**: type `/console scriptErrors 1`, make it happen again, and send Claude a screenshot.
 
 ## Updating later
 
-When you get a new version, upload the new `market-trader.zip` as in step 5 and press **Run workflow**. Your settings and price history are kept. If `hourly.yml` changed too, replace its text. Then download the addon from your dashboard again, replace the old `MarketTrader` folder and restart the game.
+When you get a new version:
+1. Upload the new `market-trader.zip` as in step 5, then open **Actions > Update prices** and press **Run workflow**. If `hourly.yml` changed too, replace its text.
+2. After the green tick, double-click **Update prices.bat** in your `MarketTrader` folder. It installs the new addon as well.
+3. Close the game completely and start it again.
+
+Your settings, trades and price history are kept. **Coming from version 1.8.0 or older?** That bat file can only fetch prices. So this once, download the addon from **My gold > Add your trades**, and replace the old `MarketTrader` folder with it.
 
 ## Limits
 
-Price history and strategies cover goods that stack, plus gear your chosen professions make. Other gear has current and recent prices only. Healing potions are followed but not costed, because Forever moved them to First Aid. All sales figures for the market are estimates; your own results come from the game's records.
+Price history and strategies cover goods that stack, plus gear that professions make. Other gear has current and recent prices only. Healing potions are followed but not costed, because Forever moved them to First Aid. All sales figures for the market are estimates; your own results come from the game's records.
 
 ## Credits
 
-Auction data: Blizzard Battle.net API. Starter history: [auctionhouse.tk.gg](https://auctionhouse.tk.gg/). Second opinion: [Prices from AHledger](https://ahledger.com/). Item names and recipes: [Data by Umbral Market](https://umbralmarket.com/forever), refreshed daily. Unofficial and not affiliated with Blizzard.
+Auction data: Blizzard Battle.net API. Starter history: [auctionhouse.tk.gg](https://auctionhouse.tk.gg/). Second opinion: [Prices from AHledger](https://ahledger.com/). Item names, recipes and daily prices: [Data by Umbral Market](https://umbralmarket.com/forever), refreshed daily. Unofficial and not affiliated with Blizzard.
