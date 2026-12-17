@@ -1,0 +1,103 @@
+name: Update prices
+
+on:
+  schedule:
+    - cron: "7,27,47 * * * *"   # Blizzard updates about hourly; extra checks cover late or skipped runs
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: update-prices
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Unpack the project if a zip was uploaded
+        run: |
+          set -e
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -gt 0 ]; then
+            for z in "${zips[@]}"; do
+              if [ -f config.json ]; then unzip -oq "$z" -x config.json; else unzip -oq "$z"; fi
+              rm "$z"
+            done
+            git add -A
+            git commit -qm "Unpack tracker"
+            git push -q
+          fi
+          app=$(find . -name collect.py -not -path './.git/*' | head -1)
+          if [ -z "$app" ]; then echo "::error::Upload market-trader.zip to this repository first."; exit 1; fi
+          echo "APP=$(dirname "$app")" >> "$GITHUB_ENV"
+
+      - name: Load saved history
+        run: |
+          set -e
+          mkdir -p site
+          found=$(git ls-remote --heads origin data)
+          if [ -n "$found" ]; then
+            git fetch -q --depth=1 origin data
+            git archive FETCH_HEAD | tar -x -C site
+          fi
+
+      - name: Read the auction house
+        id: run
+        env:
+          BNET_CLIENT_ID: ${{ secrets.BNET_CLIENT_ID }}
+          BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
+        run: python "$APP/collect.py"
+
+      - name: Save history
+        if: steps.run.outputs.changed == 'true'
+        run: |
+          set -e
+          # Stored as a single commit on its own branch, so the history stays small.
+          export GIT_INDEX_FILE="$RUNNER_TEMP/data-index"
+          rm -f "$GIT_INDEX_FILE"
+          (cd site && git --git-dir=../.git --work-tree=. add -A -f .)
+          tree=$(git write-tree)
+          commit=$(git commit-tree "$tree" -m "Prices $(date -u +'%Y-%m-%d %H:%M') UTC")
+          git push -qf origin "$commit:refs/heads/data"
+
+      - name: Prepare the dashboard
+        if: steps.run.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        run: |
+          set -e
+          mkdir -p public
+          cp -r site/. public/
+          rm -f public/data/state.json public/data/catalog.json public/data/record.json public/data/gear-history.json public/data/seed.json
+          cp "$APP/web/index.html" public/index.html
+
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.run.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        with:
+          path: public
+
+      - name: Publish the dashboard
+        id: deploy
+        if: steps.run.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        uses: actions/deploy-pages@v5
+
+      - name: Keep the schedule alive
+        run: |
+          # GitHub pauses schedules after 60 days without a commit.
+          if [ $(( $(date +%s) - $(git log -1 --format=%ct) )) -gt 3456000 ]; then
+            git commit -q --allow-empty -m "Keep hourly updates running"
+            git push -q
+          fi
