@@ -16,7 +16,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -61,6 +61,7 @@ jobs:
         env:
           BNET_CLIENT_ID: ${{ secrets.BNET_CLIENT_ID }}
           BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
+          HISTORY: later                     # older prices load after the new ones are published, below
         run: python "$APP/collect.py"
 
       - name: Save history
@@ -93,6 +94,23 @@ jobs:
         id: deploy
         if: steps.run.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
         uses: actions/deploy-pages@v5
+
+      - name: Load older prices
+        id: older
+        if: ${{ !cancelled() && steps.run.outputs.changed == 'true' }}
+        run: python "$APP/collect.py" --history
+
+      - name: Save older prices
+        if: ${{ !cancelled() && steps.older.outputs.changed == 'true' }}
+        run: |
+          set -e
+          # Stored as a single commit on its own branch, so the history stays small.
+          export GIT_INDEX_FILE="$RUNNER_TEMP/data-index"
+          rm -f "$GIT_INDEX_FILE"
+          (cd site && git --git-dir=../.git --work-tree=. add -A -f .)
+          tree=$(git write-tree)
+          commit=$(git commit-tree "$tree" -m "Prices $(date -u +'%Y-%m-%d %H:%M') UTC")
+          git push -qf origin "$commit:refs/heads/data"
 
       - name: Keep the schedule alive
         run: |

@@ -1,7 +1,8 @@
 name: Hourly clock
 
 # GitHub's own schedule is often hours late, so this keeps time instead. It waits (on the hourly-clock environment's timer, which
-# uses no computer), starts "Update prices", then starts itself again. The schedule below only restarts it if it ever stops.
+# uses no computer), and starts "Update prices" an hour after Blizzard last published, whatever minute that was. Then it starts
+# itself again. The schedule below only restarts it if it ever stops.
 on:
   workflow_dispatch:
   schedule:
@@ -9,6 +10,7 @@ on:
 
 permissions:
   actions: write
+  contents: read
 
 concurrency:
   group: hourly-clock
@@ -16,7 +18,7 @@ concurrency:
 jobs:
   tick:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 45
     environment: hourly-clock
     steps:
       - name: Start the next update
@@ -34,7 +36,22 @@ jobs:
             exit 1
           fi
 
-          try gh workflow run hourly.yml || echo "::warning::Could not start Update prices this time."
+          # When are the next prices due? If that's after the timer would next ring, leave it to the next clock. If it's sooner, wait here.
+          start=yes
+          last=$(gh api "repos/$GH_REPO/contents/data/release.txt?ref=data" -H "Accept: application/vnd.github.raw+json" 2>/dev/null) || last=""
+          if [[ "$last" =~ ^[0-9]{10}$ ]]; then
+            gap=$((last + 3600 + 120 - $(date +%s)))
+            ring=$((wait * 60 + 60))
+            if [ "$gap" -gt $((ring - 240)) ]; then
+              start=no
+              if [ "$gap" -gt "$ring" ] && [ "$gap" -le 3720 ]; then sleep $((gap - ring)); fi
+            elif [ "$gap" -gt 0 ]; then
+              echo "The next prices are due in $gap seconds."
+              sleep "$gap"
+            fi
+          fi
+          if [ "$start" = yes ]; then try gh workflow run hourly.yml || echo "::warning::Could not start Update prices this time."
+          else echo "The next prices aren't due yet."; fi
 
           # Only ever one clock: if another is already lined up, that one carries on.
           others=$(try gh run list --workflow clock.yml --limit 20 --json databaseId,status \
