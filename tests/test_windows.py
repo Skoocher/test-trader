@@ -55,12 +55,16 @@ class Windows(unittest.TestCase):
         self.at_ah(); self.lua.execute("NS.OpenSide(); NS.Open('main'); MarketTraderDB.shop = { id = 13470, n = 20 }; MarketTraderDB.owned.Tester = { '13463:60:999999,13464:5:1', 0, T }")
         self.lua.execute("""MarketTrader_Data.timed, MarketTrader_Data.band, MarketTrader_Data.book, NS.Hold = {}, {}, {}, function() end
             for i = 1, 14 do local id = 13463 + i; MarketTrader_Data.band[id] = { 1200000, 1500000, 12345, 1234 }; MarketTrader_Data.book[id] = { 900000, 900 }; for _, d in ipairs({ 1, 3, 7 }) do MarketTrader_Data.timed[#MarketTrader_Data.timed + 1] = { d, id, 1300000, 900000, 1499999, 120, 88, 1 } end end
-            MONEY = 10 ^ 12; local t = {}; for i = 1, 14 do t[i] = (13463 + i) .. ':12345:A rather long name of goods' end; MarketTraderDB.hold = { Tester = 'H|1|Tester|' .. t[1] .. '|' .. table.concat(t, ',') .. '|||' }; MarketTraderDB.pull = { Tester = { [13464] = 9000 } }; MarketTraderDB.trade.low = 120000""")
+            MONEY = 10 ^ 12; local t = {}; for i = 1, 14 do t[i] = (13463 + i) .. ':12345:A rather long name of goods' end; MarketTraderDB.hold = { Tester = 'H|1|Tester|' .. t[1] .. '|' .. table.concat(t, ',') .. '|||' }; MarketTraderDB.pull = { Tester = { [13464] = 9000 } }; MarketTraderDB.trade.low = 120000
+            MarketTrader_Data.crafts = {}; for i = 1, 14 do MarketTrader_Data.crafts[i] = { 13463 + i, 1, 120, 900000, 1499999, 7, 9999999, 88, 'Make it now but hold it: it is 12% under its usual price. It usually reaches a better price within a week (88% of the times it was this low). Ingredients are 12% cheaper than usual.', 'alchemy', 300, 1 } end
+            NS.AddJob(13465, 20); NS.AddJob(13466, 500); MarketTraderDB.queue[1].made = 40""")
         self.lua.execute("NS.Prepare(NS.SellList()[1]); fire('COMMODITY_SEARCH_RESULTS_UPDATED', NS.sale.id)"); self.assertEqual(self.ev("NS.sale.stage"), "ready")
         bad = []
+        self.lua.execute("T = MarketTrader_Data.ts + 7200; NS.FreshButtons()"); self.assertTrue(self.ev("MarketTraderFrame.fresh:IsShown() and MarketTraderSideFrame.fresh:IsShown()"))      # the widest title bar
         for text, (w, h), scale in itertools.product((80, 100, 125, 150), ((340, 390), (500, 420), (640, 540), (1000, 700)), (60, 100)):
             self.lua.execute(f"local u = MarketTraderDB.ui; u.text, u.main.w, u.main.h, u.main.scale, u.sell.w, u.sell.h = {text}, {w}, {h}, {scale}, {min(w, 600)}, {h}; NS.ApplyUI()")
-            for page in ("Daily", "3 days", "Weekly", "Bank", "Chances", "Auctions", "Stock", "Shopping", "Results", "Export", "Settings"):
+            for page in ("Daily", "3 days", "Weekly", "Crafting", "Crafting list", "Bank", "Chances", "Auctions", "Stock", "Shopping", "Results", "Export", "Settings"):
+                if page.startswith("Crafting"): self.lua.execute(f"MarketTraderFrame.Crafting.list = {'true' if page.endswith('list') else 'false'}"); page = "Crafting"
                 self.lua.execute(f"pcall(click, '{page}')")
                 self.assertTrue(self.ev(f"MarketTraderFrame.{'Trades' if page in ('Daily', '3 days', 'Weekly') else page}:IsVisible()"))
                 p = self.ev("problems(MarketTraderFrame)")
@@ -116,6 +120,28 @@ class Windows(unittest.TestCase):
     def test_two_tabs_never_cover_each_other(self):
         self.at_ah(); self.lua.execute("NS.Open('main'); drag(MarketTraderFrame, 1365 - 650, 700); drag(MarketTraderSideFrame, 1365 - 355, 700); NS.Collapse('main'); NS.Collapse('sell')")
         a, b = self.pos("find('MT')"), self.pos("find('Sell')"); self.assertGreaterEqual(a[2], b[3])
+
+    def test_icon(self):
+        self.lua.execute("Minimap = CreateFrame('Frame', nil, UIParent); Minimap:SetSize(140, 140); Minimap:SetPoint('TOPRIGHT', -10, -10); NS.ApplyUI(); I = MarketTraderIcon"); self.assertTrue(self.ev("I:IsVisible()")); self.assertEqual(self.pos("I"), [1193, 1223, 596, 626])      # beside the minimap
+        self.lua.execute("I.scripts.OnClick(I, 'LeftButton')"); self.assertTrue(self.ev("NS.IsOpen('main')")); self.lua.execute("I.scripts.OnClick(I, 'LeftButton')"); self.assertFalse(self.ev("NS.IsOpen('main')"))
+        self.lua.execute("I.scripts.OnClick(I, 'RightButton')"); self.assertTrue(self.ev("NS.IsOpen('sell')")); self.lua.execute("I.scripts.OnClick(I, 'RightButton'); I.scripts.OnEnter(); I.scripts.OnLeave()"); self.assertFalse(self.ev("NS.IsOpen('sell')"))
+        self.lua.execute("drag(I, 600, 400); fire('ADDON_LOADED', 'MarketTrader'); fire('PLAYER_LOGIN')"); self.assertEqual(self.pos("I")[::3], [600, 400])                        # stays there next time
+        self.lua.execute("set('iconLock', true); drag(I, 100, 100)"); self.assertEqual(self.pos("I")[::3], [600, 400]); self.lua.execute("set('icon', false)"); self.assertFalse(self.ev("I:IsShown()"))
+        self.lua.execute("SlashCmdList.MARKETTRADER('reset')"); self.assertTrue(self.ev("I:IsShown()")); self.assertEqual(self.pos("I")[0], 1193)
+        self.lua.execute("NS.Open('main'); click('-')"); self.assertTrue(self.ev("I:IsShown()")); self.lua.execute("I.scripts.OnClick(I, 'LeftButton')"); self.assertTrue(self.ev("NS.IsOpen('main')"))                 # also opens it from the small tab
+
+    def test_new_prices(self):
+        self.lua.execute("MarketTrader_Data.demo = false; RELOADS = 0; function ReloadUI() RELOADS = RELOADS + 1 end; SAID = {}; local n = MarketTrader_Data.ts; TS = n; function wait(m) T = n + m * 60; for _, f in ipairs(ALL) do if f.scripts.OnUpdate and not f.parent and f ~= UIParent then f.scripts.OnUpdate(f, 11) end end end; NS.Open('main'); click('Bank')")
+        seen = "{ MarketTraderFrame.fresh:IsShown(), MarketTraderIcon.dot:IsShown() }"
+        for auto, early, late in (("nil", 69, 71), ("true", 73, 75)):
+            self.lua.execute(f"MarketTrader_Auto = {auto}; wait({early})"); self.assertEqual(list(self.ev(seen).values()), [False, False]); self.lua.execute(f"wait({late})"); self.assertEqual(list(self.ev(seen).values()), [True, True])
+        self.lua.execute("NS.NewPricesTip(MarketTraderFrame.fresh); click('New prices')"); self.assertEqual((self.ev("RELOADS"), self.ev("MarketTraderDB.tried.open")), (1, "Bank"))
+        # The folder still had the old prices: say so, and don't offer again for a few minutes.
+        again = "NS.Close('main'); SAID = {}; fire('PLAYER_LOGIN'); for _, f in ipairs(LATE) do f() end; LATE = {}"
+        self.lua.execute(again); self.assertIn("no newer prices have arrived yet. I'll offer again in 5 minutes", " ".join(self.ev("SAID").values())); self.assertTrue(self.ev("MarketTraderFrame.Bank:IsVisible()"))
+        self.lua.execute("wait(76)"); self.assertEqual(list(self.ev(seen).values()), [False, False]); self.lua.execute("wait(81)"); self.assertEqual(list(self.ev(seen).values()), [True, True])
+        self.lua.execute("click('New prices'); MarketTrader_Auto = nil"); self.assertEqual(self.ev("MarketTraderDB.tried.again - T"), 600); self.lua.execute(again); self.assertIn('Run "Update prices.bat" first', " ".join(self.ev("SAID").values()))
+        self.lua.execute("MarketTrader_Data.ts = TS + 3600;" + again); self.assertIn("new prices loaded, 21 min old", " ".join(self.ev("SAID").values())); self.assertIsNone(self.ev("MarketTraderDB.tried")); self.lua.execute("wait(82)"); self.assertEqual(list(self.ev(seen).values()), [False, False])
 
     def test_strategy_drop_down(self):
         self.lua.execute("NS.Open('main'); click('All strategies'); click('Disenchant (15)')")

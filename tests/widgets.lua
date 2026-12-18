@@ -126,7 +126,7 @@ function M:SetFrameLevel(n) self.level = n end
 function M:StartMoving() self.dragging = true end
 function M:StartSizing(p) self.sizingFrom = p end
 function M:StopMovingOrSizing() self.dragging, self.sizingFrom = nil, nil end
-for _, k in ipairs({ "SetJustifyH", "SetJustifyV", "SetFrameStrata", "SetToplevel", "SetClampedToScreen", "SetMovable", "SetResizable", "SetDontSavePosition", "EnableMouse", "RegisterForDrag", "SetVertexColor", "SetTexCoord",
+for _, k in ipairs({ "SetJustifyH", "SetJustifyV", "SetFrameStrata", "SetToplevel", "SetClampedToScreen", "SetMovable", "SetResizable", "SetDontSavePosition", "EnableMouse", "RegisterForDrag", "RegisterForClicks", "SetVertexColor", "SetTexCoord",
     "SetOrientation", "SetThumbTexture", "SetValueStep", "SetObeyStepOnDrag", "SetHitRectInsets", "SetMultiLine", "SetAutoFocus", "SetMaxLetters", "ClearFocus", "SetOwner", "AddLine" }) do M[k] = function() end end
 UIParent = new("Frame"); UIParent.vis = true
 GameTooltip = new("Frame", UIParent); GameTooltip.vis = false

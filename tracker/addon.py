@@ -1,5 +1,5 @@
 """Writes the price file for the in-game addon and zips the addon with it."""
-import os, re, zipfile
+import os, re, zipfile, zlib
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -24,31 +24,52 @@ def where(l):
 
 
 # Windows reads a running .bat from disk, so it works from a copy of itself and can then safely replace everything here.
+# "auto" is the quiet way in, used by the scheduled task: it looks at a tiny file first and only downloads when there is something new.
+TASK = "Market Trader prices"
 BAT = r"""@echo off
 rem Brings the Market Trader addon and its prices up to date. Your settings and trades are kept by the game elsewhere.
-if not "%~1"=="" goto work
-copy /y "%~f0" "%TEMP%\MarketTraderUpdate.bat" >nul
-"%TEMP%\MarketTraderUpdate.bat" "%~dp0."
+if "%~1"=="work" goto work
+set "COPY=%TEMP%\MarketTraderUpdate.bat"
+if "%~1"=="auto" set "COPY=%TEMP%\MarketTraderAuto.bat"
+copy /y "%~f0" "%COPY%" >nul
+"%COPY%" work "%~dp0." %1
 :work
 setlocal
-set "HERE=%~1"
-set "NEW=%TEMP%\MarketTraderNew"
+set "HERE=%~2"
+set "AUTO=%~3"
+set "NEW=%TEMP%\MarketTraderNew%AUTO%"
+set "SYS=%SystemRoot%\System32"
 if not exist "%HERE%\MarketTrader.toc" goto lost
 if exist "%NEW%" rmdir /s /q "%NEW%"
 mkdir "%NEW%"
-echo Downloading...
-"%SystemRoot%\System32\curl.exe" -fsSL -o "%NEW%\new.zip" "{url}addon/MarketTrader.zip?%RANDOM%"
+if not "%AUTO%"=="auto" goto fetch
+"%SYS%\curl.exe" -fsSL -m 60 -o "%NEW%\stamp.txt" "{url}addon/stamp.txt?%RANDOM%%RANDOM%"
 if errorlevel 1 goto offline
-"%SystemRoot%\System32\tar.exe" -xf "%NEW%\new.zip" -C "%NEW%"
+echo checked>"%HERE%\checked.txt"
+fc /b "%HERE%\stamp.txt" "%NEW%\stamp.txt" >nul 2>&1
+if not errorlevel 1 goto done
+:fetch
+echo Downloading...
+"%SYS%\curl.exe" -fsSL -m 300 -o "%NEW%\new.zip" "{url}addon/MarketTrader.zip?%RANDOM%%RANDOM%"
+if errorlevel 1 goto offline
+"%SYS%\tar.exe" -xf "%NEW%\new.zip" -C "%NEW%"
 if errorlevel 1 goto broken
 if not exist "%NEW%\MarketTrader\MarketTrader.toc" goto broken
 if not exist "%NEW%\MarketTrader\Data.lua" goto broken
 set "SAME=yes"
 fc /b "%HERE%\MarketTrader.toc" "%NEW%\MarketTrader\MarketTrader.toc" >nul
 if errorlevel 1 set "SAME=no"
+if not "%AUTO%"=="auto" goto install
+if "%SAME%"=="yes" goto install
+rem A new version needs the game closed, so in the background it waits for that.
+"%SYS%\tasklist.exe" /nh | "%SYS%\findstr.exe" /i /b "wow" >nul
+if not errorlevel 1 goto done
+:install
+rem Tells the addon that Windows is doing this by itself.
+"%SYS%\schtasks.exe" /query /tn "{task}" >nul 2>&1
+if not errorlevel 1 echo MarketTrader_Auto = true>>"%NEW%\MarketTrader\Data.lua"
 xcopy "%NEW%\MarketTrader" "%HERE%" /e /y /q /i >nul
 if errorlevel 1 goto failed
-rmdir /s /q "%NEW%"
 echo.
 if "%SAME%"=="yes" echo Prices updated. Type /reload in game.
 if "%SAME%"=="no" echo Prices updated, and a NEW VERSION of the addon was installed.
@@ -66,6 +87,82 @@ goto done
 :failed
 echo Could not replace the addon's files. Close the game and try again.
 :done
+if exist "%NEW%" rmdir /s /q "%NEW%"
+if "%AUTO%"=="auto" exit /b
+echo.
+pause
+"""
+
+# Starts the updater without a window, so nothing pops up over the game.
+QUIET = r'''' Runs "Update prices.bat" without a window. Windows starts this every 5 minutes if you turned on automatic updates.
+Dim shell, here
+Set shell = CreateObject("WScript.Shell")
+here = Left(WScript.ScriptFullName, InStrRev(WScript.ScriptFullName, "\"))
+shell.Run """" & here & "Update prices.bat"" auto", 0, False
+'''
+
+# Turns the scheduled task on or off, and checks that it really runs.
+SWITCH = r"""@echo off
+if "%~1"=="work" goto work
+copy /y "%~f0" "%TEMP%\MarketTraderSwitch.bat" >nul
+"%TEMP%\MarketTraderSwitch.bat" work "%~dp0."
+:work
+setlocal
+set "HERE=%~f2\"
+set "SYS=%SystemRoot%\System32"
+title Market Trader: automatic updates
+if not exist "%HERE%MarketTrader.toc" goto lost
+if not exist "%HERE%Update quietly.vbs" goto lost
+"%SYS%\schtasks.exe" /query /tn "{task}" >nul 2>&1
+if not errorlevel 1 goto ison
+echo Automatic updates are OFF.
+echo.
+echo Turned on, Windows looks for new prices every 5 minutes while you are logged in.
+echo It works out of sight and only downloads when there is something new.
+echo.
+"%SYS%\choice.exe" /c YN /m "Turn them on"
+if errorlevel 2 goto done
+if exist "%HERE%checked.txt" del "%HERE%checked.txt"
+if exist "%HERE%stamp.txt" del "%HERE%stamp.txt"
+"%SYS%\schtasks.exe" /create /f /tn "{task}" /sc minute /mo 5 /tr "wscript.exe //B \"%HERE%Update quietly.vbs\"" >nul
+if errorlevel 1 goto refused
+"%SYS%\schtasks.exe" /run /tn "{task}" >nul
+echo Checking that it works...
+set /a TRIES=0
+:look
+if exist "%HERE%checked.txt" goto works
+set /a TRIES+=1
+if %TRIES% geq 30 goto silent
+"%SYS%\ping.exe" -n 3 127.0.0.1 >nul
+goto look
+:works
+echo.
+echo Automatic updates are ON. In game, press "New prices" in the window when it appears.
+echo To turn them off, run this file again.
+goto done
+:silent
+"%SYS%\schtasks.exe" /delete /f /tn "{task}" >nul
+echo.
+echo It didn't run, so it has been turned off again. Check your internet connection and try once more.
+echo "Update prices.bat" still works as before.
+goto done
+:refused
+echo.
+echo Windows didn't allow it. Nothing was changed. "Update prices.bat" still works as before.
+goto done
+:ison
+echo Automatic updates are ON.
+echo.
+"%SYS%\choice.exe" /c YN /m "Turn them off"
+if errorlevel 2 goto done
+"%SYS%\schtasks.exe" /delete /f /tn "{task}" >nul
+if errorlevel 1 goto refused
+echo.
+echo Automatic updates are OFF. Use "Update prices.bat" when you want new prices.
+goto done
+:lost
+echo This has to stay inside the MarketTrader addon folder. Nothing was changed.
+:done
 echo.
 pause
 """
@@ -78,7 +175,7 @@ def version(source):
 def data_lua(s, ver=""):
     when = datetime.fromtimestamp(s["updated"], ZoneInfo(s["tz"])).strftime("%a %d %b, %H:%M")
     lines = [f"-- Made automatically. Prices from {when}.", f"MarketTrader_Data = {{version={quote(ver)},",
-             (f"rules={{deal={s['rules']['deal']},margin={s['rules']['margin']},least={s['rules'].get('least', 0)},fee={s['rules']['fee']:.4f}}}," if s.get("rules") else "")
+             (f"rules={{deal={s['rules']['deal']},margin={s['rules']['margin']},least={s['rules'].get('least', 0)},fee={s['rules']['fee']:.4f},cheap={s['rules'].get('cheap', 0)},busy={s['rules'].get('busy', 0)},slow={s['rules'].get('slow', 0)}}}," if s.get("rules") else "")
              + (f"market={{{','.join(map(str, s['market']))}}}," if s.get("market") else "")
              + (f"history={{{s['seed']['done']},{s['seed']['total']}}}," if s.get("seed") and not s["seed"]["off"] else "")
              + f"ts={s['updated']},house={quote(s['house'])},cut={s['cut']},utc={int(datetime.fromtimestamp(s['updated'], ZoneInfo(s['tz'])).utcoffset().total_seconds())},demo={'true' if s['demo'] else 'false'},", "items={"]
@@ -98,6 +195,11 @@ def data_lua(s, ver=""):
     for c in s.get("timed", []): lines.append(f"{{{c['days']},{c['id']},{c['buy']},{c['cost']},{c['sell']},{c['units']},{c['hit']},{int(c['falling'])}}},")
     lines += ["},", "practice={" + ",".join(f"[{d}]={{{p['n']},{p['sold']},{p['won']},{num(p['ret'])}}}" for d, p in s.get("practice", {}).items()) + "},",
               "band={" + ",".join(f"[{i['id']}]={{{','.join(f'{v:g}' for v in i['band'])}}}" for i in s["items"] if i.get("band")) + "},"]   # sells well from, to, how many a day, how many a day at the top
+    lines += ["crafts={"]                                      # item, made per craft, how many, cost each, asking price, days, profit, sold in time %, why, profession, skill, has a cooldown
+    for c in s.get("workshop", []): lines.append(f"{{{c['id']},{c['makes']},{c['units']},{c['cost']},{c['sell']},{c['days']},{c['profit']},{c['hit']},{quote(c['why'])},{quote(c['prof'])},{num(c['skill'])},{int(c['slow'])}}},")
+    lines += ["},", "made={" + ",".join(f"[{d}]={{{p['n']},{p['sold']},{p['won']},{num(p['ret'])}}}" for d, p in s.get("made_score", {}).items()) + "},",
+              "plain={" + ",".join(f"[{i}]=true" for i in s.get("plain", ())) + "},",
+              "hold={" + ",".join(f"[{i['id']}]={{{','.join(map(str, i['hold']))}}}" for i in s["items"] if i.get("hold")) + "},"]             # worth waiting for: price, days, % of past times
     lines += ["book={"]                                  # cheapest price levels: price, units, price, units...
     for i, levels in s.get("books", {}).items():
         if levels: lines.append(f"[{i}]={{{','.join(f'{p},{q}' for p, q in levels)}}},")
@@ -106,9 +208,16 @@ def data_lua(s, ver=""):
     for p, n, prof, skill, slow, parts in s.get("makes", []):
         used.update([p, *(i for i, _ in parts)])
         lines.append(f"{{{p},{n},{quote(prof)},{skill},{slow},{{{','.join(f'{i},{q}' for i, q in parts)}}}}},")
+    if s.get("gather"): used.update(i for t in (*(x for v in s["gather"]["nodes"].values() for x in v[3:]), *(x for _, x in s["gather"]["skins"]), *s["gather"]["beasts"].values()) for i in t[::2])
     known = {i["id"] for i in s["items"]}
     lines += ["},", "vendor={" + ",".join(f"[{i}]={num(p)}" for i, p in s["vendor"].items()) + "},",
               "names={" + ",".join(f"[{i}]={quote(s['names'][i])}" for i in sorted(used - known) if i in s["names"]) + "},"]
+    g, flat = s.get("gather"), lambda t: "{" + ",".join(str(v) if isinstance(v, int) else f"{v:g}" for v in t) + "}"
+    if g:                                                        # node -> profession, skill, swings, {item, average, ...}, {the same in Zul'Gurub}
+        lines += ["gather={scarce={" + ",".join(f"[{i}]=true" for i in g["scarce"]) + "},nodes={"]
+        lines += [f"[{quote(n)}]={{{quote(p)},{need},{swings:g},{flat(items)}{',' + flat(zg) if zg else ''}}}," for n, (p, need, swings, items, zg) in g["nodes"].items()]
+        lines += ["},skins={" + ",".join(f"{{{level},{flat(items)}}}" for level, items in g["skins"]) + "},beasts={"]
+        lines += [f"[{quote(n)}]={flat(items)}," for n, items in g["beasts"].items()] + [f"}},skinnable={quote(','.join(g['skinnable']))}}},"]
     return "\n".join(lines + ["}", ""])
 
 
@@ -116,9 +225,14 @@ def build(source, out, summary, url):
     """out/Data.lua for quick updates and out/MarketTrader.zip for a full install."""
     os.makedirs(out, exist_ok=True)
     data = data_lua(summary, version(source))
+    stamp = f"{version(source)} {zlib.crc32(data.encode()):x} {summary['updated']}\n"         # differs whenever anything in the zip that matters does
     with open(os.path.join(out, "Data.lua"), "w", encoding="utf-8") as f: f.write(data)
     with zipfile.ZipFile(os.path.join(out, NAME + ".zip"), "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(os.listdir(source)):
             if f != "Data.lua": z.write(os.path.join(source, f), f"{NAME}/{f}")
         z.writestr(f"{NAME}/Data.lua", data)
-        if url: z.writestr(f"{NAME}/Update prices.bat", BAT.format(url=url).replace("\n", "\r\n"))
+        z.writestr(f"{NAME}/stamp.txt", stamp)
+        if url:
+            for file, text in (("Update prices.bat", BAT.format(url=url, task=TASK)), ("Update quietly.vbs", QUIET), ("Automatic updates.bat", SWITCH.format(task=TASK))):
+                z.writestr(f"{NAME}/{file}", text.replace("\n", "\r\n"))
+    with open(os.path.join(out, "stamp.txt"), "w", encoding="utf-8", newline="") as f: f.write(stamp)

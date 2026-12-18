@@ -64,6 +64,7 @@ function ns.ScanMailGoods()
         end
     end
     ns.DB.mail[ns.char] = pack(out)
+    ns.MailArrived(out)
 end
 
 -- Each character's professions and skill, so you are only shown crafts that somebody can make.

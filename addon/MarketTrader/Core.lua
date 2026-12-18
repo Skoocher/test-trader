@@ -11,7 +11,7 @@ end
 local function num(v) return tonumber(plain(v)) or 0 end
 local function clean(s) return (tostring(plain(s) or ""):gsub("[|\"\\\r\n]", " ")) end
 local function now() return (GetServerTime and GetServerTime()) or time() end
-ns.num, ns.clean, ns.now = num, clean, now
+ns.num, ns.clean, ns.now, ns.Plain = num, clean, now, plain
 
 function ns.Money(c)
     c = math.floor(num(c) + .5)
@@ -328,7 +328,7 @@ function on.ADDON_LOADED(name)
     if name ~= "MarketTrader" then return end
     MarketTraderDB = type(MarketTraderDB) == "table" and MarketTraderDB or {}
     DB = MarketTraderDB
-    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade" }) do DB[k] = DB[k] or {} end
+    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade", "queue", "sent", "spell", "made", "gather" }) do DB[k] = DB[k] or {} end
     ns.DB = DB
     ns.SetupUI(); ns.ReadyUI()
 
@@ -352,6 +352,7 @@ function on.ADDON_LOADED(name)
         local name, _, _, _, _, _, _, _, _, _, price = C_Item.GetItemInfo(c.itemID)
         if num(price) > 0 then ns.Log("W", c.itemID, name, num(c.stackCount), num(price) * num(c.stackCount)) end
     end)
+    ns.WatchTooltips()
     if TooltipDataProcessor then
         TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tip, data)
             local ok, id = pcall(function() return plain(data.id) end)
@@ -369,7 +370,8 @@ end
 function on.PLAYER_LOGIN()
     char = clean(UnitName("player"))
     ns.char = char
-    C_Timer.After(8, function() ns.Snapshot(); ns.Gear(); ns.Tabs() end)
+    ns.PlaceIcon(); C_Timer.After(1, function() pcall(ns.AfterReload) end)
+    C_Timer.After(8, function() ns.Snapshot(); ns.Gear(); ns.Tabs(); pcall(ns.Hold); pcall(ns.TellJobs) end)
     local age = (now() - (ns.PricesFrom())) / HOUR
     if MarketTrader_Data.ts == 0 then ns.Say("no prices yet. Install the addon from your dashboard.")
     elseif age > 6 then ns.Say(("prices are %d hours old. Run \"Update prices\" in the addon folder and /reload, or click Scan at the auction house."):format(age))
@@ -381,33 +383,40 @@ function on.PLAYER_LOGIN()
     if h and h[1] < h[2] then ns.Say(("older prices are still loading on your dashboard: %d of %d items so far. Run \"Update prices\" again later for better advice."):format(h[1], h[2])) end
 end
 function on.PLAYER_LOGOUT() ns.Snapshot(); pcall(ns.Gear) end
-function on.MAIL_INBOX_UPDATE() ns.ScanMail(); pcall(ns.ScanMailGoods) end
-function on.MAIL_CLOSED() ns.Snapshot() end
-function on.MERCHANT_SHOW() ns.atMerchant = true; pcall(ns.ReadVendor) end
+function on.MAIL_INBOX_UPDATE() ns.ScanMail(); pcall(ns.ScanMailGoods); if ns.Watching() then ns.RefreshSoon() end end
+function on.MAIL_SEND_SUCCESS() ns.MailSent(true) end
+function on.MAIL_FAILED() ns.MailSent(false) end
+function on.MAIL_CLOSED() ns.atMail = false; ns.Snapshot() end
+function on.MERCHANT_SHOW() ns.atMerchant = true; pcall(ns.ReadVendor); ns.Refresh() end
 function on.MERCHANT_UPDATE() if ns.atMerchant then pcall(ns.ReadVendor) end end
 function on.MERCHANT_CLOSED() ns.atMerchant = false; ns.Snapshot() end
 function on.AUCTION_HOUSE_SHOW()
     ns.atAuctionHouse, ns.toldUndercut = true, false
     C_Timer.After(.1, function() if ns.atAuctionHouse then ns.AutoSide() end end)
-    C_Timer.After(2, function() if ns.atAuctionHouse then pcall(C_AuctionHouse.QueryOwnedAuctions, {}) end end)
+    C_Timer.After(2, function() if ns.atAuctionHouse then pcall(C_AuctionHouse.QueryOwnedAuctions, {}); pcall(ns.Hold); pcall(ns.ArriveAt, "auction") end end)
 end
-function on.AUCTION_HOUSE_CLOSED() ns.atAuctionHouse = false; checking, cancelling, ns.ids, ns.sale = nil, nil, nil, nil; ns.ScanClosed(); ns.Snapshot(); ns.CloseSide() end
+function on.AUCTION_HOUSE_CLOSED() ns.atAuctionHouse = false; ns.DealClosed(); checking, cancelling, ns.ids, ns.sale = nil, nil, nil, nil; ns.ScanClosed(); ns.Snapshot(); ns.CloseSide() end
 function on.PLAYER_REGEN_DISABLED() ns.Combat(true) end
 function on.PLAYER_REGEN_ENABLED() ns.Combat(false) end
 function on.DISPLAY_SIZE_CHANGED() if DB then ns.ApplyUI() end end
 function on.UI_SCALE_CHANGED() if DB then ns.ApplyUI() end end
-function on.MAIL_SHOW() ns.Remind() end
+function on.MAIL_SHOW() ns.atMail = true; ns.Remind(); C_Timer.After(2, function() if ns.atMail then pcall(ns.Hold); pcall(ns.ArriveAt, "mail"); ns.Refresh() end end) end
 function on.BANKFRAME_OPENED()
     ns.atBank = true
-    C_Timer.After(.5, function() pcall(ns.ScanBank); pcall(ns.Hold); ns.BankOpened(); ns.Refresh() end)
+    C_Timer.After(.5, function() pcall(ns.ScanBank); pcall(ns.Hold); pcall(ns.ArriveAt, "bank"); ns.BankOpened(); ns.Refresh() end)
     ns.Remind()
 end
 function on.BANKFRAME_CLOSED() ns.atBank = false; ns.Snapshot() end
 -- Spell events can carry hidden values during fights, so read them carefully.
 local function spell(fn) return function(unit, _, id) if plain(unit) == "player" then pcall(fn, plain(id)) end end end
 on.UNIT_SPELLCAST_START = spell(function(id) ns.DisenchantStart(id) end)
-on.UNIT_SPELLCAST_SUCCEEDED = spell(function(id) ns.DisenchantDone(id) end)
-on.UNIT_SPELLCAST_INTERRUPTED = spell(function(id) ns.DisenchantStop(id) end)
+on.UNIT_SPELLCAST_SUCCEEDED = spell(function(id) ns.DisenchantDone(id); ns.Crafted(id); ns.Grown(id) end)
+on.UNIT_SPELLCAST_INTERRUPTED = spell(function(id) ns.DisenchantStop(id); ns.GatherStop() end)
+function on.UNIT_SPELLCAST_SENT(unit, target, _, id) if plain(unit) == "player" then pcall(ns.GatherStart, plain(target), plain(id)) end end
+function on.LOOT_READY() pcall(ns.GatherLoot) end
+on.LOOT_OPENED = on.LOOT_READY
+function on.TRAIT_CONFIG_UPDATED() ns.HarvestChanged() end
+on.TRAIT_CONFIG_LIST_UPDATED = on.TRAIT_CONFIG_UPDATED
 function on.LOOT_CLOSED() C_Timer.After(.5, function() pcall(ns.DisenchantCheck) end) end
 local redraw
 function ns.RefreshSoon()
@@ -440,20 +449,22 @@ function on.AUCTION_HOUSE_SHOW_ERROR()
     posting = nil; ns.PostFailed()
     if cancelling then cancelling.say("The game refused to cancel that one. Nothing was changed."); cancelling = nil end
 end
-function on.COMMODITY_PRICE_UPDATED(_, total) if buying then buying.paid = num(total) end end
-function on.COMMODITY_PURCHASE_FAILED() buying = nil end
+function on.COMMODITY_PRICE_UPDATED(_, total) if buying then buying.paid = num(total) end; ns.DealPrice(total) end
+function on.COMMODITY_PURCHASE_FAILED() buying = nil; ns.DealDone(false) end
+function on.COMMODITY_PRICE_UNAVAILABLE() buying = nil; ns.DealDone(false) end
 function on.COMMODITY_PURCHASE_SUCCEEDED()
     if buying and buying.paid then
         DB.transit[#DB.transit + 1] = { id = buying.id, qty = buying.qty, paid = buying.paid, strat = ns.Strategy(buying.id), char = char, at = now() }
     end
     buying = nil
+    ns.DealDone(true)
     if ns.Watching() then ns.RefreshSoon() end
 end
 function on.AUCTION_HOUSE_AUCTION_CREATED()
     if posting and now() - posting.at < 60 then
         local d = ns.Item(posting.id)
         ns.Log("P", posting.id, d and d.name or "", posting.qty, posting.unit, posting.deposit)
-        ns.Posted(posting.id)
+        ns.Posted(posting.id); ns.JobListed(posting.id, posting.qty)
     end
     posting = nil
 end

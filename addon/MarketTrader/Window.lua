@@ -1,7 +1,7 @@
 -- The windows themselves: size, transparency, text size, snapping to an edge, and collapsing to a small tab.
 local _, ns = ...
 local SNAP = 30
-local DEFAULT = { text = 100, back = 90, away = 100, lock = false, snap = true, fit = true, mine = true, recipes = "known", combat = false, tips = true, chat = true, chime = true, below = false }
+local DEFAULT = { text = 100, back = 90, away = 100, lock = false, snap = true, fit = true, mine = true, recipes = "known", combat = false, tips = true, herbs = true, veins = true, beasts = true, icon = true, iconLock = false, chat = true, chime = true, below = false }
 local SHAPE = { main = { w = 640, h = 540, minW = 340, minH = 390, x = 0, label = "MT", title = "Market Trader" },
                 sell = { w = 350, h = 640, minW = 340, minH = 450, x = 300, label = "Sell", title = "Sell panel", dock = "AH" } }
 local ORDER, W, Font, hidden = { "main", "sell" }, {}, {}, false
@@ -11,6 +11,8 @@ ns.Font, ns.Shape = Font, SHAPE
 function ns.SetupUI()
     local ui = type(ns.DB.ui) == "table" and ns.DB.ui or {}
     ns.DB.ui = ui
+    if ui.gather == false then ui.herbs, ui.veins, ui.beasts = false, false, false end              -- 1.12.0 had one tick for all three
+    ui.gather = nil
     for k, v in pairs(DEFAULT) do if type(ui[k]) ~= type(v) then ui[k] = v end end
     for k, d in pairs(SHAPE) do
         if type(ui[k]) ~= "table" then ui[k] = { scale = 100, dock = d.dock } end
@@ -141,6 +143,8 @@ function ns.Window(key, name, layout)
     f.close = ns.Button(f, "x", function() ns.Close(key) end)
     f.fold = ns.Button(f, "-", function() ns.Collapse(key) end)
     f.scan = ns.Button(f, "Scan", function() ns.Scan() end)
+    f.fresh = ns.Button(f, "New prices", function() ns.LoadPrices() end); f.fresh.face:SetColorTexture(.16, .40, .31, .95); f.fresh:Hide()
+    f.fresh:SetScript("OnEnter", ns.NewPricesTip); f.fresh:SetScript("OnLeave", function() GameTooltip:Hide() end)
     f.grip = CreateFrame("Button", nil, f); f.grip:SetSize(16, 16); f.grip:SetFrameLevel(f:GetFrameLevel() + 20)
     f.grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     f.grip:SetScript("OnMouseDown", function() if not ns.DB.ui.lock then w.sizing = true; f:StartSizing(w.leftGrip and "BOTTOMLEFT" or "BOTTOMRIGHT") end end)
@@ -168,8 +172,16 @@ local function dress(w)
     f.bar:SetHeight(f.barHeight)
     f.close:ClearAllPoints(); f.close:SetSize(b, b); f.close:SetPoint("TOPRIGHT", -3, -3)
     f.fold:ClearAllPoints(); f.fold:SetSize(b, b); f.fold:SetPoint("TOPRIGHT", -6 - b, -3)
-    f.title:ClearAllPoints(); f.title:SetPoint("LEFT", f.bar, "LEFT", 8, 0); f.title:SetPoint("RIGHT", f.scan, "LEFT", -6, 0)
+    f.title:ClearAllPoints(); f.title:SetPoint("LEFT", f.bar, "LEFT", 8, 0); f.title:SetPoint("RIGHT", f.fresh:IsShown() and f.fresh or f.scan, "LEFT", -6, 0)
     f.scan:ClearAllPoints(); f.scan:SetSize(44 * t, b); f.scan:SetPoint("TOPRIGHT", -12 - 2 * b, -3)
+    f.fresh:ClearAllPoints(); f.fresh:SetSize(72 * t, b); f.fresh:SetPoint("RIGHT", f.scan, "LEFT", -4, 0)
+end
+function ns.FreshButtons()
+    local new = ns.NewPrices()
+    for _, key in ipairs(ORDER) do
+        local f = W[key].frame
+        if f and (f.fresh:IsShown() and true or false) ~= new then f.fresh:SetShown(new); dress(W[key]) end
+    end
 end
 
 -- The Scan buttons: grey away from the auction house, and Stop while one is running.
@@ -269,6 +281,7 @@ function ns.Open(key)
     local w = W[key]
     if not w.frame then w.build() end
     set(w).collapsed, hidden = nil, false
+    w.frame.fresh:SetShown(ns.NewPrices())
     place(w); dress(w); w.layout(w.frame); w.frame:SetAlpha(1); w.frame:Show()
     ns.Tabs(); ns.Refresh()
 end
@@ -290,7 +303,7 @@ function ns.Prepared(key, build, count, hint) local w = W[key]; w.build, w.count
 
 -- Call after any setting changes.
 function ns.ApplyUI()
-    fonts()
+    fonts(); ns.PlaceIcon()
     for _, key in ipairs(ORDER) do
         local w = W[key]
         if w.frame then place(w); dress(w); w.layout(w.frame) end

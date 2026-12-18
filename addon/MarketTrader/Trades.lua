@@ -17,10 +17,11 @@ end
 
 -- For goods you already own: if the tabs expect a clearly better price soon, it's worth waiting for. Returns a reason, or nil.
 function ns.Later(id, price)
+    local h = MarketTrader_Data.hold and MarketTrader_Data.hold[id]
+    local function say(to, days) return ("It usually reaches %s within %s, so waiting should pay."):format(ns.Money(to), days == 1 and "a day" or days == 3 and "3 days" or "a week") end
+    if h and price > 0 and h[1] >= price * 1.08 then return say(h[1], h[2]) end
     for _, c in ipairs(MarketTrader_Data.timed or {}) do                        -- shortest period first
-        if c[2] == id and price > 0 and c[5] >= price * 1.08 then
-            return ("It usually reaches %s within %s, so waiting should pay."):format(ns.Money(c[5]), c[1] == 1 and "a day" or c[1] == 3 and "3 days" or "a week")
-        end
+        if c[2] == id and price > 0 and c[5] >= price * 1.08 then return say(c[5], c[1]) end
     end
 end
 

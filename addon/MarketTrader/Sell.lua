@@ -178,7 +178,7 @@ function ns.SellList()
         local d = ns.Item(id)
         local listed, mine = ns.Listed(id)
         local plan = d and d.signal ~= "Vendor" and ns.PlanPrice(id)
-        local paid, price = ns.PaidEach(id, qty), plan and plan.price or d and d.min or 0
+        local paid, price = ns.PaidEach(id, qty) or ns.MadeCost(id), plan and plan.price or d and d.min or 0
         if not ((d and d.signal ~= "Vendor" and price > 0) or paid) then return end
         local r = { id = id, name = d and d.name or names[id] or ("Item " .. id), have = qty, listed = listed, paid = paid, price = price, bank = bank,
             qty = math.min(qty, math.max(0, ns.Batch(id) - listed)) }

@@ -1,0 +1,183 @@
+"""The crafting list, played through from buying to selling on two characters with a small working model of bags, bank, post, vendor and auction house."""
+import os, sys, unittest
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from tests import test_addon as base
+
+WORLD = r"""
+NAME = { [700] = "Flask", [701] = "Herb", [702] = "Oil", [703] = "Vial", [704] = "Eel", [705] = "Odd" }
+STACK, CURSOR, WHO, SAID_, MONEY = 20, nil, "Bankalt", {}, 10 ^ 8
+WORLD, INBOX, ATTACHED, LETTERS, ASKED, PAID, MADE = {}, {}, {}, {}, {}, {}, {}
+for _, c in ipairs({ "Bankalt", "Alch" }) do WORLD[c] = { [0] = { size = 8 }, [1] = { size = 4, family = 32 }, [6] = { size = 8 } }; INBOX[c] = {} end
+SHARED = { size = 4 }
+function UnitName() return WHO end
+local function bag(b) if b == 15 then return SHARED end return WORLD[WHO][b] end
+local function info(b, s) return bag(b) and bag(b)[s] end
+function count(who, a, z, id) local n = 0; for b = a, z do local t = WORLD[who][b]; for s = 1, t and t.size or 0 do if t[s] and t[s][1] == id then n = n + t[s][2] end end end return n end
+function give(who, b, id, n) local t = b == 15 and SHARED or WORLD[who][b]
+    for s = 1, t.size do if t[s] and t[s][1] == id and t[s][2] < STACK and n > 0 then local k = math.min(n, STACK - t[s][2]); t[s][2] = t[s][2] + k; n = n - k end end
+    for s = 1, t.size do if not t[s] and n > 0 then local k = math.min(n, STACK); t[s] = { id, k }; n = n - k end end
+    return n end
+function use(who, id, n) for b = 0, 4 do local t = WORLD[who][b]; for s = 1, t and t.size or 0 do local x = t[s]; if x and x[1] == id and n > 0 then local k = math.min(n, x[2]); x[2] = x[2] - k; n = n - k; if x[2] == 0 then t[s] = nil end end end end assert(n == 0, "used more than there was") end
+C_Container.GetContainerNumSlots = function(b) return bag(b) and bag(b).size or 0 end
+C_Container.GetContainerNumFreeSlots = function(b) local n = bag(b) and bag(b).size or 0; for s = 1, n do if bag(b)[s] then n = n - 1 end end return n, bag(b) and bag(b).family or 0 end
+C_Container.GetContainerItemInfo = function(b, s) local x = info(b, s); return x and { itemID = x[1], stackCount = x[2], isLocked = x.locked, itemName = NAME[x[1]] } end
+C_Container.SplitContainerItem = function(b, s, n) local x = info(b, s); assert(not CURSOR and not x.locked and n < x[2]); CURSOR = { x[1], n, b, s } end
+C_Container.PickupContainerItem = function(b, s) local x = info(b, s)
+    if not CURSOR then assert(x and not x.locked); CURSOR = { x[1], x[2], b, s }; return end
+    assert(not x or x[1] == CURSOR[1] and x[2] + CURSOR[2] <= STACK); local from = info(CURSOR[3], CURSOR[4]); from[2] = from[2] - CURSOR[2]; if from[2] == 0 then bag(CURSOR[3])[CURSOR[4]] = nil end
+    bag(b)[s] = { CURSOR[1], (x and x[2] or 0) + CURSOR[2] }; CURSOR = nil end
+CursorHasItem, ClearCursor, InCombatLockdown = function() return CURSOR ~= nil end, function() CURSOR = nil end, function() return false end
+C_Item.GetItemInfo = function(id) return NAME[id], nil, 1, 1, 1, "", "", STACK, "", 0, 5 end
+C_Item.GetItemCount = function(id, bank) return count(WHO, 0, 5, id) + (bank and count(WHO, 6, 14, id) or 0) end
+GetMoney = function() return MONEY end
+-- the post
+function GetInboxNumItems() return #INBOX[WHO] end
+function GetInboxHeaderInfo(i) local m = INBOX[WHO][i]; return nil, nil, m.from, m.subject or "", 0, m.cod or 0, 29, #m.items end
+function GetInboxInvoiceInfo(i) local m = INBOX[WHO][i]; if m.bid then return "buyer", NAME[m.items[1][1]], "X", m.bid, m.bid, 0, 0, 0, 0, 0, m.items[1][2] end end
+function GetInboxItem(i, a) local x = INBOX[WHO][i] and INBOX[WHO][i].items[a]; if x then return NAME[x[1]], x[1], 0, x[2] end end
+function TakeInboxItem(i, a) local m = INBOX[WHO][i]; assert((m.cod or 0) == 0); local x = table.remove(m.items, a); assert(give(WHO, 0, x[1], x[2]) == 0, "bags full"); if #m.items == 0 then table.remove(INBOX[WHO], i) end fire("MAIL_INBOX_UPDATE") end
+function HasSendMailItem(k) return ATTACHED[k] ~= nil end
+function ClickSendMailItemButton(k) assert(CURSOR and not ATTACHED[k] and k <= 12); info(CURSOR[3], CURSOR[4]).locked = true; ATTACHED[k] = CURSOR; CURSOR = nil end
+function ClearSendMail() for _, x in pairs(ATTACHED) do info(x[3], x[4]).locked = nil end ATTACHED = {} end
+function GetSendMailPrice() return 30 end
+function SendMail(to, subject) if REFUSE then return fire("MAIL_FAILED") end
+    local m = { from = WHO, subject = subject, items = {} }
+    for k = 1, 12 do local x = ATTACHED[k]; if x then local from = info(x[3], x[4]); from.locked = nil; from[2] = from[2] - x[2]; if from[2] == 0 then bag(x[3])[x[4]] = nil end m.items[#m.items + 1] = { x[1], x[2] } end end
+    ATTACHED = {}; MONEY = MONEY - 30; LETTERS[#LETTERS + 1] = to .. ":" .. #m.items; if SLOW then SLOW[#SLOW + 1] = { to, m } else table.insert(INBOX[to], m) end; fire("MAIL_SEND_SUCCESS") end
+-- the auction house
+AH = { [701] = 100, [704] = 50, [702] = 900 }
+QUOTE = function(id, n) ASKED[#ASKED + 1] = { id, n }; if not NOANSWER then PENDING = { AH[id], AH[id] * n } end end      -- the answer comes a moment later, as it does in the game
+function pump() local p = PENDING; PENDING = nil; if p then fire("COMMODITY_PRICE_UPDATED", p[1], p[2]) end end
+C_AuctionHouse.ConfirmCommoditiesPurchase = function(id, n) PAID[#PAID + 1] = id .. "x" .. n; MONEY = MONEY - AH[id] * n; table.insert(INBOX[WHO], { from = "AH", subject = "Auction won", bid = AH[id], items = { { id, n } } }); fire("COMMODITY_PURCHASE_SUCCEEDED") end
+C_AuctionHouse.CancelCommoditiesPurchase = function() end
+ItemLocation.CreateFromBagAndSlot = function(_, b, s) return { id = C_Container.GetContainerItemInfo(b, s).itemID } end
+C_AuctionHouse.GetAvailablePostCount = function(l) return count(WHO, 0, 5, l.id) end
+LIVE = { { unitPrice = 5000, quantity = 300 } }
+C_AuctionHouse.GetNumCommoditySearchResults, C_AuctionHouse.GetCommoditySearchResultInfo = function() return #LIVE end, function(_, i) return LIVE[i] end
+-- a vendor
+GetMerchantNumItems = function() return 2 end
+GetMerchantItemID = function(i) return ({ 705, 703 })[i] end
+GetMerchantItemMaxStack = function() return 20 end
+C_MerchantFrame.GetItemInfo = function() return { price = 25, stackCount = 5, numAvailable = -1 } end
+BUYVENDOR = function(i, n) MONEY = MONEY - n * 5; give(WHO, 0, GetMerchantItemID(i), n) end
+-- crafting
+WAYS = { [9700] = { 700, { 701, 2, 702, 1, 703, 1 } }, [9702] = { 702, { 704, 2 } } }
+C_TradeSkillUI = { IsTradeSkillReady = function() return WINDOW ~= nil end, GetBaseProfessionInfo = function() return { professionID = WINDOW } end,
+    CraftRecipe = function(spell, n) MADE[#MADE + 1] = spell .. "x" .. n; for _ = 1, n do local w = WAYS[spell]; for k = 1, #w[2], 2 do use(WHO, w[2][k], w[2][k + 1]) end give(WHO, 0, w[1], 1); fire("UNIT_SPELLCAST_SUCCEEDED", "player", "x", spell) end end }
+function switch(who) fire("PLAYER_LOGOUT"); WHO = who; WINDOW = nil; fire("PLAYER_LOGIN"); NS.Hold(); NS.Refresh() end
+function bank(first) fire("BANKFRAME_OPENED"); fire("BANKFRAME_CLOSED") end
+function steps(who) local t = {}; for _, s in ipairs(NS.Steps(who or WHO)) do t[#t + 1] = s.kind .. ":" .. (s.goods and s.why or s.job and s.n .. " " .. s.job.name or (s.n .. " " .. NAME[s.id])) end table.sort(t); return table.concat(t, " / ") end
+function go(kind) NS.Hold(); for _, s in ipairs(NS.Steps(WHO)) do if s.kind == kind then NS.DoStep(s, function(m) LAST = m end); pump(); NS.Hold(); return LAST end end error("no step: " .. kind .. " in " .. steps()) end
+
+MarketTrader_Data.items = { [700] = { "Flask", 5000, 5000, 400, 900, "Moving", 0, false, 28, 5, 400 }, [701] = { "Herb", 100, 100, 900, 900, "Moving", 0, false, 28, 1, 900 }, [702] = { "Oil", 900, 900, 90, 90, "Moving", 0, false, 28, 1, 90 },
+    [703] = { "Vial", 0, 0, 0, 0, "Vendor" }, [704] = { "Eel", 50, 50, 900, 900, "Moving", 0, false, 28, 1, 900 } }
+MarketTrader_Data.book = { [700] = { 5000, 300 }, [701] = { 100, 900 }, [702] = { 900, 90 }, [704] = { 50, 900 } }
+MarketTrader_Data.vendor, MarketTrader_Data.hold, MarketTrader_Data.timed, MarketTrader_Data.rules = { [703] = 6 }, {}, {}, { fee = 0 }
+MarketTrader_Data.recipes = { { 700, 1, "alchemy", 300, 0, { 701, 2, 702, 1, 703, 1 } }, { 702, 1, "alchemy", 200, 0, { 704, 2 } } }
+MarketTrader_Data.crafts = { { 700, 1, 12, 310, 4999, 1, 50000, 95, "List it now: it is around its usual price.", "alchemy", 300, 0 } }
+MarketTraderDB.prof = { Alch = { alchemy = 300 } }; MarketTraderDB.known = { ["Alch/alchemy"] = "K|1|Alch|alchemy|700,702" }; MarketTraderDB.spell = { [700] = 9700, [702] = 9702 }
+MarketTraderDB.hold, MarketTraderDB.bank, MarketTraderDB.mail, MarketTraderDB.transit, MarketTraderDB.log = {}, {}, {}, {}, {}
+"""
+GAME = base.GAME.replace("StartCommoditiesPurchase = function() end", "StartCommoditiesPurchase = function(id, n) if QUOTE then QUOTE(id, n) end end").replace("function BuyMerchantItem() end", "function BuyMerchantItem(i, n) if BUYVENDOR then BUYVENDOR(i, n) end end")
+
+
+@unittest.skipUnless(base.lua51, "lupa is not installed")
+class Crafting(unittest.TestCase):
+    def setUp(self):
+        old, base.GAME = base.GAME, GAME
+        try: base.Addon.setUp(self)
+        finally: base.GAME = old
+        self.x(WORLD + "switch('Alch'); switch('Bankalt')")
+    def x(self, code): return self.lua.execute(code)
+    def e(self, code): return self.lua.eval(code)
+    def n(self, who, item, first=0, last=5): return self.e(f"count('{who}', {first}, {last}, {item})")
+
+    def test_from_buying_to_selling_on_two_characters(self):
+        self.x("give('Bankalt', 6, 701, 6); bank(); MarketTraderDB.seller = 'Bankalt'")
+        self.assertIn("5 Flask added for Alch", self.e("NS.AddJob(700, 5)"))
+        self.assertEqual([(j.name, j.left, j.sub) for j in self.e("MarketTraderDB.queue").values()], [("Flask", 5, None), ("Oil", 5, 700)])    # the oil is far cheaper to make
+        self.assertEqual(self.e("steps()"), "buy:10 Eel / buy:4 Herb / fetch:6 Herb / vendor:5 Vial")
+        self.assertEqual(self.e("steps('Alch')"), "")
+        self.x("bank()"); self.assertEqual(self.n("Bankalt", 701), 6)                                                                          # the bank gives it up by itself
+        self.assertIn("Open the auction house first", self.e("go('buy')"))
+        self.x("fire('AUCTION_HOUSE_SHOW')")
+        self.assertIn("4 Herb for 4s, 1s each. Press Confirm", self.e("go('buy')")); self.assertEqual(self.e("#PAID"), 0)                      # asking is not buying
+        self.assertIn("Bought 4 Herb", self.e("go('buy')")); self.x("go('buy'); go('buy')"); self.assertEqual(list(self.e("PAID").values()), ["701x4", "704x10"])
+        self.assertEqual(self.e("steps()"), "collect:4 Herb, 10 Eel / send:6 Herb / vendor:5 Vial")                                             # nothing is bought twice while it is in the post
+        self.x("fire('AUCTION_HOUSE_CLOSED'); fire('MERCHANT_SHOW')"); self.assertIn("Bought 5 Vial for 25c", self.e("go('vendor')")); self.x("fire('MERCHANT_CLOSED')")
+        self.x("fire('MAIL_SHOW'); fire('MAIL_INBOX_UPDATE')"); self.assertIn("Collected 14.", self.e("go('collect')"))
+        self.assertEqual(self.e("steps()"), "send:10 Herb, 5 Vial, 10 Eel"); self.assertIn("Sent to Alch: 10 Herb, 5 Vial, 10 Eel.", self.e("go('send')")); self.assertEqual(self.e("steps()"), "")
+        self.assertEqual(self.e("steps('Alch')"), "collect:10 Herb, 5 Vial, 10 Eel")
+        self.x("fire('MAIL_CLOSED'); SAID = {}; switch('Alch')"); self.assertTrue(any("Alch has 1 crafting step to do. First: collect from the mailbox" in s for s in self.e("SAID").values()), list(self.e("SAID").values()))
+        self.x("fire('MAIL_SHOW'); fire('MAIL_INBOX_UPDATE')"); self.assertIn("Collected 25.", self.e("go('collect')")); self.x("fire('MAIL_CLOSED')")
+        self.assertEqual(self.e("steps()"), "craft:5 Oil"); self.assertIn("Open your Alchemy window", self.e("go('craft')")); self.assertEqual(self.e("#MADE"), 0)
+        self.x("WINDOW = 171; go('craft')"); self.assertEqual(self.e("steps()"), "craft:5 Flask")
+        self.x("SAID = {}; go('craft')"); self.assertEqual(list(self.e("MADE").values()), ["9702x5", "9700x5"]); self.assertTrue(any("Flask finished. List it now" in s for s in self.e("SAID").values()))
+        self.assertEqual(self.e("steps()"), "send:5 Flask"); self.assertEqual([(j.name, j.left, j.made) for j in self.e("MarketTraderDB.queue").values()], [("Flask", 0, 5)])
+        self.x("fire('MAIL_SHOW'); go('send'); fire('MAIL_CLOSED'); switch('Bankalt'); fire('MAIL_SHOW'); fire('MAIL_INBOX_UPDATE'); go('collect'); fire('MAIL_CLOSED')")
+        self.assertEqual(self.e("steps()"), "list:5 Flask"); self.assertEqual(self.n("Bankalt", 700), 5)
+        self.x("fire('AUCTION_HOUSE_SHOW'); go('list'); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 700)"); self.assertEqual((self.e("NS.sale.id"), self.e("NS.sale.qty")), (700, 5)); self.assertEqual(self.e("#POSTS"), 0)
+        self.x("NS.Post('5', NS.Money(NS.sale.price)); fire('AUCTION_HOUSE_AUCTION_CREATED', 1)"); self.assertEqual(self.e("#MarketTraderDB.queue"), 0)                         # listed: the job is done
+
+    def test_hold_says_so_and_is_not_offered_for_listing(self):
+        self.x("MarketTraderDB.queue = { { id = 700, name = 'Flask', prof = 'alchemy', who = 'Bankalt', left = 0, per = 1, parts = { 701, 2 }, made = 5, cost = 310, at = T } }; give('Bankalt', 0, 700, 5); NS.Hold()")
+        self.assertEqual(self.e("steps()"), "list:5 Flask"); self.assertTrue(self.e("NS.Timing(700, 310).now"))
+        self.x("MarketTrader_Data.hold = { [700] = { 6000, 3, 88 } }"); self.assertEqual(self.e("steps()"), ""); self.assertEqual(self.e("NS.Timing(700, 310).text"), "Hold. The price is 50s now. It usually reaches 60s within 3 days, so waiting should pay.")
+        row = self.e("NS.JobRows()[1]"); self.assertIn("Not the time to sell", row.deal); self.assertIn("Costs about 3s 10c each. Hold.", row.why)
+        # Well under its usual price, even though it cost next to nothing to make.
+        self.x("MarketTrader_Data.hold = {}; MarketTrader_Data.items[700][3] = 6500"); self.assertFalse(self.e("NS.Timing(700, 10).now")); self.assertIn("Hold.", self.e("NS.Timing(700, 10).text"))
+        self.x("MarketTrader_Data.items[700][3] = 5000"); self.assertIn("would lose money", self.e("NS.Timing(700, 4900).text")); self.assertFalse(self.e("NS.Timing(700, 4900).now"))
+        self.x("MarketTraderDB.made[700] = { 4900, T }"); self.assertEqual(next(r.state for r in self.e("NS.SellList()").values() if r.id == 700), 4)          # the Sell panel agrees
+
+    def test_buying_never_happens_without_the_second_click(self):
+        self.x("NS.AddJob(700, 5); fire('AUCTION_HOUSE_SHOW'); AH[701] = 200"); m = self.e("go('buy')"); self.assertIn("10 Herb for 20s, 2s each.", m); self.assertIn("100% more than expected", m)
+        self.x("fire('AUCTION_HOUSE_CLOSED'); fire('AUCTION_HOUSE_SHOW'); go('buy')"); self.assertEqual(self.e("#PAID"), 0)                                       # closing the window forgets the offer
+        self.x("fire('COMMODITY_PRICE_UNAVAILABLE')"); self.assertIn("Nothing was bought", self.e("LAST")); self.assertIsNone(self.e("NS.Offer()"))
+        self.x("NOANSWER = true; go('buy')"); self.x("for _, f in ipairs(LATE) do f() end"); self.assertIn("Press Buy again", self.e("LAST")); self.assertEqual(self.e("#PAID"), 0)
+
+    def test_post_problems(self):
+        self.x("NS.AddJob(700, 5); give('Bankalt', 0, 701, 30); NS.Hold()"); self.assertIn("Open a mailbox first", self.e("go('send')"))
+        self.x("fire('MAIL_SHOW'); REFUSE = true"); self.assertIn("Nothing was sent. The game refused", self.e("go('send')")); self.assertEqual(self.n("Bankalt", 701), 30); self.assertFalse(self.e("HasSendMailItem(1)")); self.assertFalse(self.e("CursorHasItem()"))
+        self.x("REFUSE = nil; ATTACHED[1] = { 705, 1, 0, 1 }"); self.assertIn("already something attached", self.e("go('send')")); self.x("ATTACHED = {}; MONEY = 5"); self.assertIn("can't afford", self.e("go('send')"))
+        # Only what Alch needs goes: 10 of the 30. A slow letter counts as on its way, so it isn't sent or bought again.
+        self.x("MONEY = 10 ^ 8; SLOW = {}"); self.assertIn("Sent to Alch: 10 Herb.", self.e("go('send')")); self.assertEqual(self.n("Bankalt", 701), 20); self.assertNotIn("Herb", self.e("steps()")); self.assertEqual(self.e("steps('Alch')"), "collect:10 Herb")
+        self.x("switch('Alch'); fire('MAIL_SHOW')"); self.assertIn("Not here yet", self.e("go('collect')"))
+        self.x("table.insert(INBOX.Alch, SLOW[1][2]); table.insert(INBOX.Alch, 1, { from = 'Stranger', cod = 500, items = { { 701, 20 } } }); fire('MAIL_INBOX_UPDATE')"); self.assertIn("Collected 10.", self.e("go('collect')")); self.assertEqual((self.n("Alch", 701), self.e("#INBOX.Alch")), (10, 1))    # not the one that asks for money
+        self.x("NS.Hold()"); self.assertEqual(self.e("#MarketTraderDB.sent"), 0)
+
+    def test_many_stacks_take_several_letters(self):
+        self.x("WORLD.Bankalt[0].size = 30; NS.AddJob(700, 150); give('Bankalt', 0, 701, 300); NS.Hold(); fire('MAIL_SHOW')"); self.assertIn("300 Herb", self.e("go('send')")); self.assertEqual(list(self.e("LETTERS").values()), ["Alch:12", "Alch:3"])
+
+    def test_adding_and_removing(self):
+        self.assertIn("from 1 to 100000", self.e("NS.AddJob(700, 0)")); self.x("NS.AddJob(700, 5); NS.AddJob(700, 5)"); self.assertEqual([(j.name, j.left) for j in self.e("MarketTraderDB.queue").values()], [("Flask", 10), ("Oil", 10)])
+        self.x("NS.RemoveJob(MarketTraderDB.queue[1])"); self.assertEqual(self.e("#MarketTraderDB.queue"), 0)
+        self.setUp(); self.x("MarketTraderDB.known = { ['Alch/alchemy'] = 'K|1|Alch|alchemy|702' }; MarketTraderDB.spell = {}"); self.assertIn("None of your characters can make this yet", self.e("NS.AddJob(700, 5)"))
+
+    def test_ammunition_made_200_at_a_time(self):
+        self.x("MarketTrader_Data.recipes[1][2] = 200"); self.assertIn("15600 Flask added", self.e("NS.AddJob(700, 15600)")); self.assertEqual((self.e("MarketTraderDB.queue[1].left"), self.e("MarketTraderDB.queue[1].per")), (78, 200))
+        self.assertIn("buy:156 Herb", self.e("steps()"))
+
+    def test_page(self):
+        self.x("NS.Open('main'); click('Crafting'); P = MarketTraderFrame.Crafting; function typed(b, s) b.text = s; b.scripts.OnTextChanged(b, true) end")
+        self.assertEqual(self.e("PLAIN(P.rows[1].title.text)"), "Flask  x12"); self.assertEqual(self.e("PLAIN(P.rows[1].deal.text)"), "List when made. Costs 3s 10c, sells at 49s 99c: +5g"); self.assertIn("Alch knows it.", self.e("P.rows[1].why.text"))
+        self.x("typed(P.rows[1].box, '3'); click('Add')"); self.assertEqual(self.e("MarketTraderDB.queue[1].left"), 3); self.assertIn("3 Flask added for Alch", self.e("P.note.text"))
+        self.x("P.mine.scripts.OnClick()"); self.assertEqual(self.e("P.mine.label and P.mine.label.text or P.mine.text"), "My list (1)"); t = [self.e(f"PLAIN(P.rows[{i}].title.text)") for i in range(1, 6)]; self.assertEqual(t[:3], ["Buy 6 Herb", "Buy 3 Vial from a vendor", "Buy 6 Eel"]); self.assertIn("Flask  3 to make", t)
+        self.x("fire('AUCTION_HOUSE_SHOW'); click('Buy'); pump()"); self.assertIn("Press Confirm", self.e("P.note.text")); self.x("click('Confirm')"); self.assertEqual(list(self.e("PAID").values()), ["701x6"])
+        self.x("click('Remove')"); self.assertEqual(self.e("#MarketTraderDB.queue"), 0); self.assertIn("Nothing here yet", self.e("P.note.text"))
+        self.x("P.worth.scripts.OnClick(); MarketTrader_Data.hold = { [700] = { 6000, 3, 88 } }; NS.Refresh()"); self.assertFalse(self.e("P.rows[1]:IsShown()"))                  # no longer the time to sell, so no longer offered as that
+
+
+    def test_rough_prices_after_a_scan(self):
+        self.x("MarketTrader_Data.timed = { { 3, 701, 100, 90, 160, 400, 80, 0 } }; MarketTrader_Data.book[701] = { 90, 50, 95, 900 }; MarketTrader_Data.items[701][2] = 90; NS.Open('main'); click('3 days'); R = function() return PLAIN(MarketTraderFrame.Trades.rows[1].deal.text), PLAIN(MarketTraderFrame.Trades.rows[1].why.text) end")
+        deal, why = self.e("R()"); self.assertIn("Buy at", deal); self.assertNotIn("Rough", why)
+        self.x("MarketTraderDB.scan = { ts = T, items = { [701] = { 80, 3400 } }, chances = {} }; T = T + 60; MarketTraderDB.scan.ts = T; NS.Refresh()"); deal, why = self.e("R()")
+        self.assertIn("Buy from 80c, sell at 1s 60c: up to +", deal); self.assertIn("Rough price: from 80c, 3400 listed, about 900 sell a day. Press Check. Pay up to 1s.", why)
+        self.x("NS.Live(701, { { 80, 10 }, { 95, 3390 } }); NS.Refresh()"); deal, why = self.e("R()"); self.assertIn("Buy at", deal); self.assertNotIn("Rough", why)                           # checked: the real amounts
+
+    def test_scan_follows_the_same_sales_rule(self):
+        self.x("MarketTrader_Data.rules = { deal = 15, margin = 10, fee = 0, cheap = 2000, busy = 100, slow = 10 }; D = MarketTrader_Data.items; function strats(rate, usual) D[701][3], D[701][4], D[701][11] = usual, rate, rate; local n = 0; for _, c in ipairs(NS.Rework({ [701] = { usual * .5, 500 } }, { [701] = { { usual * .5, 500 } } })) do if c[1] == 'deal' then n = n + 1 end end return n end")
+        self.assertEqual([self.e(f"strats({n}, {u})") for n, u in ((100, 1900), (101, 1900), (9, 2000), (10, 2000))], [0, 1, 0, 1])
+        self.x("MarketTrader_Data.plain = { [701] = true }"); self.assertEqual(self.e("strats(500, 5000)"), 0)                                                                                  # uncommon gear
+
+
+if __name__ == "__main__": unittest.main()

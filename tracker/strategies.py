@@ -39,6 +39,11 @@ def weekly(rows, now, tz):
     return {wd: mean(v) for wd, v in by.items() if len(v) >= 3}
 
 
+def sells_enough(price, per_day, cfg):
+    """Cheap goods earn little each, so many must sell. Dearer ones can move more slowly."""
+    return per_day > cfg["min_sales_per_day_cheap"] if price < cfg["cheap_item_copper"] else per_day >= cfg["min_sales_per_day"]
+
+
 def find(cat, info, books, histories, crafts, other, now, cfg):
     need, out = 1 + cfg["min_trade_margin_percent"] / 100, []
     today = analysis.local(now, cfg["timezone"])[1]
@@ -53,12 +58,12 @@ def find(cat, info, books, histories, crafts, other, now, cfg):
 
     for i, d in info.items():
         levels = books.get(i)
-        if not levels or i in cat["vendor"]: continue
+        if not levels or i in cat["vendor"] or i in cat.get("plain", ()): continue        # uncommon gear is for disenchanting only
         pays = cat.get("sells", {}).get(i, 0)
         n, cost = up_to(levels, pays - 1, 10 ** 9)
         # If most of them are listed under the vendor price, that price (from Classic) must be out of date: nobody sells at a loss.
         if n and n <= max(20, d["qty"] * .5) and not (d["typical"] and d["typical"] < pays * .9): add("vendor", i, pays - 1, n, cost, pays, f"{n:,} listed for less than a vendor pays.")
-        if not d["typical"] or d["signal"] not in SELLING: continue
+        if not d["typical"] or d["signal"] not in SELLING or not sells_enough(d["typical"], d["sold24"] if d.get("rate") is None else d["rate"], cfg): continue
         usual, share = d["typical"], max(1, round(d["sold24"] * .2))          # never more than a fifth of a day's sales
         falling = (d["change24"] or 0) <= -10 and (d["change72"] or 0) <= -25
 

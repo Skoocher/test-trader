@@ -45,10 +45,10 @@ const find=K.gearIndex({items:[[1,'Helm',1000,2,1,950],[2,"Master's Robe of Magi
 const call=(n,w)=>{const c=K.gearCall({name:n},find,w);return [c.kind,c.cost]};
 A.deepEqual(call('helm'),['buy',1000]);A.deepEqual(call('Belt'),['craft',700]);A.deepEqual(call('Dear Cloak'),['wait',900]);A.deepEqual(call('Master’s Robe'),['buy',500]);
 A.deepEqual(call('Gloves'),['craft',null]);A.equal(call('Nothing')[0],'none');A.equal(call('Belt',[{id:4,name:'x'}])[0],'have');A.match(K.gearCall({name:"Master's Robe"},find).why,/3 versions/);
-const wn=new Function(fs.readFileSync(path.join(__dirname,'../web/index.html'),'utf8').split('/*WHEN*/')[1].split('/*ENDWHEN*/')[0]+';return sellWhen')();
+const wn=new Function(fs.readFileSync(path.join(__dirname,'../web/index.html'),'utf8').split('/*WHEN*/')[1].split('/*ENDWHEN*/')[0]+";const money=n=>n+'c';return sellWhen")();
 const cv=Array.from({length:24},(_,h)=>h>18&&h<22?1100:980);
 A.deepEqual(wn({min:7300,typical:7000,timing:{curve:cv}},0),['wait','Usually 12% higher around 19:00']);A.equal(wn({min:7300,typical:7000,timing:{curve:cv}},20)[0],'now');
-A.deepEqual(wn({min:7300,typical:8600},0),['hold','15% under its usual price']);A.equal(wn({min:9000,typical:7000,timing:{curve:cv}},0)[0],'now');
+A.deepEqual(wn({min:7300,typical:7000,hold:[9000,3,90]},0),['hold','It usually reaches 9000c within 3 days']);A.deepEqual(wn({min:7300,typical:8600},0),['hold','15% under its usual price']);A.equal(wn({min:9000,typical:7000,timing:{curve:cv}},0)[0],'now');
 const E={names:{1:'Herb'},items:[{id:1}],vendor:{},recipes:[]};
 A.equal(G.readLog('"S|1797000000|A|1|Herb|1|100|0|5",\n"S|1797000000|A|1|Herb|1|100|0|5|#2"').length,2);
 A.equal(G.results(G.readLog('W|1797000000|A|5|Junk|1|50'),E).sales,0);

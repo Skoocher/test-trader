@@ -1,5 +1,5 @@
 """Reads auction house snapshots from Blizzard's official Battle.net API. Standard library only."""
-import base64, calendar, gzip, json, time, urllib.error, urllib.parse, urllib.request
+import base64, calendar, email.utils, gzip, json, time, urllib.error, urllib.parse, urllib.request
 
 AGENT = "wow-alchemy-tracker/1.0"
 
@@ -53,21 +53,25 @@ class Blizzard:
             raise
         self.token = token["access_token"]
 
-    def get(self, path, allow_404=False):
+    def get(self, path, allow_404=False, since=0):
         q = urllib.parse.urlencode({"namespace": f"dynamic-forever-{self.region}", "locale": "en_GB"})
         try:
             return request(f"https://{self.region}.api.blizzard.com{path}?{q}",
-                           headers={"Authorization": "Bearer " + self.token})
+                           headers={"Authorization": "Bearer " + self.token, **({"If-Modified-Since": email.utils.formatdate(since, usegmt=True)} if since else {})})
         except ApiError as e:
             if e.status == 404 and allow_404:
                 return None, {}
             raise
 
-    def snapshot(self, ruleset, house):
-        """Returns (time, [raw auctions]). Any failure other than 'not there' raises, so that a
+    def snapshot(self, ruleset, house, since=0):
+        """Returns (time, [raw auctions]), or (since, None) if there is nothing newer than that. Any failure other than 'not there' raises, so that a
         half-read auction house can never look like a wave of sales."""
         base = f"/data/wow/ruleset/{ruleset}/auctions/{house}"
-        com, ch = self.get(base + "/commodities", allow_404=True)
+        try: com, ch = self.get(base + "/commodities", allow_404=True, since=since)
+        except ApiError as e:
+            if e.status == 304: return since, None
+            raise
+        if since and (http_time(ch) or since + 1) <= since: return since, None
         main, mh = self.get(base, allow_404=True)
         raw = list((com or {}).get("auctions") or []) + list((main or {}).get("auctions") or [])
         if not raw:

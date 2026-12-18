@@ -1,0 +1,65 @@
+"""What is worth crafting to sell, and whether to list it straight away or hold it.
+
+Being cheap to make is never a reason to sell. The product's own price decides that: "now" needs a price around or above its usual
+one that normally sells within a day; "hold" needs a price it usually reaches within three days or a week. Otherwise it isn't shown."""
+from collections import defaultdict
+from .analysis import cost_of
+from .strategies import net, sells_enough
+from .timed import LIKELY, chance
+
+UNDER = .95            # further below its usual price than this, it isn't listed now, however cheap it was to make
+
+
+def days_text(n): return {1: "a day", 3: "3 days", 7: "a week"}[n]
+
+
+def find(cat, info, books, pasts, cfg):
+    by_product = defaultdict(list)
+    for r in cat["recipes"]: by_product[r["product"]].append(r)
+    out = {}
+    for r in cat["recipes"]:
+        i = r["product"]; d, past = info.get(i), pasts.get(i)
+        if i in cat.get("plain", ()) or i in cat["vendor"] or not d or not d.get("min") or not past or not past.ok: continue
+        usual, prices = d["typical"], past.spread([.5, .6, .7, .8])
+        if not usual or not prices or not sells_enough(usual, past.day, cfg): continue
+        price = d["min"]; best = None
+
+        def cost(crafts):
+            parts = [cost_of(x, q * crafts, books, cat["vendor"], by_product, (i,)) for x, q in r["reagents"]]
+            return sum(p[0] for p in parts) / (crafts * r["qty"]) if all(parts) else None
+
+        # What the ingredients of one usually come to, to say whether they are cheap today.
+        normal = [cat["vendor"].get(x) or (info.get(x) or {}).get("typical") for x, _ in r["reagents"]]
+        normal = sum(p * q for p, (_, q) in zip(normal, r["reagents"])) / r["qty"] if all(normal) else None
+        options = [(1, price - 1)] if price >= usual * UNDER else []
+        options += [(days, p - 1) for days in (3, 7) for p in sorted(set(prices)) if p - 1 >= price * 1.08]
+        for days, sell in options:
+            if best and days > best[1] and sell < best[2] * 1.05: continue      # no point waiting longer for the same price
+            found = chance(past, price, sell, days, floor=price * .9 if days == 1 else 0)
+            if not found: continue
+            units = min(found[3], max(1, int(past.day * days * .05)))
+            crafts = 1 if r["transmute"] else max(1, units // r["qty"])
+            after = net(sell, i, cat, cfg)
+            while crafts:                                        # bigger batches push ingredient prices up, so shrink until it pays
+                each = cost(crafts)
+                if each and after >= each * (1 + cfg["min_craft_margin_percent"] / 100) and each * crafts * r["qty"] <= max(cfg["max_timed_spend_copper"], each * r["qty"]): break
+                crafts = crafts * 2 // 3 if crafts > 1 else 0
+            if not crafts: continue
+            units = crafts * r["qty"]; odds, hits, cases, _ = chance(past, price, sell, days, units, price * .9 if days == 1 else 0)
+            profit = (after - each) * units
+            if odds < LIKELY or profit < cfg["min_chance_profit_copper"]: continue
+            # Waiting has to be clearly better than selling today, so each extra day costs a little.
+            worth = (odds * after + (1 - odds) * net(min(price, usual) * .85, i, cat, cfg) - each) * units * {1: 1, 3: .9, 7: .75}[days]
+            if not best or worth > best[0]: best = (worth, days, sell, units, each, profit, round(100 * hits / cases), cases)
+        if not best or best[0] <= 0: continue
+        _, days, sell, units, each, profit, hit, cases = best
+        gap = round((price / usual - 1) * 100)
+        now_text = "around its usual price" if abs(gap) < 3 else f"{abs(gap)}% {'above' if gap > 0 else 'under'} its usual price"
+        if days == 1: why = f"List it now: it is {now_text}, and it sold within a day {hit}% of the times the price was like this."
+        else: why = f"Make it now but hold it: it is {now_text}. It usually reaches a better price within {days_text(days)} ({hit}% of the times it was this low)."
+        if normal and each <= normal * .95: why += f" Ingredients are {round((1 - each / normal) * 100)}% cheaper than usual."
+        elif normal and each >= normal * 1.1: why += f" Ingredients are {round((each / normal - 1) * 100)}% dearer than usual."
+        row = dict(id=i, prof=r.get("prof", "alchemy"), skill=(r.get("learn") or {}).get("skill") or 0, makes=r["qty"], units=units, cost=max(1, round(each)), sell=sell, days=days,
+                   when="now" if days == 1 else "hold", each=round(profit / units), profit=round(profit), hit=hit, cases=cases, slow=bool(r["transmute"]), why=why)
+        if i not in out or out[i]["profit"] < row["profit"]: out[i] = row
+    return sorted(out.values(), key=lambda c: -c["profit"])

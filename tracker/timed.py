@@ -5,7 +5,7 @@ at the asking price in time. Every suggestion is also followed afterwards, so ea
 from statistics import median
 from .analysis import DAY, HOUR, MED, MIN, QTY, SOLD, T
 from .store import KEEP
-from .strategies import net, up_to
+from .strategies import net, sells_enough, up_to
 
 PERIODS = (1, 3, 7)
 SHARE = .25            # of everything sold at your price or above, what one seller can hope for
@@ -61,10 +61,11 @@ def band(past):
     return [ends[0], ends[1], round(rate(ends[0]), 1), round(rate(ends[1]), 1)]
 
 
-def chance(past, price, sell, days, units=None):
-    """(odds, hits, cases, units): how often, from a price like this, enough sold at `sell` in time. None if that has hardly happened."""
+def chance(past, price, sell, days, units=None, floor=0):
+    """(odds, hits, cases, units): how often, from a price like this, enough sold at `sell` in time. None if that has hardly happened. floor: ignore
+    hours when the price was below this."""
     hours, c = days * 24, past.above(sell)
-    starts = [k for k in range(past.n - hours) if past.price[k] and past.price[k] <= price * NEAR]
+    starts = [k for k in range(past.n - hours) if past.price[k] and floor <= past.price[k] <= price * NEAR]
     seen = len({(past.start // HOUR + k) // 24 for k in starts})
     if len(starts) < CASES or seen < DAYS: return None
     got = [c[k + hours + 1] - c[k + 1] for k in starts]
@@ -78,7 +79,7 @@ def find(cat, info, books, pasts, now, cfg):
     out = []
     for i, past in pasts.items():
         d, levels = info[i], books.get(i)
-        if not past.ok or not levels or i in cat["vendor"] or past.day < 5: continue
+        if not past.ok or not levels or i in cat["vendor"] or i in cat.get("plain", ()) or not sells_enough(d.get("typical") or levels[0][0], past.day, cfg): continue
         prices = past.spread([.5, .6, .7, .8, .85])
         if not prices: continue
         recent = [p for p in past.price[-24:] if p]; wider = [p for p in past.price[-72:] if p]
@@ -106,9 +107,20 @@ def find(cat, info, books, pasts, now, cfg):
     return sorted(out, key=lambda x: (x["days"], -x["profit"]))
 
 
-def score(record, calls, histories, now, cat, cfg):
+def better_later(past, price):
+    """(price, days, percent of past times): the soonest time it usually sells for at least 8% more than now, or None."""
+    prices = past.ok and past.day >= 5 and past.spread([.5, .6, .7, .8, .85])
+    for days in PERIODS if prices else ():
+        for top in sorted(set(prices), reverse=True):
+            if top - 1 < price * 1.08: break
+            found = chance(past, price, top - 1, days)
+            if found and found[0] >= LIKELY: return top - 1, days, round(100 * found[1] / found[2])
+    return None
+
+
+def score(record, calls, histories, now, cat, cfg, name="timed"):
     """Practice results. A call is won if enough sold at its price in time; if not, what is left is sold at the price when time ran out."""
-    book = record.setdefault("timed", {}); book.setdefault("open", []); book.setdefault("done", [])
+    book = record.setdefault(name, {}); book.setdefault("open", []); book.setdefault("done", [])
     still = []
     for c in book["open"]:
         end, got, over, last = c["ts"] + c["days"] * DAY, 0, None, None

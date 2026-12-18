@@ -1,0 +1,469 @@
+-- The Crafting tab: what is worth making, and a list that follows each job from buying to selling on whichever character you are on.
+-- Every step waits for your click. Buying takes two: one to ask for the price, one to agree to it.
+local _, ns = ...
+local num = ns.num
+local PLACE = { bank = "At the bank", mail = "At a mailbox", auction = "At the auction house", vendor = "At a vendor", window = "Anywhere" }
+
+local function cut() return 1 - (MarketTrader_Data.cut or 5) / 100 end
+local function me() return ns.char or "?" end
+local function queue() return ns.DB.queue end
+local function pretty(p) p = p:gsub("-", " "); return p:sub(1, 1):upper() .. p:sub(2) end
+
+---------------------------------------------------------------------------------------------------
+-- Is now the time to list it? The answer comes from its price, never from how cheap it was to make.
+-- Returns { now = true or false, text, price }.
+function ns.Timing(id, cost)
+    local d, plan = ns.Item(id), ns.PlanPrice(id)
+    if not d or not plan then return { now = false, text = "No market price for this one, so check it yourself first.", unknown = true } end
+    local base = plan.base
+    if cost and base * cut() < cost then
+        return { now = false, price = plan.price, text = ("Hold. Selling at %s would lose money: each cost %s to make."):format(ns.Money(base), ns.Money(cost)) }
+    end
+    local later = ns.Later(id, base)
+    if later then return { now = false, price = plan.price, text = ("Hold. The price is %s now. %s"):format(ns.Money(base), later) } end
+    local state, why = ns.Advice(d, base)
+    if plan.wait then return { now = false, price = plan.price, text = "Hold. " .. plan.why } end
+    if state == 1 then return { now = true, price = plan.price, text = ("List it now at %s. %s"):format(ns.Money(plan.price), why) } end
+    return { now = false, price = plan.price, text = (state == 3 and "Wait. " or "Hold. ") .. why }
+end
+
+-- What the tracker found worth making, for recipes your characters have.
+function ns.Crafts()
+    local out = {}
+    for _, c in ipairs(MarketTrader_Data.crafts or {}) do
+        local state, who, has = ns.RecipeState(c[10], c[1], c[11])
+        local want = ns.DB.ui.recipes
+        if want == "all" or want == "learn" and state == "learn" or want ~= "learn" and (state == "known" or state == "unread") then
+            local t = ns.Timing(c[1], c[4])
+            if c[6] > 1 or t.now then
+                out[#out + 1] = { id = c[1], name = ns.GoodName(c[1]), makes = c[2], units = c[3], cost = c[4], sell = c[6] == 1 and t.price or c[5], days = c[6], profit = c[7], hit = c[8], why = c[9], prof = c[10], skill = c[11], slow = c[12] == 1, state = state, who = who, has = has }
+            end
+        end
+    end
+    return out
+end
+
+---------------------------------------------------------------------------------------------------
+-- The list itself. A job: { id, name, prof, who, left = crafts to go, per = made each time, parts = { id, n, ... }, made, cost, sub = made for another job }
+
+local function crafter(prof, id, skill)
+    local line = ns.DB.known[me() .. "/" .. prof]
+    if line and ("," .. (line:match("([^|]*)$")) .. ","):find("," .. id .. ",", 1, true) then return me() end
+    local state, who = ns.RecipeState(prof, id, skill)
+    if state == "known" or state == "unread" then return who, state end
+end
+
+local function put(way, crafts, cost, sub)
+    local who = crafter(way[3], way[1], way[4])
+    if not who then return end
+    for _, j in ipairs(queue()) do
+        if j.id == way[1] and j.who == who and j.sub == sub then j.left = j.left + crafts; if cost then j.cost = cost end return j end
+    end
+    local parts = {}
+    for k, v in ipairs(way[6]) do parts[k] = v end
+    local j = { id = way[1], name = ns.GoodName(way[1]), prof = way[3], who = who, left = crafts, per = way[2], parts = parts, made = 0, cost = cost, sub = sub, at = ns.now() }
+    table.insert(queue(), j)
+    return j
+end
+
+-- Adds n of a product, and anything your characters should make for it themselves. Returns a message.
+function ns.AddJob(id, n)
+    n = math.floor(num(n))
+    if n < 1 or n > 100000 then return "Type how many to make, from 1 to 100000." end
+    local plan = ns.ShopPlan(id, n, false)
+    if not plan then return "There is no recipe for this." end
+    local full = ns.ShopPlan(id, n, true)
+    local j = put(plan.way, plan.makes / plan.way[2], full.total > 0 and math.ceil(full.total / full.makes) or nil)
+    if not j then return "None of your characters can make this yet." end
+    for _, r in ipairs(plan.rows) do
+        if r.how == "craft" then
+            for _, way in ipairs(ns.Recipes(r.id)) do if way[5] == 0 and put(way, math.ceil(r.buy / way[2]), nil, id) then break end end
+        end
+    end
+    return ("%d %s added for %s. The steps are under My list."):format(plan.makes, j.name, j.who)
+end
+function ns.RemoveJob(job)
+    for k = #queue(), 1, -1 do if queue()[k] == job or not job.sub and queue()[k].sub == job.id then table.remove(queue(), k) end end
+end
+local function tidy()
+    for k = #queue(), 1, -1 do local j = queue()[k]; if j.left <= 0 and (j.sub or j.made <= 0) then table.remove(queue(), k) end end
+end
+-- Called when a craft finishes, whoever started it.
+function ns.Crafted(spell)
+    local id
+    for product, s in pairs(ns.DB.spell) do if s == spell then id = product end end
+    if not id then return end
+    for _, j in ipairs(queue()) do
+        if j.id == id and j.who == me() and j.left > 0 then
+            j.left, j.made = j.left - 1, j.made + j.per
+            if j.cost then ns.DB.made[id] = { j.cost, ns.now() } end
+            tidy()
+            if j.left == 0 and not j.sub then ns.Say(("%s finished. %s"):format(j.name, ns.Timing(id, j.cost).text)) end
+            return ns.RefreshSoon()
+        end
+    end
+end
+function ns.JobListed(id, qty)
+    for _, j in ipairs(queue()) do if j.id == id and not j.sub and j.made > 0 then local n = math.min(qty, j.made); j.made, qty = j.made - n, qty - n end end
+    tidy()
+end
+-- What one cost to make in the last month, so it is never listed at a loss.
+function ns.MadeCost(id) local m = ns.DB.made[id]; return m and ns.now() - m[2] < 30 * 86400 and m[1] or nil end
+
+---------------------------------------------------------------------------------------------------
+-- What each character has to do next, worked out from what everybody holds.
+
+local function sentTo(who, id)
+    local n = 0
+    for _, s in ipairs(ns.DB.sent) do if s.to == who and s.id == id and s.at > ns.now() - 3 * 86400 then n = n + s.qty end end
+    for _, b in ipairs(ns.DB.transit) do if b.char == who and b.id == id and b.at > ns.now() - 3 * 86400 then n = n + b.qty end end
+    return n
+end
+-- bags, bank, mailbox (and on its way there)
+local function has(who, id)
+    local x = ns.AllStock()[id]
+    local w = x and x.who[who] or { 0, 0, 0, 0 }
+    return w[1], w[2], w[3] + sentTo(who, id)
+end
+local function shared(id) local x = ns.AllStock()[id]; local w = x and x.who["Shared bank"]; return w and w[2] or 0 end
+
+-- wants[character][item] = how many its remaining crafts use
+local function wants()
+    local t, ids = {}, {}
+    for _, j in ipairs(queue()) do
+        t[j.who] = t[j.who] or {}
+        if j.left > 0 then for k = 1, #j.parts, 2 do local id = j.parts[k]; t[j.who][id] = (t[j.who][id] or 0) + j.parts[k + 1] * j.left; ids[id] = true end end
+    end
+    return t, ids
+end
+local function people() local t = {}; for who in pairs(ns.DB.hold) do if who ~= "Shared bank" then t[who] = true end end; t[me()] = true; return t end
+ns.Characters = people
+local function words(goods) local t = {}; for k, g in ipairs(goods) do t[k] = g[2] .. " " .. ns.GoodName(g[1]) end return table.concat(t, ", ") end
+
+function ns.Steps(who)
+    local out, t, ids = {}, wants()
+    local mine, everyone, order = t[who] or {}, people(), {}
+    for id in pairs(ids) do order[#order + 1] = id end
+    table.sort(order)
+    local spare, fetch, post, letters = {}, {}, {}, {}
+    for _, id in ipairs(order) do
+        local bags, bank, mail = has(who, id)
+        if who == me() then bank = bank + shared(id) end
+        spare[id] = math.max(0, bags - (mine[id] or 0))
+        local others = 0
+        for c, need in pairs(t) do
+            if c ~= who then
+                local b, k, m = has(c, id)
+                local short = math.max(0, (need[id] or 0) - b - k - m)
+                local n = math.min(short, spare[id])
+                if n > 0 then post[c] = post[c] or {}; table.insert(post[c], { id, n }); spare[id] = spare[id] - n end
+                others = others + short - n
+            end
+        end
+        local take = math.min(bank, math.max(0, (mine[id] or 0) - bags - mail) + others)
+        if take > 0 then fetch[#fetch + 1] = { id, take } end
+        if mail > 0 then letters[#letters + 1] = { id, mail } end
+    end
+    local selling = ns.DB.seller
+    for _, j in ipairs(queue()) do
+        if not j.sub and not ids[j.id] then
+            local bags, _, mail = has(who, j.id)
+            if mail > 0 and (j.made > 0) then letters[#letters + 1] = { j.id, mail } end
+            local n = math.min(bags, j.made)
+            if n > 0 and selling and selling ~= who and everyone[selling] then post[selling] = post[selling] or {}; table.insert(post[selling], { j.id, n }) end
+        end
+    end
+    if #fetch > 0 then out[#out + 1] = { kind = "fetch", place = "bank", goods = fetch, label = "Take out", title = "Take out of the bank", why = words(fetch) } end
+    if #letters > 0 then out[#out + 1] = { kind = "collect", place = "mail", goods = letters, label = "Collect", title = "Collect from the mailbox", why = words(letters) } end
+    -- Crafting, with what is in the bags. Things made for another job come first.
+    local pool = {}
+    for pass = 1, 2 do
+        for _, j in ipairs(queue()) do
+            if j.who == who and j.left > 0 and (j.sub ~= nil) == (pass == 1) then
+                local k = j.left
+                for p = 1, #j.parts, 2 do
+                    local id = j.parts[p]
+                    pool[id] = pool[id] or (has(who, id))
+                    k = math.min(k, math.floor(pool[id] / j.parts[p + 1]))
+                end
+                if k > 0 then
+                    for p = 1, #j.parts, 2 do pool[j.parts[p]] = pool[j.parts[p]] - k * j.parts[p + 1] end
+                    out[#out + 1] = { kind = "craft", place = "window", job = j, n = k, label = "Craft", title = ("Craft %d %s"):format(k * j.per, j.name),
+                        why = pretty(j.prof) .. "." .. (k < j.left and (" %d more need ingredients first."):format((j.left - k) * j.per) or "") }
+                end
+            end
+        end
+    end
+    for c, goods in pairs(post) do out[#out + 1] = { kind = "send", place = "mail", to = c, goods = goods, label = "Send", title = "Send to " .. c, why = words(goods) } end
+    if who == me() then
+        -- Buying: whatever is missing once everybody's goods, letters and the things you are still making are counted.
+        for _, id in ipairs(order) do
+            local need, got = 0, shared(id)
+            for c in pairs(t) do need = need + (t[c][id] or 0) end
+            for c in pairs(everyone) do local b, k, m = has(c, id); got = got + b + k + m end
+            for _, j in ipairs(queue()) do if j.id == id then got = got + j.left * j.per end end
+            local n = need - got
+            if n > 0 then
+                local levels, cost, left, top = (ns.Book(id)), 0, n, 0
+                for _, l in ipairs(levels) do local k = math.min(left, l[2]); if k > 0 then cost, left, top = cost + k * l[1], left - k, l[1] end end
+                if left > 0 then cost = cost + left * top end
+                local each = ns.VendorPrice(id)
+                if each and (top == 0 or each * n <= cost) then
+                    out[#out + 1] = { kind = "vendor", place = "vendor", id = id, n = n, label = "Buy", title = ("Buy %d %s from a vendor"):format(n, ns.GoodName(id)), why = ("About %s."):format(ns.Money(each * n)) }
+                else
+                    out[#out + 1] = { kind = "buy", place = "auction", id = id, n = n, cost = cost, label = "Buy", title = ("Buy %d %s"):format(n, ns.GoodName(id)),
+                        why = top == 0 and "Nobody was selling it at the last price update." or ("About %s, up to %s each."):format(ns.Money(cost), ns.Money(top)) }
+                end
+            end
+        end
+    end
+    for _, j in ipairs(queue()) do
+        if not j.sub and j.made > 0 then
+            local bags = has(who, j.id)
+            if bags > 0 and (not selling or selling == who or not everyone[selling]) then
+                local when = ns.Timing(j.id, j.cost)
+                if when.now then out[#out + 1] = { kind = "list", place = "auction", id = j.id, n = math.min(bags, j.made), label = "List", title = ("List %d %s"):format(math.min(bags, j.made), j.name), why = when.text } end
+            end
+        end
+    end
+    for _, s in ipairs(out) do s.who, s.where = who, PLACE[s.place] end
+    return out
+end
+
+-- Everything for the page: your steps, the other characters' steps, then each job and whether to sell it yet.
+function ns.JobRows()
+    local out = {}
+    for _, s in ipairs(ns.Steps(me())) do out[#out + 1] = { title = s.title, deal = s.where, why = s.why, step = s } end
+    local names = {}
+    for who in pairs(people()) do if who ~= me() then names[#names + 1] = who end end
+    table.sort(names)
+    for _, who in ipairs(names) do
+        for _, s in ipairs(ns.Steps(who)) do out[#out + 1] = { title = s.title, deal = "|cffffd100On " .. who .. "|r, " .. s.where:lower(), why = s.why } end
+    end
+    for _, j in ipairs(queue()) do
+        local when = not j.sub and ns.Timing(j.id, j.cost)
+        out[#out + 1] = { job = j, title = ("%s  |cffaaaaaa%s%s|r"):format(j.name, j.left > 0 and j.left * j.per .. " to make" or "all made", j.made > 0 and ", " .. j.made .. " to sell" or ""),
+            deal = j.sub and "Made by " .. j.who .. " for the " .. ns.GoodName(j.sub) or ("|cff%s%s|r, made by %s"):format(when.now and "8fd0ae" or "ffd100", when.now and "Good time to sell" or "Not the time to sell", j.who),
+            why = when and (j.cost and ("Costs about %s each. "):format(ns.Money(j.cost)) or "") .. when.text or "Used up by that craft." }
+    end
+    return out
+end
+
+---------------------------------------------------------------------------------------------------
+-- Doing a step. Each of these starts from your click.
+
+local deal, mailing, collecting
+function ns.Offer() return deal end
+
+local function buy(s, say)
+    if not ns.atAuctionHouse then return say("Open the auction house first.") end
+    if ns.Scanning() then return say("Wait for the scan to finish.") end
+    if deal and deal.id == s.id and deal.stage == "offer" then
+        deal.stage = "buying"; say("Buying...")
+        return C_AuctionHouse.ConfirmCommoditiesPurchase(deal.id, deal.n)
+    end
+    if deal and deal.stage == "buying" then return say("Still buying the last one. Try again in a moment.") end
+    if deal then pcall(C_AuctionHouse.CancelCommoditiesPurchase) end
+    local this = { id = s.id, n = s.n, cost = s.cost, name = ns.GoodName(s.id), say = say, stage = "asking" }
+    deal = this
+    say("Asking for the price...")
+    C_AuctionHouse.StartCommoditiesPurchase(s.id, s.n)
+    C_Timer.After(5, function()
+        if deal ~= this or this.stage ~= "asking" then return end
+        deal = nil
+        ns.Levels(s.id, function() ns.Refresh() end)                    -- the game sometimes wants to have looked at the item first
+        say("No answer. Press Buy again.")
+    end)
+end
+function ns.DealPrice(total)
+    if not deal or deal.stage == "buying" or num(total) <= 0 then return end
+    deal.stage, deal.total = "offer", num(total)
+    local dear = num(deal.cost) > 0 and deal.total > deal.cost * 1.1
+    deal.say(("%d %s for %s, %s each. Press Confirm to buy.%s"):format(deal.n, deal.name, ns.Money(deal.total), ns.Money(deal.total / deal.n),
+        dear and (" |cffffb060That is %d%% more than expected.|r"):format(math.floor((deal.total / deal.cost - 1) * 100 + .5)) or ""))
+    ns.Refresh()
+end
+function ns.DealDone(ok)
+    local d = deal
+    deal = nil
+    if d then d.say(ok and ("Bought %d %s. Collect them from your mailbox."):format(d.n, d.name) or "The price changed or there weren't enough. Nothing was bought. Press Buy to try again."); ns.Refresh() end
+end
+function ns.DealClosed() deal = nil end
+
+local function vendor(s, say)
+    if not ns.atMerchant then return say("Open a vendor who sells it first.") end
+    for i = 1, num(GetMerchantNumItems()) do
+        if GetMerchantItemID(i) == s.id then
+            local m = C_MerchantFrame.GetItemInfo(i) or {}
+            local bundle, most = math.max(1, num(m.stackCount)), math.max(1, num(GetMerchantItemMaxStack and GetMerchantItemMaxStack(i)))
+            local n = math.ceil(s.n / bundle) * bundle
+            if num(m.numAvailable) >= 0 then n = math.min(n, num(m.numAvailable) * bundle) end
+            if n <= 0 then return say("This vendor has sold out.") end
+            if num(m.price) / bundle * n > num(GetMoney()) then return say(("You need %s for that."):format(ns.Money(num(m.price) / bundle * n))) end
+            local left = n
+            while left > 0 do
+                if most < bundle then BuyMerchantItem(i); left = left - bundle
+                else local k = math.min(left, math.floor(most / bundle) * bundle); BuyMerchantItem(i, k); left = left - k end
+            end
+            return say(("Bought %d %s for %s."):format(n, ns.GoodName(s.id), ns.Money(num(m.price) / bundle * n)))
+        end
+    end
+    say("This vendor doesn't sell it.")
+end
+
+local function freeSlots() local n = 0; for bag = 0, 4 do local free, family = C_Container.GetContainerNumFreeSlots(bag); if num(family) == 0 then n = n + num(free) end end return n end
+
+-- Takes only the goods on the list out of the mailbox. Letters that ask for payment are left alone.
+local function collect(s, say)
+    if not ns.atMail then return say("Open a mailbox first.") end
+    if collecting then return end
+    local want = {}
+    for _, g in ipairs(s.goods) do want[g[1]] = true end
+    local function look()
+        local n, first = 0, nil
+        for i = 1, num((GetInboxNumItems())) do
+            local _, _, _, _, _, cod, _, items = GetInboxHeaderInfo(i)
+            if num(items) > 0 and num(cod) == 0 then
+                for a = 1, (ATTACHMENTS_MAX_RECEIVE or 16) do
+                    local _, id, _, count = GetInboxItem(i, a)
+                    if id and want[id] then n = n + math.max(1, num(count)); first = first or { i, a } end
+                end
+            end
+        end
+        return n, first
+    end
+    local start = look()
+    if start == 0 then return say("Not here yet. Letters between characters can take an hour.") end
+    collecting = true
+    local function finish(why)
+        collecting = nil
+        local left = look()
+        pcall(ns.ScanMailGoods); pcall(ns.Hold); ns.Refresh()
+        say(("Collected %d.%s"):format(start - left, left > 0 and (" %d left: %s."):format(left, why) or ""))
+    end
+    local function step(tries)
+        if not ns.atMail then return finish("the mailbox was closed") end
+        local n, at = look()
+        if n == 0 then return finish("") end
+        if freeSlots() == 0 then return finish("your bags are full") end
+        if tries >= 3 then return finish("the game didn't answer") end
+        TakeInboxItem(at[1], at[2])
+        local function wait(k)
+            if (look()) < n then return step(0) end
+            if k >= 10 then return step(tries + 1) end
+            C_Timer.After(.3, function() wait(k + 1) end)
+        end
+        C_Timer.After(.3, function() wait(1) end)
+    end
+    step(0)
+end
+
+-- Puts up to 12 stacks in a letter to one of your own characters and sends it, then carries on until everything is on its way.
+local MOST = 12
+local function send(s, say)
+    if not ns.atMail then return say("Open a mailbox first.") end
+    if mailing then return end
+    if s.to == me() or not people()[s.to] then return say("That isn't one of your characters.") end
+    if InCombatLockdown() or CursorHasItem() then return say("Finish what you're doing first.") end
+    for k = 1, MOST do if HasSendMailItem and HasSendMailItem(k) then return say("There is already something attached to a letter. Send or remove it first.") end end
+    local left, sent = {}, {}
+    for k, g in ipairs(s.goods) do left[k] = { g[1], g[2] } end
+    local letter
+    local function finish(why)
+        mailing = nil
+        pcall(ns.Hold); ns.Refresh()
+        say((#sent > 0 and ("Sent to %s: %s."):format(s.to, words(sent)) or "Nothing was sent.") .. (why and " " .. why or ""))
+    end
+    function letter()
+        if not ns.atMail then return finish("The mailbox was closed.") end
+        local slot, load = 0, {}
+        for _, g in ipairs(left) do
+            for bag = 0, 5 do
+                for x = 1, num(C_Container.GetContainerNumSlots(bag)) do
+                    local c = g[2] > 0 and slot < MOST and C_Container.GetContainerItemInfo(bag, x)
+                    if c and c.itemID == g[1] and not c.isLocked and not c.isBound then
+                        local count = math.max(1, num(c.stackCount))
+                        local n = math.min(count, g[2])
+                        if n < count then C_Container.SplitContainerItem(bag, x, n) else C_Container.PickupContainerItem(bag, x) end
+                        if CursorHasItem() then ClickSendMailItemButton(slot + 1) end
+                        if CursorHasItem() then ClearCursor()
+                        else slot = slot + 1; g[2] = g[2] - n; load[#load + 1] = { g[1], n } end
+                    end
+                end
+            end
+        end
+        if slot == 0 then return finish() end
+        if num(GetSendMailPrice()) > num(GetMoney()) then if ClearSendMail then ClearSendMail() end return finish("You can't afford the postage.") end
+        mailing = { load = load, done = function(ok)
+            mailing = { done = function() end }
+            if not ok then if ClearSendMail then ClearSendMail() end return finish("The game refused the letter.") end
+            for _, g in ipairs(load) do
+                table.insert(ns.DB.sent, { to = s.to, id = g[1], qty = g[2], at = ns.now() })
+                local same; for _, x in ipairs(sent) do if x[1] == g[1] then x[2] = x[2] + g[2]; same = true end end
+                if not same then sent[#sent + 1] = { g[1], g[2] } end
+            end
+            C_Timer.After(.5, letter)
+        end }
+        local this = mailing
+        say("Sending...")
+        SendMail(s.to, "Market Trader", "")
+        C_Timer.After(10, function() if mailing == this then this.done(false) end end)
+    end
+    mailing = { done = function() end }
+    letter()
+end
+function ns.MailSent(ok) if mailing then mailing.done(ok) end end
+-- Goods that have reached the mailbox are counted there from now on.
+function ns.MailArrived(list)
+    for k = #ns.DB.sent, 1, -1 do local s = ns.DB.sent[k]; if s.to == me() and list[s.id] or s.at < ns.now() - 3 * 86400 then table.remove(ns.DB.sent, k) end end
+end
+
+local LINE = { alchemy = 171, blacksmithing = 164, leatherworking = 165, tailoring = 197, engineering = 202, enchanting = 333, cooking = 185, ["first-aid"] = 129, mining = 186 }
+local function craft(s, say)
+    local T = C_TradeSkillUI
+    local ok, base = pcall(function() return T.IsTradeSkillReady() ~= false and T.GetBaseProfessionInfo() or {} end)
+    local line = LINE[s.job.prof]
+    if not ok or num(base.professionID) ~= line and num(base.parentProfessionID) ~= line then return say(("Open your %s window, then press Craft."):format(pretty(s.job.prof))) end
+    local spell = ns.DB.spell[s.job.id]
+    if not spell then return say("The addon is still reading your recipes. Try again in a moment.") end
+    T.CraftRecipe(spell, s.n)
+    say(("Crafting %d %s. Stay still until it finishes."):format(s.n * s.job.per, s.job.name))
+end
+
+function ns.DoStep(s, say)
+    if s.who ~= me() then return end
+    if s.kind == "fetch" then
+        for _, g in ipairs(s.goods) do ns.Pull(g[1], math.max(ns.Pulling(g[1]), g[2])) end
+        if ns.atBank then return ns.TakeOut(say) end
+        local _, need, free = ns.PullNeeds()
+        return say("They will come out when you open the bank." .. (need > free and (" |cffffb060You need %d more free bag slots.|r"):format(need - free) or ""))
+    elseif s.kind == "buy" then return buy(s, say)
+    elseif s.kind == "vendor" then return vendor(s, say)
+    elseif s.kind == "collect" then return collect(s, say)
+    elseif s.kind == "send" then return send(s, say)
+    elseif s.kind == "craft" then return craft(s, say)
+    elseif s.kind == "list" then
+        for _, r in ipairs(ns.SellList()) do
+            if r.id == s.id and not r.bank then r.qty = math.min(s.n, r.have); ns.OpenSide(); ns.Prepare(r); return say("It's ready in the Sell panel. Check it, then click Post.") end
+        end
+        say("It isn't in your bags.")
+    end
+end
+
+-- Arriving somewhere the list needs: chosen goods come out of the bank by themselves, and the rest gets one line in chat.
+function ns.ArriveAt(place)
+    if #queue() == 0 then return end
+    local t = {}
+    for _, s in ipairs(ns.Steps(me())) do
+        if s.place == place then
+            if s.kind == "fetch" and ns.DB.autopull ~= false then for _, g in ipairs(s.goods) do ns.Pull(g[1], math.max(ns.Pulling(g[1]), g[2])) end
+            else t[#t + 1] = s.kind == "collect" and "collect " .. s.why or s.title:sub(1, 1):lower() .. s.title:sub(2) .. (s.kind == "send" and ": " .. s.why or "") end
+        end
+    end
+    if #t > 0 then ns.Say(("crafting list: %s. Type /mkt craft."):format(table.concat(t, "; "))) end
+end
+function ns.TellJobs()
+    if #queue() == 0 then return end
+    local steps = ns.Steps(me())
+    if steps[1] then ns.Say(("%s has %d crafting %s to do. First: %s (%s). Type /mkt craft."):format(me(), #steps, #steps == 1 and "step" or "steps", steps[1].title:sub(1, 1):lower() .. steps[1].title:sub(2), steps[1].where:lower())) end
+end

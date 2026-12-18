@@ -34,7 +34,7 @@ function ns.ReadRecipes()
         local made = info and call("GetRecipeSchematic", id, false)
         local product = made and num(made.outputItemID) or 0
         if product > 0 then
-            if info.learned then known[#known + 1] = product; n = n + 1
+            if info.learned then ns.DB.spell[product] = id; known[#known + 1] = product; n = n + 1
             else
                 local text = ns.PlainSource(call("GetRecipeSourceText", id))
                 if text ~= "" then from[product] = text end

@@ -12,7 +12,7 @@ Icecap|Black Lotus|Bloodvine|Death Lotus|Demonsage|Marefoil|Frilled Lichen|Stran
 Nightmare Seed""".replace("\n", "").split("|"))
 GEAR_PROFESSIONS = ("blacksmithing", "leatherworking", "tailoring", "engineering", "enchanting", "cooking", "first-aid", "mining")
 PROFESSIONS = ("alchemy", *GEAR_PROFESSIONS)
-ASKED = [*PROFESSIONS, "sources"]                                          # changes when more is wanted from the live list
+ASKED = [*PROFESSIONS, "sources", "all gear"]                                          # changes when more is wanted from the live list
 COOLDOWN = {"Mooncloth", "Refined Deeprock Salt"}                    # can only be made every few days
 label = lambda prof: prof.replace("-", " ").capitalize()
 made_with = lambda prof: "Made with " + label(prof).lower()
@@ -125,6 +125,12 @@ ZANDALAR = "Blue Bronze Gold Green Orange Purple Red Silver Yellow Zulian Razzas
 EVERYDAY = ("Food and drink", "Bandages", "Other consumables", "Scrolls")             # followed once a few are listed
 
 
+def plain_gear(cat):
+    """Weapons and armour of uncommon quality or lower. They are worth making or buying only to disenchant."""
+    facts = {**{int(i): v for i, v in (cat.get("facts") or {}).items()}, **cat.get("gear_facts", {})}
+    return {i for i, v in facts.items() if v[2] in (2, 4) and v[0] <= 2}
+
+
 def kinds(cat):
     """item id -> the kind of crafting material or consumable it is."""
     with open(os.path.join(HERE, "kinds.json"), encoding="utf-8") as f: out = {i: k for k, ids in json.load(f).items() for i in ids}
@@ -210,7 +216,7 @@ def fetch_live(cfg):
     facts, made = {}, {r["product"] for r in gear}
     if all(k in items["fields"] for k in ("q", "ilvl", "cls")):
         q_, l_, c_ = (items["fields"].index(k) for k in ("q", "ilvl", "cls"))
-        facts = {str(r[i]): [r[q_], r[l_], r[c_]] for r in items["rows"] if r[i] in made and all(isinstance(r[k], int) for k in (q_, l_, c_))}
+        facts = {str(r[i]): [r[q_], r[l_], r[c_]] for r in items["rows"] if (r[i] in made or r[c_] in (2, 4)) and all(isinstance(r[k], int) for k in (q_, l_, c_))}
     sorts = {}
     if all(k in items["fields"] for k in ("cls", "sub")):
         c_, s_ = items["fields"].index("cls"), items["fields"].index("sub")

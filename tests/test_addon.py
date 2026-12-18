@@ -21,8 +21,9 @@ UISpecialFrames, SlashCmdList = {}, {}
 function fire(e, ...) FRAME.scripts.OnEvent(FRAME, e, ...) end
 LATE = {}
 C_Timer = { After = function(d, f) if d >= 5 and d ~= 8 then LATE[#LATE + 1] = f else f() end end }
-Enum = { AuctionStatus = { Active = 0, Sold = 1 }, AuctionHouseSortOrder = { Price = 0 }, TooltipDataType = { Item = 0 } }
-TooltipDataProcessor = { AddTooltipPostCall = function(_, f) TIP = f end }
+Enum = { AuctionStatus = { Active = 0, Sold = 1 }, AuctionHouseSortOrder = { Price = 0 }, TooltipDataType = { Item = 0, Unit = 2, Object = 4, MinimapMouseover = 21 } }
+TIPS = {}
+TooltipDataProcessor = { AllTypes = "ALL", AddTooltipPostCall = function(t, f) TIPS[t] = f; if t == 0 then TIP = f end end }
 AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_REMOVED_MAIL_SUBJECT = "Auction expired: %s", "Auction canceled: %s"
 function GetInboxNumItems() return #MAIL end
 function GetInboxHeaderInfo(i) local m = MAIL[i]; return nil, nil, "AH", m.subject or "", m.money or 0, 0, (m.expires - T) / 86400, m.items and 1 or nil end
@@ -79,7 +80,7 @@ class Addon(unittest.TestCase):
         self.lua.execute("NS = {}")
         load = self.lua.eval("function(src, name) return assert(loadstring(src, name))('MarketTrader', NS) end")
         load(addon.data_lua(SUMMARY), "Data.lua")
-        for f in ("Core.lua", "Scan.lua", "Sell.lua", "Stock.lua", "Shop.lua", "Trades.lua", "Recipes.lua", "Window.lua", "UI.lua"):
+        for f in ("Core.lua", "Scan.lua", "Sell.lua", "Stock.lua", "Shop.lua", "Trades.lua", "Craft.lua", "Gather.lua", "Recipes.lua", "Window.lua", "UI.lua", "Icon.lua"):
             with open(os.path.join(DIR, f), encoding="utf-8") as h: load(h.read(), f)
         self.lua.execute("fire('ADDON_LOADED', 'MarketTrader'); fire('PLAYER_LOGIN')")
 
@@ -501,7 +502,7 @@ class Addon(unittest.TestCase):
     def test_timed_page(self):
         self.lua.execute(self.TRADES + """; NS.Open('main'); click('Daily'); P = MarketTraderFrame.Trades; function typed(box, s) box.text = s; box.scripts.OnTextChanged(box, true) end
             function names() local t = {}; for _, r in ipairs(P.rows) do if r:IsVisible() then t[#t + 1] = r.row.name end end return table.concat(t, ',') end""")
-        self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Fur"); self.assertIn("Tested on past prices, 27 of 48 sold in time and 31 made a profit.", self.lua.eval("P.note.text"))
+        self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Fur"); self.assertIn("Tested on past prices, 39 of 70 sold in time and 51 made a profit.", self.lua.eval("P.note.text"))
         self.assertEqual(self.lua.eval("PLAIN(P.rows[2].title.text)"), "Weed  x50  Falling"); self.assertEqual(self.lua.eval("PLAIN(P.rows[2].deal.text)"), "Buy at 10s 40c, sell at 13s: +97s 50c")
         self.assertEqual(self.lua.eval("P.rows[2].why.text"), "1s 95c each. Pay up to 12s. Sold in time 88% of the times it was this cheap. Sells well from 9s 50c (880 a day) to 13s (140 a day). You hold 540, 540 in this bank.")
         self.lua.execute("typed(P.boxes.low, '5s'); typed(P.boxes.total, '95s')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed"); self.assertIn("Showing 2 of 3", self.lua.eval("P.note.text"))

@@ -13,6 +13,7 @@ local function recipes(product)
     end
     return makes[product] or {}
 end
+ns.Recipes = recipes
 function ns.GoodName(id) return MarketTrader_Data.names and MarketTrader_Data.names[id] or ns.NameOf(id) end
 
 -- The price a vendor really charged you, or the one that comes with the addon.
@@ -102,7 +103,7 @@ function ns.ShopPlan(product, amount, full)
     local best
     for _, way in ipairs(recipes(product)) do
         local times = math.max(1, math.ceil(amount / way[2]))
-        local pool, out = { have = {}, used = {} }, { total = 0, vendor = 0, auction = 0, short = 0, makes = times * way[2], prof = way[3], skill = way[4] }
+        local pool, out = { have = {}, used = {} }, { total = 0, vendor = 0, auction = 0, short = 0, makes = times * way[2], prof = way[3], skill = way[4], way = way }
         local seen, rows = {}, {}
         local function put(p, whose)
             local key = p.id .. p.how

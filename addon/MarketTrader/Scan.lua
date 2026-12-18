@@ -76,6 +76,15 @@ local function mine(id)
     end
     return t
 end
+-- After a scan only the cheapest price and the total are known, so a big order can look better than it is.
+function ns.Rough(id)
+    if ns.IsLive(id) or not fresh() then return end
+    local d, levels = ns.Item(id), MarketTrader_Data.book and MarketTrader_Data.book[id]
+    if not d or d.min == 0 or levels and levels[1] == d.min then return end              -- unchanged since the hourly update, which has the amounts
+    local a = { ("from %s"):format(ns.Money(d.min)), ("%d listed"):format(d.listed) }
+    if d.rate then a[3] = ("%s sell a day"):format(d.rate >= 10 and "about " .. math.floor(d.rate + .5) or d.rate >= 1 and "only " .. math.floor(d.rate + .5) or "hardly any") end
+    return "|cffffb060Rough price:|r " .. table.concat(a, ", ") .. ". Press Check."
+end
 function ns.Book(id)
     local l, s = live[id], fresh()
     if l and ns.now() - l.at < 900 then return l.levels, false end
@@ -100,6 +109,12 @@ end
 ---------------------------------------------------------------------------------------------------
 -- The same rules the dashboard uses (tracker/strategies.py), applied to the fresh prices.
 
+-- Cheap goods earn little each, so many must sell. Dearer ones can move more slowly.
+local function sellsEnough(d)
+    local R, rate = MarketTrader_Data.rules or {}, d[11] or num(d[4])
+    if num(d[3]) < num(R.cheap) then return rate > num(R.busy) end
+    return rate >= num(R.slow)
+end
 local function upTo(levels, limit, most)
     local units, cost = 0, 0
     for _, l in ipairs(levels) do
@@ -122,12 +137,12 @@ function ns.Rework(prices, levels)
     end
     for id, l in pairs(levels) do
         local d = D.items[id]
-        if d and l[1] then
+        if d and l[1] and not (D.plain and D.plain[id]) then                        -- uncommon gear is for disenchanting only
             local known = select(11, C_Item.GetItemInfo(id))                   -- the game's own vendor price, if it has loaded
             local pays, usual, sells = known or num(d[10]), d[3], d[6] == "Moving" or d[6] == "High demand"
             local n, cost = upTo(l, num(pays) - 1, math.huge)
             if n > 0 and (known or n <= math.max(20, num(prices[id] and prices[id][2]) * .5) and not (usual > 0 and usual < pays * .9)) then add("vendor", id, pays - 1, n, cost, pays, pays * n - cost, n .. " listed for less than a vendor pays.", "None") end
-            if usual > 0 and sells then
+            if usual > 0 and sells and sellsEnough(d) then
                 local off, share = (1 - l[1][1] / usual) * 100, math.max(1, math.floor(d[4] * .2 + .5))
                 if off >= R.deal and d[7] > -25 then
                     local limit = net(usual, id) / need

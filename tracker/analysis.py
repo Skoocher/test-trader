@@ -178,7 +178,7 @@ def crafting(cat, books, info, cfg):
     cut = 1 - cfg["auction_house_cut_percent"] / 100
     by_product = defaultdict(list)
     for r in cat["recipes"]: by_product[r["product"]].append(r)
-    out = []
+    out, plain = [], cat.get("plain", ())
     for r in cat["recipes"]:
         p = info.get(r["product"]) or {}
         # Price a full batch if enough is listed, otherwise a single craft.
@@ -208,7 +208,8 @@ def crafting(cat, books, info, cfg):
             profit = income - cost
         # Gear sells in ones and twos, so judge it over a week instead of a day.
         weekly = gear and p.get("sold7") and p["sold7"] >= 2 and p["qty"] / p["sold7"] <= 2
-        sells = profit is not None and worth(profit) and (p["signal"] in SELLING or weekly)
+        only = r["product"] in plain                                       # uncommon gear is never made to sell whole
+        sells = not only and profit is not None and worth(profit) and (p["signal"] in SELLING or weekly)
         row["daily"] = p.get("sold24", 0) if p.get("signal") in SELLING else (p["sold7"] / 7 if weekly else 0)
         if apart:
             de_income = apart["value"] * r["qty"]
@@ -227,7 +228,9 @@ def crafting(cat, books, info, cfg):
             row.update(cost=round(cost), verdict="Skip", why="Nobody is selling this right now, and disenchanting it doesn't pay."); out.append(row); continue
         row.update(cost=round(cost), sell=round(each), income=round(income), profit=round(profit),
                    margin=round(profit / cost * 100, 1) if cost else None, vs_raw=round(income - raw - bought))
-        if not worth(profit):
+        if only:
+            row.update(verdict="Skip", why="Uncommon gear is only worth making to disenchant, and that doesn't pay right now.")
+        elif not worth(profit):
             row.update(verdict="Skip", why="Too little or no profit after fees." if profit > 0 else "The ingredients cost more than you would get back.")
         elif (better := next((x["id"] for x in parts if x["how"] == "craft" and info.get(x["id"], {}).get("signal") in SELLING
                               and (info[x["id"]]["min"] or 0) * x["n"] * cut - x["cost"] > profit), None)):

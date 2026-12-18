@@ -1,12 +1,12 @@
-import io, json, os, sys, tempfile, unittest, urllib.error
+import calendar, io, json, os, re, sys, tempfile, time, unittest, urllib.error, zipfile
 from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import collect
-from tracker import analysis, blizzard, catalog, movement, strategies
+from tracker import addon, analysis, blizzard, catalog, movement, strategies
 from tracker.store import Store
 
 H = 3600
-CFG = {**collect.config(), "starter_history": False, "min_chance_profit_copper": 0}
+CFG = {**collect.config(), "starter_history": False, "min_chance_profit_copper": 0, "min_sales_per_day_cheap": 5, "min_sales_per_day": 5}
 many = lambda start, n, price, left="VERY_LONG", item=1, qty=1: {str(start + k): [item, price, qty, left] for k in range(n)}
 
 
@@ -429,19 +429,72 @@ class Fetching(unittest.TestCase):
 
     def test_half_failed_read_raises(self):
         b = blizzard.Blizzard.__new__(blizzard.Blizzard)
-        def get(path, allow_404=False):
+        def get(path, allow_404=False, since=0):
             if path.endswith("commodities"): raise blizzard.ApiError(503, "x")
             return {"auctions": [{"id": 1}]}, {}
         b.get = get
         with self.assertRaises(blizzard.ApiError): b.snapshot(1, 113)
 
 
+class Timing(unittest.TestCase):
+    """New prices are fetched as soon as they're out, and go out before older history is loaded."""
+    T0 = 1797379200
+    def play(self, now, out, last=None):
+        """now: when the run starts. out: when Blizzard publishes. Returns (time found or None, seconds waited, reads)."""
+        t = [now]; api = mock.Mock(); last = self.T0 if last is None else last
+        api.snapshot.side_effect = lambda r, h, since: (out, [1]) if t[0] >= out > since else (since, None)
+        ts, raw = collect.newest(api, CFG, last, lambda s: t.__setitem__(0, t[0] + s), lambda: t[0])
+        return raw and ts, t[0] - now, api.snapshot.call_count
+
+    def test_waits_only_when_prices_are_due(self):
+        T = self.T0; due = T + 3600
+        self.assertEqual(self.play(due + 60, due), (due, 0, 1)); self.assertEqual(self.play(due - 120, due), (due, 180, 3)); self.assertEqual(self.play(due + 60, due + 300), (due + 300, 270, 4))
+        self.assertEqual(self.play(T + 1800, due), (None, 0, 1)); self.assertEqual(self.play(due + 4000, due + 9000), (None, 0, 1))                       # far from the time: one look
+        found, waited, _ = self.play(due, due + 9000); self.assertIsNone(found); self.assertLess(waited, 900)                                             # gives up
+        self.assertEqual(self.play(T, T + 50, last=0)[1], 0)                                                                                              # the very first run never waits
+
+    def test_asks_blizzard_only_for_something_newer(self):
+        b = blizzard.Blizzard.__new__(blizzard.Blizzard); b.region, b.token, asked = "eu", "t", []
+        def req(url, headers=None, **k): asked.append(headers.get("If-Modified-Since")); raise blizzard.ApiError(304, "same")
+        with mock.patch.object(blizzard, "request", req): self.assertEqual(b.snapshot(1, 113, self.T0), (self.T0, None))
+        self.assertEqual(asked, ["Wed, 16 Dec 2026 00:00:00 GMT"]); self.assertEqual(calendar.timegm(time.strptime(asked[0], "%a, %d %b %Y %H:%M:%S GMT")), self.T0)
+        same = lambda url, headers=None, **k: ({"auctions": [{"id": 1}]}, {"Last-Modified": asked[0]})                                                    # or it ignores the question
+        with mock.patch.object(blizzard, "request", same): self.assertEqual(b.snapshot(1, 113, self.T0), (self.T0, None)); self.assertEqual(b.snapshot(1, 113)[0], self.T0)
+
+
 class WholeRun(unittest.TestCase):
+    def test_upload_rebuilds_at_once_and_history_follows_the_prices(self):
+        snap = [dict(id=k, item={"id": 13468}, unit_price=400000, quantity=1, time_left="VERY_LONG") for k in range(15)]; T = 1797379200
+        fake = mock.Mock(); fake.snapshot.side_effect = lambda r, h, since=0: (_ for _ in ()).throw(blizzard.ApiError(503, "down")) if h == 116 else (T, snap) if T > since else (since, None)
+        seeds = []
+        def seeded(store, cat, cfg, began, *a): seeds.append(len(cat["items"])); began["done"] = began.get("done", []) + [len(seeds)]; began.setdefault("asked", {}); return began
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(collect, "Blizzard", return_value=fake), mock.patch.object(collect, "config", return_value=CFG), mock.patch.object(catalog, "fetch_live", side_effect=blizzard.ApiError(0, "offline")), \
+                mock.patch.dict(os.environ, BNET_CLIENT_ID="a", BNET_CLIENT_SECRET="b", HISTORY="later"), mock.patch.object(collect.seed, "run", seeded):
+            catalog.load.__defaults__ = (catalog.fetch_live, None); read = lambda f: open(os.path.join(d, f), "rb").read()
+            self.assertTrue(collect.main(d)); self.assertEqual(len(seeds), 1); self.assertEqual(read("data/release.txt"), str(T).encode())                 # the first dashboard has some history
+            self.assertTrue(collect.history(d)); self.assertEqual(len(seeds), 2); self.assertFalse(collect.main(d))                                         # nothing new
+            state, rec = read("data/state.json"), read("data/record.json"); os.remove(os.path.join(d, "addon", "MarketTrader.zip"))
+            with mock.patch.object(collect, "edition", return_value="9.9.9"):
+                self.assertTrue(collect.main(d)); self.assertFalse(collect.main(d))                                                                         # rebuilt once, without new prices
+            self.assertEqual((read("data/state.json"), read("data/record.json"), len(seeds)), (state, rec, 2)); self.assertTrue(os.path.exists(os.path.join(d, "addon", "MarketTrader.zip")))
+            self.assertEqual(len(Store(os.path.join(d, "data")).items[13468]["h"]), 1)
+
+    def test_windows_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            addon.build(os.path.join(collect.ROOT, "addon", addon.NAME), d, __import__("tests.test_addon", fromlist=["x"]).SUMMARY, "https://x.github.io/y/")
+            z = zipfile.ZipFile(os.path.join(d, "MarketTrader.zip")); text = {n.split("/")[1]: z.read(n).decode() for n in z.namelist() if n.endswith((".bat", ".vbs", ".txt"))}
+            self.assertEqual(sorted(text), ["Automatic updates.bat", "Update prices.bat", "Update quietly.vbs", "stamp.txt"])
+            with open(os.path.join(d, "stamp.txt"), "rb") as f: self.assertEqual(f.read(), text["stamp.txt"].encode())                                      # compared byte for byte by Windows
+            for n in ("Automatic updates.bat", "Update prices.bat"):
+                t = text[n]; self.assertEqual(t.count("\n"), t.count("\r\n")); self.assertTrue(t.isascii()); self.assertEqual(set(re.findall(r"goto (\w+)", t)), set(re.findall(r"(?m)^:(\w+)", t))); self.assertNotIn("{", t)
+                self.assertTrue(all(addon.TASK in l for l in t.split("\r\n") if "schtasks.exe" in l))
+            self.assertIn("https://x.github.io/y/addon/stamp.txt", text["Update prices.bat"])
+
     def test_three_hours_end_to_end(self):
         snap = lambda q: [dict(id=k, item={"id": 13468}, unit_price=400000, quantity=1, time_left="VERY_LONG") for k in range(q)]
         feed = iter([(1797379200, snap(15)), (1797379200, snap(15)), (1797379200 + H, snap(3))])
         fake = mock.Mock()
-        def snapshot(rules, house):
+        def snapshot(rules, house, since=0):
             if house == 116: raise blizzard.ApiError(503, "down")        # the comparison house failing must not matter
             return next(feed)
         fake.snapshot.side_effect = snapshot
@@ -561,6 +614,58 @@ class Timed(unittest.TestCase):
         rec = {}; flat = self.rows(lambda k: 700); timed.score(rec, [call], {1: [r for r in flat if r[0] <= t0]}, t0, self.CAT, CFG)
         out = timed.score(rec, [], {1: flat}, self.NOW, self.CAT, CFG); self.assertEqual((out[1]["sold"], out[1]["won"]), (0, 0)); self.assertLess(out[1]["ret"], -15)
         rec["timed"]["done"][0]["ts"] -= 40 * 86400; timed.score(rec, [], {}, self.NOW, self.CAT, CFG); self.assertEqual(rec["timed"]["done"], [])
+
+
+class Sales(unittest.TestCase):
+    def test_how_many_must_sell_depends_on_price(self):
+        from tracker.strategies import sells_enough
+        cfg = collect.config(); ok = lambda price, n: sells_enough(price, n, cfg)
+        self.assertEqual([ok(1999, 100), ok(1999, 101), ok(2000, 10), ok(2000, 9.9), ok(500000, 12)], [False, True, True, False, True])
+        info = dict(min=1000, typical=1500, low=1000, sold24=80, rate=80, sold_before=10, qty=200, signal="Moving", change24=0, change72=0, stock_hours=9, timing=None)
+        find = lambda cat={}, **d: [c["strat"] for c in strategies.find({"vendor": {}, "sells": {}, "recipes": [], **cat}, {1: {**info, **d}}, {1: [(1000, 50)]}, {1: []}, [], None, 1797379200, {**cfg, "min_chance_profit_copper": 0})]
+        self.assertEqual(find(), []); self.assertIn("deal", find(rate=101)); self.assertEqual(find(cat=dict(plain={1}), rate=101), [])
+
+
+class Workshop(unittest.TestCase):
+    """Two herbs at 1s make a potion that usually sells for 5s."""
+    NOW = 1797379200
+    def look(self, price=lambda k: 500, sold=lambda k: 40, herb=100, usual=None, plain=(), qty=1, **cfg):
+        from tracker import timed, workshop
+        row = lambda p, s: lambda k: [self.NOW - k * H, p(k), p(k), p(k), 900, 9, s(k), 5, 0, 0]
+        rows = {1: [row(lambda k: herb, lambda k: 400)(k) for k in range(28 * 24, -1, -1)], 2: [row(price, sold)(k) for k in range(28 * 24, -1, -1)]}
+        info = {i: analysis.describe(r, self.NOW) for i, r in rows.items()}
+        if usual: info[2]["typical"] = usual
+        cat = dict(vendor={}, sells={}, plain=plain, recipes=[dict(product=2, qty=qty, reagents=[[1, 2]], transmute=False, prof="alchemy")])
+        return workshop.find(cat, info, {1: [(herb, 10 ** 6)], 2: [(price(0), 900)]}, timed.ready(rows, self.NOW), {**CFG, **cfg})
+
+    def test_list_now_when_the_price_is_normal_and_sells_daily(self):
+        c, = self.look(); self.assertEqual((c["when"], c["days"], c["cost"], c["sell"], c["hit"]), ("now", 1, 200, 499, 100)); self.assertIn("List it now: it is around its usual price", c["why"])
+        self.assertEqual(c["profit"], round((499 * .95 - 200) * c["units"])); self.assertLessEqual(c["units"], 960 * .05)
+
+    def test_cheap_to_make_is_no_reason_to_sell(self):
+        # It has fallen from 5s to 4s and never came back, so there is profit on paper (cost 2 copper) but no good moment to sell.
+        self.assertEqual(self.look(price=lambda k: 400 if k < 60 else 500, herb=1), [])
+
+    def test_make_now_but_hold(self):
+        dip = lambda k: 350 if k % 96 < 30 else 500                                              # every four days it dips for a bit over a day
+        c, = self.look(price=dip); self.assertEqual((c["when"], c["days"], c["sell"]), ("hold", 3, 499)); self.assertIn("hold it", c["why"]); self.assertIn("30% under its usual price", c["why"]); self.assertIn("within 3 days", c["why"])
+
+    def test_left_out(self):
+        self.assertEqual(self.look(herb=300), [])                                                # costs more than it sells for
+        self.assertEqual(self.look(sold=lambda k: 0), []); self.assertEqual(self.look(sold=lambda k: 1 if k % 24 == 0 else 0), [])      # hardly ever sells
+        self.assertEqual(self.look(plain={2}), [])                                               # uncommon gear is for disenchanting
+
+    def test_waiting_advice_for_anything_you_hold(self):
+        from tracker import timed
+        rows = lambda p: [[self.NOW - k * H, p(k), p(k), p(k), 900, 9, 40, 5, 0, 0] for k in range(28 * 24, -1, -1)]
+        self.assertEqual(timed.better_later(timed.Past(rows(lambda k: 350 if k % 96 < 30 else 500), self.NOW), 350), (499, 3, 100))
+        self.assertIsNone(timed.better_later(timed.Past(rows(lambda k: 500), self.NOW), 500))
+
+    def test_uncommon_gear_is_never_bought_to_resell(self):
+        from tracker import timed
+        cat = dict(facts={"5": [2, 40, 4], "6": [3, 40, 4], "7": [2, 40, 0], "8": [1, 40, 2]}); self.assertEqual(catalog.plain_gear(cat), {5, 8})
+        rows = {1: [[self.NOW - k * H, 800 if k % 24 < 6 else 1200, 1, 1, 500, 9, 40, 5, 0, 0] for k in range(28 * 24, -1, -1)]}; look = lambda **c: timed.find({"vendor": {}, "sells": {}, **c.pop("cat", {})}, {1: {}}, {1: [(800, 1000)]}, timed.ready(rows, self.NOW), self.NOW, {**CFG, **c})
+        self.assertTrue(look()); self.assertEqual(look(cat=dict(plain={1})), []); self.assertEqual(look(min_sales_per_day_cheap=1000), [])      # nor anything that sells too slowly
 
 
 if __name__ == "__main__": unittest.main()
