@@ -55,8 +55,8 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=
     cheap = {i: c for i in used if i in histories for c in [analysis.cheap_times(histories[i], now, cfg["timezone"])] if c}
     supply = {i: e["ts"] for e in sorted((told or {}).get("entries", []), key=lambda e: e["ts"]) if e.get("way") == "more" and now - e["ts"] <= news.ADVICE for i in e["ids"]}
     crafts = analysis.crafting(cat, books, info, cfg)
-    chances = [c for c in strategies.find(cat, info, books, histories, crafts, other, now, cfg) if not (c["strat"] in ("deal", "trend", "timing", "gap") and c["id"] in stop)
-               and not (c["strat"] in ("deal", "trend", "timing", "gap", "route") and strategies.net(c["sell"], c["id"], cat, cfg) <= cat.get("sells", {}).get(c["id"], 0))]   # a vendor pays more
+    chances = [c for c in strategies.find(cat, info, books, histories, crafts, other, now, cfg, hours) if not (c["strat"] in ("deal", "trend", "timing", "gap", "cycle") and c["id"] in stop)
+               and not (c["strat"] in ("deal", "trend", "timing", "gap", "route", "cycle") and strategies.net(c["sell"], c["id"], cat, cfg) <= cat.get("sells", {}).get(c["id"], 0))]   # a vendor pays more
     full = {i: h for i, h in full.items() if h}
     score = strategies.score(record, chances, full, now, cat, cfg)
     pasts = timed.ready(histories, now)

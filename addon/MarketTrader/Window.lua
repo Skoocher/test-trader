@@ -39,6 +39,60 @@ local function fonts()
     end
 end
 
+-- The window theme follows the logged-in character's class colour. Button faces and the title bar are dark shades of it,
+-- so white text stays easy to read; without a class colour it keeps the original green.
+local CLASS = { WARRIOR = { .78, .61, .43 }, PALADIN = { .96, .55, .73 }, HUNTER = { .67, .83, .45 }, ROGUE = { 1, .96, .41 }, PRIEST = { 1, 1, 1 },
+    SHAMAN = { 0, .44, .87 }, MAGE = { .25, .78, .92 }, WARLOCK = { .53, .53, .93 }, DRUID = { 1, .49, .04 }, DEATHKNIGHT = { .77, .12, .23 } }
+local accent
+local function classColour()
+    local file = UnitClass and select(2, UnitClass("player"))
+    if not file then return end
+    local c = C_ClassColor and C_ClassColor.GetClassColor and C_ClassColor.GetClassColor(file)
+    if c and c.r then return { c.r, c.g, c.b } end
+    c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[file]
+    if c and c.r then return { c.r, c.g, c.b } end
+    return CLASS[file]
+end
+function ns.Accent()
+    if accent == nil then accent = classColour() or false end
+    return accent or nil
+end
+-- r, g, b, a for each part of the theme.
+function ns.Face()                                                        -- a chosen button
+    local c = ns.Accent()
+    if not c then return .16, .40, .31, .95 end
+    return c[1] * .42, c[2] * .42, c[3] * .42, .95
+end
+function ns.Bar()
+    local c = ns.Accent()
+    if not c then return .12, .13, .15, 1 end
+    return .09 + c[1] * .12, .09 + c[2] * .12, .09 + c[3] * .12, 1
+end
+function ns.Edge()
+    local c = ns.Accent()
+    if not c then return .35, .36, .39, 1 end
+    return .2 + c[1] * .4, .2 + c[2] * .4, .2 + c[3] * .4, 1
+end
+function ns.Thumb()
+    local c = ns.Accent()
+    if not c then return .56, .82, .68, .8 end
+    return .25 + c[1] * .6, .25 + c[2] * .6, .25 + c[3] * .6, .8
+end
+-- On login: the character may differ from the one the windows were made for.
+function ns.ApplyTheme()
+    accent = nil
+    for _, w in pairs(W) do
+        local f = w.frame
+        if f then
+            f.bar:SetColorTexture(ns.Bar())
+            for _, e in ipairs(f.edge) do e:SetColorTexture(ns.Edge()) end
+            if f.fresh then f.fresh.face:SetColorTexture(ns.Face()) end
+        end
+    end
+    for _, t in ipairs(ns.thumbs or {}) do t:SetColorTexture(ns.Thumb()) end
+    if ns.Refresh then pcall(ns.Refresh) end
+end
+
 local function fill(f, layer, r, g, b, a)
     local t = f:CreateTexture(nil, layer)
     t:SetColorTexture(r, g, b, a or 1)
@@ -139,11 +193,11 @@ function ns.Window(key, name, layout)
     f:SetScript("OnDragStop", function() dropped(w) end)
     f:SetScript("OnHide", function() dropped(w); sized(w); ns.CloseMenu() end)
     UISpecialFrames[#UISpecialFrames + 1] = name                                    -- Escape closes it
-    f.back, f.bar = fill(f, "BACKGROUND", .055, .06, .07), fill(f, "BORDER", .12, .13, .15)
+    f.back, f.bar = fill(f, "BACKGROUND", .055, .06, .07), fill(f, "BORDER", ns.Bar())
     f.back:SetAllPoints(); f.bar:SetPoint("TOPLEFT"); f.bar:SetPoint("TOPRIGHT")
     f.edge = {}
     for i, p in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
-        local e = fill(f, "ARTWORK", .35, .36, .39)
+        local e = fill(f, "ARTWORK", ns.Edge())
         e:SetPoint(p[1]); e:SetPoint(p[2]); if i < 3 then e:SetHeight(1) else e:SetWidth(1) end
         f.edge[i] = e
     end
@@ -151,7 +205,7 @@ function ns.Window(key, name, layout)
     f.close = ns.Button(f, "x", function() ns.Close(key) end)
     f.fold = ns.Button(f, "-", function() ns.Collapse(key) end)
     f.scan = ns.Button(f, "Scan", function() ns.Scan() end)
-    f.fresh = ns.Button(f, "New prices", function() ns.LoadPrices() end); f.fresh.face:SetColorTexture(.16, .40, .31, .95); f.fresh:Hide()
+    f.fresh = ns.Button(f, "New prices", function() ns.LoadPrices() end); f.fresh.face:SetColorTexture(ns.Face()); f.fresh:Hide()
     f.fresh:SetScript("OnEnter", ns.NewPricesTip); f.fresh:SetScript("OnLeave", function() GameTooltip:Hide() end)
     f.grip = CreateFrame("Button", nil, f); f.grip:SetSize(16, 16); f.grip:SetFrameLevel(f:GetFrameLevel() + 20)
     f.grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
@@ -222,7 +276,7 @@ function ns.Menu(anchor, options, current, pick)
         local b = menu.rows[i]
         if not b then b = ns.Button(menu.box, "", function(x) menu:Hide(); menu.pick(x.value) end); menu.rows[i] = b end
         b.value = o[2]; b:SetText(o[1]); b:ClearAllPoints(); b:SetPoint("TOPLEFT", 3, -3 - (i - 1) * 22 * t); b:SetSize(170 * t - 6, 21 * t)
-        if o[2] == current then b.face:SetColorTexture(.16, .40, .31, .95) else b.face:SetColorTexture(.16, .17, .19, .95) end
+        if o[2] == current then b.face:SetColorTexture(ns.Face()) else b.face:SetColorTexture(.16, .17, .19, .95) end
         b:Show()
     end
     for i = #options + 1, #menu.rows do menu.rows[i]:Hide() end

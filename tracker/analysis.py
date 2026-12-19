@@ -78,12 +78,14 @@ def human(h):
 
 
 def best_hours(rows, now, tz):
-    """Cheapest and dearest hour of the day, comparing each hour with that same day's middle price."""
-    days = defaultdict(list)
+    """Cheapest and dearest hour of the day, comparing each hour with that same day's middle price. Also how often that held
+    (days the dear hour beat the cheap one by at least half the usual swing) and the 3 hours with the most sales."""
+    days, sold = defaultdict(list), defaultdict(float)
     for r in recent(rows, now, 30 * DAY):
         if r[QTY]:
             date, _, hour = local(r[T], tz)
             days[date].append((hour, r[LOW]))
+            sold[hour] += r[SOLD] or 0
     days = {d: v for d, v in days.items() if len(v) >= 18}
     if len(days) < PATTERN_DAYS:
         return dict(days=len(days))
@@ -96,8 +98,23 @@ def best_hours(rows, now, tz):
     if len(mid) < 24: return dict(days=len(days))
     avg = {h: (mid[(h - 1) % 24] + 2 * mid[h] + mid[(h + 1) % 24]) / 4 for h in range(24)}
     buy, sell = min(avg, key=avg.get), max(avg, key=avg.get)
+    # A high asking price at an hour when little sells only means the cheap ones ran out: the dear hour must be one when it sells.
+    total = sum(sold.values())
+    if total >= 20:
+        busy = [h for h in range(24) if sold[h] >= .8 * total / 24]
+        if busy: sell = max(busy, key=avg.get)
     out = dict(days=len(days), swing=round((avg[sell] / avg[buy] - 1) * 100, 1), shape=avg)
-    if out["swing"] >= 3: out.update(buy=buy, sell=sell, curve=[round(avg.get(h, 1) * 1000) for h in range(24)])
+    if out["swing"] >= 3:
+        out.update(buy=buy, sell=sell, curve=[round(avg.get(h, 1) * 1000) for h in range(24)])
+        need, seen, won = 1 + out["swing"] / 200, 0, 0
+        for v in days.values():
+            at = dict(v)
+            if buy in at and sell in at and at[buy]:
+                seen += 1; won += at[sell] / at[buy] >= need
+        out.update(held=round(100 * won / seen) if seen >= PATTERN_DAYS / 2 else 0)
+    if total >= 20:                                               # when most of it sells: the best 3 hours in a row
+        peak = max(range(24), key=lambda h: sold[h] + sold[(h + 1) % 24] + sold[(h + 2) % 24])
+        out.update(peak=peak, peak_share=round(100 * (sold[peak] + sold[(peak + 1) % 24] + sold[(peak + 2) % 24]) / total))
     return out
 
 

@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.19.0.
+For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.20.0.
 
 You get two things:
 
@@ -130,8 +130,8 @@ Do this on your gaming PC, after the first green tick.
 1. When **New prices** appears at the top of the window, press it to load them. Do this before you open the auction house, because the screen reloads.
 2. Open the auction house. The Sell panel opens beside it.
 3. Click **Scan** at the top of the window to get live prices. It takes about 10 to 30 seconds.
-4. Click an item, check it, click **Post**.
-5. Open **Daily**, **3 days** or **Weekly** in `/mkt` for what to buy and resell in that time, **Chances** for other trades and crafts, and **Auctions** for what has been undercut.
+4. Untick anything you want to keep, then click **Post** once for each ticked item.
+5. Open **Trades** in `/mkt` for what to buy and resell, filtered to how long you'll hold and when you play, and **Auctions** for what has been undercut.
 6. Going to the bank? Open **Bank** first and choose what to take out. It moves to your bags when you open the bank.
 7. Want to craft for profit? Open **Crafting**, set how many and press **Add**. **My list** then gives each character its next step. For anything else you want to make, use **Shopping**.
 8. Empty your mail with this addon on, so your sales and purchases are recorded.
@@ -172,7 +172,7 @@ With automatic updates off, **New prices** still appears. Run **Update prices.ba
 | `/mkt tip` | After hovering a herb or vein: what its tooltip said and why it showed a price or not |
 | `/mkt mail` | Open the Mail panel |
 | `/mkt shop` | Open the shopping list |
-| `/mkt daily`, `/mkt 3 days`, `/mkt weekly` | Open the trades for that time |
+| `/mkt daily`, `/mkt 3 days`, `/mkt weekly` | Open **Trades** filtered to that holding time |
 | `/mkt bank` | Choose what to take out of the bank |
 | `/mkt stock` | Open the list of who holds what |
 | `/mkt settings` | Change size, text, opacity and more |
@@ -204,18 +204,36 @@ It doesn't update how fast things sell, usual prices or best hours. Those come f
 
 Your scan is used until you load a newer price file with **Update prices.bat**. Click **Stop** to cancel. If you search for something while it runs, it stops and changes nothing. You can scan once a minute. A chime plays when it finishes; you can turn that off in Settings. It won't scan at a neutral auction house, because those prices would mix with your own.
 
-## Daily, 3 days and Weekly
+## Trades
 
-These tabs are in the game and on the dashboard. Each one lists things to buy now that should sell within that time. How many must sell depends on the price:
+One **Trades** page holds every trade: buy now and sell within a day, 3 days or a week, plus every other kind (deals, vendor flips, crafts, disenchanting, day-of-week, daily cycle, rising prices and price gaps). The dashboard still splits them into Daily, 3 days and Weekly.
 
-- **Under 20s**: more than 100 a day, across the whole auction house.
-- **20s or more**: at least 10 a day.
+**Filters** along the top:
+- **Kind**: every kind, one strategy, or one profession's crafts. **Buy and hold** means the day / 3 days / week trades.
+- **How long**: within a day, 3 days or a week.
+- **Chance**: 60%, 70% or 80% or better. Where there is no measured chance, low risk counts as 80% and medium as 65%.
+- **Recipes**: the ones you know, can learn, or all.
+- **Fits my playtimes**: only trades you can buy and list while you're on (see **My playtimes** below).
+- Price, profit each and profit in all, as before. **Clear** resets them all.
 
-Uncommon (green) or lower gear is never listed here. It is only ever suggested for disenchanting.
+It's sorted by profit a day, so a quick small trade can beat a slow big one. The sort menu has the other orders.
 
-For every item it looks back over the last four weeks at each hour when the price was about as low as it is now. It then counts how often enough of them sold at the asking price in time. Something is only listed if that happened often, on at least three different days. Odds that rest on little evidence are marked down first.
+**Hover over a line for when to do it**, in three steps:
+1. **Buy**: now, when you're next on, or for a daily-cycle trade, at the hour it's usually cheapest. If that hour is outside your playtimes, the cheapest hour you're on, as long as it still pays.
+2. **List**: straight after, for how long, and when the listing ends. It picks 8 or 24 hours so the listing covers the busy selling hours, ending while you're on if it can.
+3. **Sells**: the 3 hours with the most sales, their share of the day's sales, and how often the dear hour beat the cheap one.
 
-Each suggestion is one line of a table. Hover over a line for the explanation, and click a column heading to sort by it. In a narrow window, **Sell by** and **Profit each** are hidden first.
+Lines marked **overnight** are buy today, sell tomorrow trades. The note at the top counts them. Trades with no reliable daily pattern just say buy now and sells at any time.
+
+**Daily cycle** is a new kind. The tracker looks for goods that are cheaper at one hour and dearer at another on at least 70% of days, by 8% or more after the cut. The dear hour must be one when it actually sells: a high asking price at a quiet hour only means the cheap ones ran out. Gains over 60% are left out as thin markets. The day-of-week check now compares each day with the days around it, so a falling price isn't mistaken for a weekly pattern.
+
+## My playtimes
+
+In **Settings**, type the hours you usually play for each day, like `19-23`, `18:30-01:00` (past midnight is fine) or `off`. Leave them all empty to plan as if you're always on.
+
+The playtimes button on **Trades** changes it on the fly: **On until 23:00 / 01:00 / 03:00 tonight**, **Off tomorrow**, or **Back to my usual week**. Those changes are temporary, and your usual week stays.
+
+Playtimes decide the buy time in the tooltips, which listing length is chosen, and what **Fits my playtimes** keeps.
 
 **Every table in the addon** works the same way:
 - **Resize a column** by dragging the right edge of its heading. Each table remembers its widths, and **Reset to defaults** in Settings puts them back.
@@ -231,8 +249,9 @@ Each suggestion is one line of a table. Hover over a line for the explanation, a
 | **Profit each** | After the 5% cut and the deposits you can expect to lose |
 | **How many** | A box you can type in. It starts at what one seller can expect to sell in that time: at most 5% of all sales, and about 50g. |
 | **Total profit** | For the number in the box. Hover to see the total cost. |
-| **Chance** | How often it sold in time from a price this low |
-| **Sell by** | The date to have sold it by |
+| **Kind** | Within a day, 3 days, a week, or the kind of trade |
+| **A day** | Total profit divided by the days you hold it |
+| **Chance** | How often it sold in time from a price this low (for a daily cycle, how often the pattern held), or the risk where nothing was measured |
 | **Falling** | The price has dropped over the last three days. More risk. |
 
 **How many.** Type any number and the line is worked out again:
@@ -240,21 +259,21 @@ Each suggestion is one line of a table. Hover over a line for the explanation, a
 - **Cost** climbs through the listings, cheapest first, so the average price goes up as you buy more.
 - **Expected sale.** Only as many as usually sell in time count at the selling price. Any more count at today's price, and the line says how many may not sell in time.
 - **Your gold.** It is capped at your gold less 2g: this character's in game, and all your characters' together on the dashboard. If you type more, it says how many your gold buys.
-- Clear the box to go back to the suggestion. The same box is on **Chances** and **Crafting**.
+- Clear the box to go back to the suggestion. The same box is on **Crafting**.
 
 The dashboard also shows where most sales happened in the last two weeks when you hover over a line.
 
-**Filters.** Set the lowest and highest price of one, the least profit each and the least profit in all. Type prices like `50s` or `2g`. They apply to all three tabs.
+**Price filters.** Type prices like `50s` or `2g`.
 
 **How likely is it?** In a replay of 17 days up to 17 December 2026, without looking ahead:
 
-| Tab | Sold in time | Made a profit | Return on gold spent |
+| Holding time | Sold in time | Made a profit | Return on gold spent |
 |---|---|---|---|
 | Daily | 39 of 70 | 51 of 70 | 5% |
 | 3 days | 270 of 354 | 288 of 354 | 7% |
 | Weekly | 173 of 191 | 179 of 191 | 9% |
 
-The history doesn't say how many were for sale at each price, so those figures are partly a guess, and the weekly ones cover little more than a week of starting points. The tracker now follows every call as practice. Once 20 have finished, each tab shows its own results instead. New items need 10 days of history before they can appear.
+The history doesn't say how many were for sale at each price, so those figures are partly a guess, and the weekly ones cover little more than a week of starting points. The tracker now follows every call as practice. Once 20 have finished, the tooltips show those results instead. New items need 10 days of history before they can appear.
 
 ## The Crafting tab
 
@@ -327,6 +346,7 @@ Open **Kits** (or `/mkt kits`). Choose a class and spec, a tier and the raid. Ra
 
 **What goes in a kit.** The lists come from four WoW Forever guides: RankedBoost's class pages, ConquestCapped's raid consumables guide, Icy Veins and Warcraft Tavern. They're in `Kits.lua` in the addon folder, with the sources, so you can change them. Where the guides disagree, both items are offered.
 - **The raid decides the flask.** In Hyjal Summit, the Barrow Deeps and on Mount Hyjal, melee, hunters and tanks use a Natural flask: their 2% only works there. Aggression is used for crit when you're hit capped, Accuracy if you're short of hit, Swiftness for haste, and Precision for tanks. Casters and healers keep their usual flask. In Onyxia's Lair it's Flask of the Titans, Supreme Power or Distilled Wisdom, with Chromatic Resistance as an option.
+- **Compared on what you'd really pay.** Options are compared on what the amount you need costs from the listings, not just the cheapest one. When two are within 5%, the one that sells more is picked.
 - **Elixir pairs:** for Strength users the cheaper pair per hour is used, Mongoose with Giants or Grizzly with Greater Agility. Only one 2% crit counts, so drinking Mongoose and Grizzly together wastes one. The tooltip shows the other pair's cost.
 - **Food:** the guides' food, or the cheapest per hour among foods for the same stat. The tooltip lists every option with its price; **Switch** picks the next. Teas are offered to healers and casters only.
 - **Also covered:** an alcohol slot (Stamina; on for tanks, off for others), Thistle Tea for rogues and ferals (it shares the runes' cooldown, not the potions'), and Mighty Rage Potion for warriors and druids only. In Cat Form only its +60 Strength counts.
@@ -431,7 +451,7 @@ Every hour the tracker reads Blizzard's hotfix posts for WoW Forever on the foru
 
 **What it does**
 - **The News page** on the dashboard lists each change, the goods it affects, Blizzard's post, and how the prices have moved since. It also has an events calendar: weekly reset, raids and the Darkmoon Faire.
-- **Paused goods.** For 7 days after a change, those goods and the goods made from them get no new Daily, 3 days, Weekly or Chances suggestions, because their old price history no longer applies. The trade tabs say how many are paused.
+- **Paused goods.** For 7 days after a change, those goods and the goods made from them get no new suggestions on **Trades**, because their old price history no longer applies. The trade tabs say how many are paused.
 - **In game**, chat tells you about each big change once, at login.
 
 It looks for keywords, so it can be wrong or miss things. Check the post if a change looks odd. Turn it off with `"blizzard_news": false` in `config.json`.
@@ -454,7 +474,7 @@ Since 1.15.0 the minimap dots work in the WoW Forever client, which writes that 
 | **Cultivate it first** | Tauren only, when Cultivation is ready: what the copy adds, and the total for both if you have the skill. Otherwise it shows the minutes left, or the level you need. |
 | **Needs Herbalism 270** | Your skill is too low to gather this one |
 
-- **Price**: the lower of today's price and the usual one. Things that hardly sell count at what a vendor pays.
+- **Price**: the lower of the newest price and the usual one. Newest means a live check from the last 15 minutes, then your scan, then the hourly file. The tooltip shows the main find's price now and usually, how old the price is, and **/reload** when newer prices are waiting. Things that hardly sell count at what a vendor pays.
 - **Beasts** only show this on characters with Skinning. It is the skin alone, not the loot.
 - **It learns from you.** Every gather with the addon on is counted, and after about 30 of one kind your own results count for half. Your talent is allowed for, so it isn't counted twice.
 - **Zul'Gurub** herbs are worked out separately, because only those give Bloodvine.
@@ -495,9 +515,10 @@ It can only show a bank you have opened with the addon on.
 
 The panel opens beside the auction house by itself. You can also type `/mkt sell`. To open it by hand instead, untick **Open the Sell panel with the auction house** in Settings.
 
-1. It lists what is in your bags, with the things to list now at the top. Below them come goods that are good to sell now but sit elsewhere: this character's mailbox, then your other characters' bags, banks and mailboxes, most profitable first. Those say what to do (log on to Name and send it to your trading character, take it out of the bank first, and so on) and how old that information is. Only this character's bags can be posted from. **Goods of** at the top shows one character.
-2. **It fills itself in.** When you arrive at the auction house, the first thing ready to list is prepared: the live price, the batch and the listing length. After each post, the next one is prepared. Click any other item to prepare that instead. Nothing is listed yet.
-3. Change anything you like, then click **Post**. One click makes one listing.
+1. **A tick list.** One short line per item. Everything good to list now starts ticked. Untick anything you want to keep: it stays unticked until you log out or `/reload`, and the addon won't suggest taking it from the bank or the post, or tell you to list more of it. **N skipped: bring back** ticks them all again. The top says how many are ticked and what they'd bring in after the cut. Hover over a line for the advice, how long a listing would run, and when it usually sells.
+2. It lists what is in your bags, with the things to list now at the top. Below them come goods that are good to sell now but sit elsewhere: this character's mailbox, then your other characters' bags, banks and mailboxes, most profitable first. Those say what to do (log on to Name and send it to your trading character, take it out of the bank first, and so on) and how old that information is. Only this character's bags can be posted from. **Goods of** at the top shows one character.
+3. **It fills itself in.** When you arrive at the auction house, the first ticked item is prepared: the live price, the batch and the listing length. After each post, the next one is prepared. Click any other item to prepare that instead. Nothing is listed yet.
+4. Change anything you like, then click **Post**. One click makes one listing, and the next ticked item is prepared. If nothing is prepared, the button says **Start (N ticked)** and lines up the first one.
 
 What the labels mean:
 - **List now**: the price is around or above its usual level, and no better hour is coming up soon.
@@ -567,6 +588,7 @@ Open **Shopping** in `/mkt`.
 - **Scroll**: long lists scroll with the mouse wheel, three rows at a time, or by dragging the bar on their right. The line at the bottom says which rows you're seeing.
 - **Collapse**: press **-** to shrink a window to a small tab at the edge. Click the tab to open it again, or drag it up, down or to the other side. The number on **MT** is how many auctions are undercut; on **Sell** it is how many goods are good to list now. A collapsed window stays collapsed next time you play.
 - **Close**: press **x** or Escape.
+- **Colours**: title bars, borders, scroll bars and the chosen buttons take the logged-in character's class colour, darkened so the text stays easy to read.
 
 Open **Settings** in `/mkt`, or type `/mkt settings`, to change:
 - the size of each window, and the text size
@@ -607,9 +629,9 @@ The **Craft** page covers all nine crafts: alchemy, blacksmithing, leatherworkin
 - **Recipes**: I know it, I can learn it now, I need more skill, or not checked yet
 - **Where it comes from**: a trainer, vendor, drop, quest, reputation, or on the auction house now
 
-If the recipe itself is for sale on the auction house, it shows the price and how many crafts would pay it back. In game, use the second drop-down on **Chances**: **Recipes I know**, **Recipes I can learn** or **Every recipe**.
+If the recipe itself is for sale on the auction house, it shows the price and how many crafts would pay it back. In game, use the recipes drop-down on **Trades**: **Recipes I know**, **Recipes I can learn** or **Every recipe**.
 
-Once a profession window has been read, Trade, Plan, Home and Chances leave out recipes nobody knows. Before that, sources come from Forever's recipe list and Classic, so some new Forever recipes say the source isn't known. Enchants put straight onto gear aren't included, because they can't be sold.
+Once a profession window has been read, Trade, Plan, Home and Trades leave out recipes nobody knows. Before that, sources come from Forever's recipe list and Classic, so some new Forever recipes say the source isn't known. Enchants put straight onto gear aren't included, because they can't be sold.
 
 Crafts that don't pay are hidden until you press **Show**. Anything with a long cooldown, such as Mooncloth, is marked and limited to one.
 

@@ -419,6 +419,7 @@ function on.ADDON_LOADED(name)
     end
 end
 function on.PLAYER_LOGIN()
+    if ns.ApplyTheme then pcall(ns.ApplyTheme) end
     char = clean(UnitName("player"))
     ns.char, ns.loginAt, ns.toldAway = char, now(), nil
     ns.PlaceIcon(); pcall(ns.GatherSince); C_Timer.After(1, function() pcall(ns.AfterReload) end)

@@ -137,6 +137,21 @@ class Addon(unittest.TestCase):
     def prepare(self): self.lua.execute("NS.Prepare(NS.SellList()[1]); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227)")
     def posts(self): return list(self.lua.eval("POSTS").values())
 
+    # Ticks in the Sell panel: everything good to sell starts ticked; untick to keep it for the session; Post walks the ticked ones.
+    def test_sell_ticks_and_session_skip(self):
+        self.silk()
+        self.lua.execute("""NS.sale = nil; SlashCmdList.MARKETTRADER('sell'); V = MarketTraderSideFrame; R = V.rows[1]""")
+        self.assertTrue(self.lua.eval("NS.SellList()[1].ticked")); self.assertTrue(self.lua.eval("R.tick:IsShown() and R.tick:GetChecked()"))
+        self.assertIn("1 ticked", self.lua.eval("PLAIN(V.top.text)")); self.assertIn("after the cut", self.lua.eval("V.top.text")); self.assertEqual(self.lua.eval("V.post.text"), "Start (1 ticked)")
+        self.lua.execute("V.post.scripts.OnClick(); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227)"); self.assertEqual(self.lua.eval("NS.sale.id"), 14227); self.assertEqual(self.lua.eval("NS.sale.stage"), "ready")
+        self.lua.execute("R.tick:SetChecked(false); R.tick.scripts.OnClick()")
+        self.assertEqual(self.lua.eval("NS.sale.stage"), "idle"); self.assertIn("skipped until you log out", self.lua.eval("NS.sale.note"))
+        self.assertTrue(self.lua.eval("NS.SellList()[1].skipped")); self.assertIsNone(self.lua.eval("NS.SellList()[1].ticked")); self.assertEqual(self.lua.eval("PLAIN(R.deal.text)"), "skipped")
+        self.assertIn("Nothing ticked", self.lua.eval("V.top.text")); self.assertTrue(self.lua.eval("V.skipped:IsShown()")); self.assertEqual(self.lua.eval("V.skipped.text"), "1 skipped: bring back")
+        self.lua.execute("NS.sale = { stage = 'idle' }; NS.PrepareNext()"); self.assertEqual(self.lua.eval("NS.sale.stage"), "idle")            # not lined up again
+        self.lua.execute("SAID = {}; NS.reminded = nil; NS.Remind()"); self.assertEqual(self.lua.eval("#SAID"), 0)                               # no reminders for it
+        self.lua.execute("V.skipped.scripts.OnClick()"); self.assertTrue(self.lua.eval("NS.SellList()[1].ticked")); self.assertEqual(self.lua.eval("NS.sale.id"), 14227); self.assertFalse(self.lua.eval("V.skipped:IsShown()"))
+
     def test_lists_100_of_400_and_holds_the_rest(self):
         self.silk()
         r = self.lua.eval("NS.SellList()[1]")
@@ -241,7 +256,7 @@ class Addon(unittest.TestCase):
         self.lua.execute("MarketTraderDB.prof.Alt = { enchanting = 225 }"); self.assertEqual(self.lua.eval("shown()"), "9000,7000,6000")
         self.lua.execute("NS.Snapshot(); fire('PLAYER_LOGOUT')"); self.assertEqual(self.lua.eval("MarketTraderDB.hold.Tester:match('[^|]*$')"), "tailoring:300")
         self.lua.execute("MarketTraderDB.ui.mine = false"); self.assertEqual(self.lua.eval("shown()"), "9000,8000,7000,6000")
-        self.lua.execute("MarketTraderDB.ui.mine = true; SlashCmdList.MARKETTRADER(); click('All strategies'); click('Tailoring (2)')"); self.assertEqual(self.lua.eval("MarketTraderFrame.Chances.filter.text"), "Tailoring")
+        self.lua.execute("MarketTraderDB.ui.mine = true; SlashCmdList.MARKETTRADER(); MarketTraderFrame.Trades.kind.scripts.OnClick(); click('Tailoring (2)')"); self.assertEqual(self.lua.eval("MarketTraderFrame.Trades.kind.text"), "Tailoring")
 
     WINDOW = """function GetProfessions() return 1 end; function GetProfessionInfo() return 'Tailoring', 'i', 260, 300, 1, 1, 197 end
         LIST = { [501] = { 13463, true }, [502] = { 99, false, "|cFFFFD200Vendor:|r Nergal|n|cFFFFD200Zone:|r Un'Goro Crater|n|cFFFFD200Cost:|r 1|TInterface\\\\MoneyFrame\\\\UI-GoldIcon:0|t 60|TInterface\\\\MoneyFrame\\\\UI-SilverIcon:0|t" }, [503] = { 0, true } }
@@ -266,7 +281,7 @@ class Addon(unittest.TestCase):
         self.lua.execute(self.WINDOW + """; MONEY = 10 ^ 9; local function c(id, skill, from) return { 'craft', id, 1000, 1500, 20, 9000 + id, 'Tailoring: pays.', 'Medium', { [99] = 5 }, 0, 'tailoring', skill, from } end
             MarketTrader_Data.chances = { c(13463, 200, 'Trainer'), c(99, 250, 'Drop'), c(8925, 300, 'Trainer'), { 'deal', 13463, 1000, 1500, 20, 6000, 'w', 'Low' } }
             function shown() local t = {}; for _, c in ipairs(NS.Shown()) do t[#t + 1] = c[1] .. c[2] end table.sort(t); return table.concat(t, ',') end
-            function why(id) for _, r in ipairs(MarketTraderFrame.Chances.table.rows) do if r:IsVisible() and r.x.id == id and not r.x.can then return r.x.why end end end; SlashCmdList.MARKETTRADER()""")
+            function why(id) for _, r in ipairs(MarketTraderFrame.Trades.table.rows) do if r:IsVisible() and r.x.id == id and not r.x.can then return r.x.why end end end; SlashCmdList.MARKETTRADER()""")
         self.assertEqual(self.lua.eval("shown()"), "craft13463,craft8925,craft99,deal13463"); self.assertIn("Open Tester's Tailoring window", self.lua.eval("why(99)"))       # not checked yet
         self.lua.execute("fire('TRADE_SKILL_SHOW')"); self.assertEqual(self.lua.eval("shown()"), "craft13463,deal13463"); self.assertIn("Tester knows this. Profit about", self.lua.eval("why(13463)"))
         self.lua.execute("click('Recipes I know'); click('Recipes I can learn')"); self.assertEqual(self.lua.eval("shown()"), "craft99,deal13463")
@@ -505,27 +520,32 @@ class Addon(unittest.TestCase):
         self.setUp(); self.lua.execute(self.BAGS + "; MarketTrader_Data.timed = { { 1, 601, 1000, 1000, 1300, 9, 90, 0 } }"); r = next(x for x in self.lua.eval("NS.BankList()").values() if x.id == 601); self.assertEqual(r.state, 3)
 
     def test_timed_page(self):
-        self.lua.execute(self.TRADES + """; NS.Open('main'); click('Daily'); P = MarketTraderFrame.Trades; function typed(box, s) box.text = s; box.scripts.OnTextChanged(box, true) end
+        self.lua.execute(self.TRADES + """; MarketTraderDB.trade.kind, MarketTraderDB.trade.hold = 'timed', 1; NS.Open('main'); click('Trades'); P = MarketTraderFrame.Trades; function typed(box, s) box.text = s; box.scripts.OnTextChanged(box, true) end
             R = P.table.rows; function names() local t = {}; for _, r in ipairs(R) do if r:IsVisible() then t[#t + 1] = r.x.name end end return table.concat(t, ',') end
             function cells(i) local t = {}; for k, c in ipairs(R[i].cells) do if c:IsShown() then t[#t + 1] = PLAIN(c.text) end end return table.concat(t, ' | ') end
-            function tip(i) local title, lines = P.table.tip(R[i].x); return title .. ': ' .. table.concat(lines, ' ') end""")
-        self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Fur"); self.assertIn("Tested on past prices, 39 of 70 sold in time and 51 made a profit.", self.lua.eval("P.note.text"))
-        self.assertEqual(self.lua.eval("cells(2)"), "Weed falling | 10s 40c | 13s | 1s 95c | +97s 50c | 88% | " + self.lua.eval("date('%a %d', T + 86400)")); self.assertEqual(self.lua.eval("R[2].box.text"), "50")
-        self.assertEqual(self.lua.eval("tip(2)"), "Weed: Buy 50 at about 10s 40c each, 5g 20s in all. Pay no more than 12s each. Aim to sell at 13s by " + self.lua.eval("date('%A', T + 86400)") + ". It sold in time 88% of the times it was this cheap. Sells well from 9s 50c (880 a day) to 13s (140 a day). You hold 540, 540 in this bank.")
+            function tip(i) local title, lines = P.table.tip(R[i].x); return title .. ': ' .. PLAIN(table.concat(lines, ' ')) end""")
+        self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Fur"); self.assertIn("3 trades of 6, best per day first.", self.lua.eval("P.note.text"))
+        self.assertEqual(self.lua.eval("cells(2)"), "Weed falling | Within a day | 10s 40c | 13s | +97s 50c | 88%"); self.assertEqual(self.lua.eval("R[2].box.text"), "50")
+        t = self.lua.eval("tip(2)")
+        for bit in ("Weed: Within a day: A deal that's done within a day.", "1. Buy now, up to 50 at no more than 12s each.", "2. List it straight after, for 24 hours, at 13s.", "3. Sells at any time",
+                    "Sold in time 88% of the times it was this cheap.", "Sells well from 9s 50c (880 a day) to 13s (140 a day).", "You hold 540, 540 in this bank.", "Tested on past prices, 39 of 70 trades like this sold in time and 51 made a profit."):
+            self.assertIn(bit, t)
         # Your own amount: what it costs and should bring in, kept within your gold less 2g.
         self.lua.execute("function weed() for i, r in ipairs(R) do if r:IsVisible() and r.x.id == 601 then return i end end end")            # it moves as its profit changes
-        self.lua.execute("typed(R[2].box, '20')"); self.assertIn("| 10s | 13s | 2s 35c | +47s |", self.lua.eval("cells(weed())")); self.assertEqual(self.lua.eval("MarketTraderDB.intent[601].kind"), "timed1")
+        self.lua.execute("typed(R[2].box, '20')"); self.assertIn("| 10s | 13s | +47s |", self.lua.eval("cells(weed())")); self.assertEqual(self.lua.eval("MarketTraderDB.intent[601].kind"), "timed1")
         self.lua.execute("MONEY = 20000 + 5000; typed(R[weed()].box, '400')"); self.assertEqual(self.lua.eval("R[weed()].x.units"), self.lua.eval("NS.MostFor(601, 5000)"))
         self.assertIn("Limited to what your gold buys, keeping 2g back: %d." % self.lua.eval("NS.MostFor(601, 5000)"), self.lua.eval("tip(weed())"))
         self.lua.execute("MONEY = 10 ^ 9; typed(R[weed()].box, '200')"); self.assertIn("About 50 should sell in time. The other 150 are counted at today's price", self.lua.eval("tip(weed())"))
         self.lua.execute("NS.SetAmount('1:601', nil); NS.Refresh()")
-        self.lua.execute("typed(P.boxes.low, '5s'); typed(P.boxes.total, '95s')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed"); self.assertIn("Showing 2 of 3", self.lua.eval("P.note.text"))
-        self.lua.execute("click('3 days')"); self.assertEqual(self.lua.eval("names()"), "Weed")                                      # the filters stay when you change tab
-        self.lua.execute("click('Daily'); typed(P.boxes.each, 'lots')"); self.assertIn("Type prices like", self.lua.eval("P.note.text"))
-        self.lua.execute("typed(P.boxes.low, '900g')"); self.assertIn("Your filters hide all 3", self.lua.eval("P.note.text")); self.lua.execute("click('Clear')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Fur")
+        self.lua.execute("typed(P.boxes.low, '5s'); typed(P.boxes.total, '95s')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed"); self.assertIn("2 trades of 6", self.lua.eval("P.note.text"))
+        self.lua.execute("P.hold.scripts.OnClick(); click('Within 3 days')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Weed")             # the 3-day Weed joins in
+        self.lua.execute("typed(P.boxes.each, 'lots')"); self.assertIn("Type prices like", self.lua.eval("P.note.text"))
+        self.lua.execute("typed(P.boxes.low, '900g')"); self.assertIn("Your filters hide all 6", self.lua.eval("P.note.text")); self.lua.execute("click('Clear')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Weed,Fur,Thing,Thing")
+        self.lua.execute("MarketTraderDB.trade.kind, MarketTraderDB.trade.hold = 'timed', 1; NS.Refresh()")
         self.assertFalse(self.lua.eval("R[1].buttons[2]:IsShown()")); self.lua.execute("R[2].buttons[2].scripts.OnClick()"); self.assertEqual(self.lua.eval("MarketTraderDB.pull.Tester[601]"), 50)
         self.assertEqual(self.lua.eval("R[2].buttons[2].label and R[2].buttons[2].label.text or R[2].buttons[2].text"), "Leave")
-        self.lua.execute("MarketTrader_Data.practice = { [1] = { 30, 20, 22, 4 } }; NS.Refresh(); click('Weekly'); click('Daily')"); self.assertIn("In practice so far, 20 of 30 sold in time", self.lua.eval("P.note.text"))
+        self.lua.execute("MarketTrader_Data.practice = { [1] = { 30, 20, 22, 4 } }; NS.Refresh()"); self.assertIn("In practice so far, 20 of 30 trades like this sold in time", self.lua.eval("tip(2)"))
+        self.lua.execute("SlashCmdList.MARKETTRADER('week')"); self.assertEqual(self.lua.eval("MarketTraderDB.trade.hold"), 7)
 
     # A small working model of bags and the bank: 0-4 bags, 5 reagents, 6 bank, 15 shared bank. STACK is how many fit in one slot.
     BAGS = """STACK, CURSOR, MOVES = 20, nil, 0; CT = { [0] = { size = 4 }, [1] = { size = 2, family = 32 }, [6] = { size = 8 }, [15] = { size = 4 } }
@@ -620,7 +640,7 @@ class Addon(unittest.TestCase):
     def test_every_tab_draws_and_post_button_works(self):
         self.silk()                                                                     # opening the auction house opens the panel
         self.lua.execute("""SlashCmdList.MARKETTRADER()
-            for _, n in ipairs({ 'Results', 'Export', 'Settings', 'Auctions', 'Chances', 'Sell' }) do click(n) end
+            for _, n in ipairs({ 'Results', 'Export', 'Settings', 'Auctions', 'Trades', 'Sell' }) do click(n) end
             SlashCmdList.MARKETTRADER('sell'); NS.CloseSide(); fire('AUCTION_HOUSE_SHOW')
             for _, f in ipairs(ALL) do if rawget(f, 'row') and f.kind == 'Button' and f:IsVisible() then f.scripts.OnClick(f); break end end
             fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227); click('8 hours'); click('Post')""")
@@ -692,8 +712,15 @@ class Addon(unittest.TestCase):
         self.silk(); self.lua.execute("MarketTraderDB.ui.sure = 95"); self.assertEqual(self.lua.eval("NS.SellList()[1].qty"), 90)
         self.lua.execute("MarketTraderDB.ui.sure = 80"); self.assertEqual(self.lua.eval("NS.SellList()[1].qty"), 110)
 
+    def test_window_theme_follows_the_class_colour(self):
+        self.lua.execute("SlashCmdList.MARKETTRADER(); F = { NS.Face() }")
+        self.assertEqual([round(x, 3) for x in self.lua.eval("F").values()], [round(.78 * .42, 3), round(.61 * .42, 3), round(.43 * .42, 3), .95])         # a warrior's tan, darkened
+        self.lua.execute("RAID_CLASS_COLORS = { MAGE = { r = .25, g = .78, b = .92 } }; UnitClass = function() return 'Mage', 'MAGE' end; NS.ApplyTheme()")
+        self.assertAlmostEqual(self.lua.eval("(select(3, NS.Face()))"), .92 * .42); self.assertAlmostEqual(self.lua.eval("(select(3, NS.Bar()))"), .09 + .92 * .12)
+        self.lua.execute("UnitClass = function() return nil end; NS.ApplyTheme()"); self.assertEqual([round(x, 2) for x in self.lua.eval("{ NS.Face() }").values()], [.16, .40, .31, .95])     # unknown: the old green
+
     def test_wrong_vendor_price_is_flagged(self):
-        self.lua.execute("SlashCmdList.MARKETTRADER(); OUT = ''; for _, r in ipairs(MarketTraderFrame.Chances.table.rows) do if r.x then OUT = OUT .. r.x.why .. '/' end end")
+        self.lua.execute("SlashCmdList.MARKETTRADER(); OUT = ''; for _, r in ipairs(MarketTraderFrame.Trades.table.rows) do if r.x then OUT = OUT .. r.x.why .. '/' end end")
         self.assertIn("a vendor really pays 25c", self.lua.eval("OUT"))
 
     def test_window_tooltip_and_live_check(self):

@@ -6,8 +6,8 @@ from .catalog import label
 from .analysis import DAY, HOUR, LOW, MIN, QTY, SELLING, SOLD, T, fee
 from .store import KEEP
 
-HOLD = dict(deal=72, trend=72, gap=48, timing=168, craft=48, route=48)      # hours a call gets to work out
-RISK = dict(vendor="None", deal="Low", craft="Medium", route="Medium", disenchant="Medium", timing="Medium", trend="High", gap="High")
+HOLD = dict(deal=72, trend=72, gap=48, timing=168, craft=48, route=48, cycle=24)      # hours a call gets to work out
+RISK = dict(vendor="None", deal="Low", craft="Medium", route="Medium", disenchant="Medium", timing="Medium", trend="High", gap="High", cycle="Medium")
 
 
 def net(price, i, cat, cfg):
@@ -24,18 +24,19 @@ def up_to(levels, limit, most):
 
 
 def weekly(rows, now, tz):
-    """Average price by weekday against that week's middle price, after three full weeks. {weekday: ratio}"""
-    weeks = defaultdict(list)
+    """Price by weekday against the middle price of the week around it (3 days either side), after three weeks of history.
+    Comparing with the days around it takes out a general rise or fall, so a falling price isn't read as a weekday pattern. {weekday: ratio}"""
+    days = defaultdict(list)
     for r in rows:
         if r[QTY]:
-            date, wd, _ = analysis.local(r[T], tz); weeks[date.isocalendar()[:2]].append((wd, r[LOW]))
-    weeks = {k: v for k, v in weeks.items() if len(v) >= 140}
-    if len(weeks) < 3: return {}
+            date, wd, _ = analysis.local(r[T], tz); days[date].append(r[LOW])
+    days = {d: median(v) for d, v in days.items() if len(v) >= 18}
+    if len(days) < 21: return {}
+    order = sorted(days)
     by = defaultdict(list)
-    for v in weeks.values():
-        mid, d = median(p for _, p in v), defaultdict(list)
-        for wd, p in v: d[wd].append(p)
-        for wd, p in d.items(): by[wd].append(mean(p) / mid)
+    for d in order:
+        around = [days[x] for x in order if abs((x - d).days) <= 3]
+        if len(around) >= 6: by[d.weekday()].append(days[d] / median(around))
     return {wd: mean(v) for wd, v in by.items() if len(v) >= 3}
 
 
@@ -44,7 +45,7 @@ def sells_enough(price, per_day, cfg):
     return per_day > cfg["min_sales_per_day_cheap"] if price < cfg["cheap_item_copper"] else per_day >= cfg["min_sales_per_day"]
 
 
-def find(cat, info, books, histories, crafts, other, now, cfg):
+def find(cat, info, books, histories, crafts, other, now, cfg, hours=None):
     need, out = 1 + cfg["min_trade_margin_percent"] / 100, []
     today = analysis.local(now, cfg["timezone"])[1]
     names = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
@@ -98,6 +99,15 @@ def find(cat, info, books, histories, crafts, other, now, cfg):
                 limit = net(target, i, cat, cfg) / need
                 n, cost = up_to(levels, limit, share)
                 if n: add("timing", i, limit, n, cost, target, f"{names[cheap]} is usually its cheapest day and {names[dear]} its dearest.")
+
+        # The daily cycle: cheap at one hour and dear at another on most days. A plan for the cheap hour, not a buy-now.
+        h = (hours or {}).get(i) or {}
+        if h.get("buy") is not None and h.get("held", 0) >= 70 and h["buy"] != h["sell"]:
+            low, high = usual * h["curve"][h["buy"]] / 1000, usual * h["curve"][h["sell"]] / 1000
+            if low * 1.08 <= net(high, i, cat, cfg) <= low * 1.6:              # 8% or more after the cut; far more is a thin market, not a cycle
+                limit = low * 1.02
+                add("cycle", i, limit, share, share * low, high, f"Usually cheapest around {h['buy']:02d}:00 and dearest around {h['sell']:02d}:00, on {h['held']}% of days.",
+                    hours=[h["buy"], h["sell"], h["held"], h.get("peak", h["sell"])])
 
         away = (other or {}).get(i)
         if away:

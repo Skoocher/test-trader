@@ -79,7 +79,7 @@ function ns.MailPlan()
     for id, n in pairs(mail) do
         local left = n - (taken[id] or 0)
         local d = ns.Item(id)
-        if left > 0 and d and d.signal ~= "Vendor" then
+        if left > 0 and d and d.signal ~= "Vendor" and not ns.Skipped(id) then
             local plan = ns.PlanPrice(id)
             local price = plan and plan.price or d.min
             local paid = ns.PaidEach(id, n) or ns.MadeCost(id)
@@ -240,7 +240,7 @@ function ns.DrawMail()
     local f = panel
     if not f or not f:IsShown() then return end
     ns.Title(f, "Mail: " .. (ns.char or ""))
-    for b, on in pairs({ [f.mailView] = view == "mail", [f.setView] = view == "settings" }) do if b.face then b.face:SetColorTexture(on and .16 or .24, on and .40 or .25, on and .31 or .27, .95) end end
+    for b, on in pairs({ [f.mailView] = view == "mail", [f.setView] = view == "settings" }) do if b.face then if on then b.face:SetColorTexture(ns.Face()) else b.face:SetColorTexture(.24, .25, .27, .95) end end end
     local plan = view == "mail" and ns.MailPlan() or nil
     local list = rowsFor(plan)
     first = math.min(math.max(1, first), math.max(1, #list - f.n + 1))

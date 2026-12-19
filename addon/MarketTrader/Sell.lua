@@ -170,6 +170,20 @@ function ns.Period(d, qty)
     return 3, "24 hours: this many take " .. about .. " to sell."
 end
 
+-- Goods you unticked in the Sell panel: kept until you log out or /reload. No listing, no fetching from the bank or post, no "list more".
+ns.sessionSkip = ns.sessionSkip or {}
+function ns.Skipped(id) return ns.sessionSkip[id] and true or false end
+function ns.SetSkip(id, on)
+    ns.sessionSkip[id] = on and true or nil
+    local s = ns.sale
+    if on and s and s.id == id and (s.stage == "ready" or s.stage == "confirm" or s.stage == "checking") then
+        ns.sale = { note = s.name .. " is skipped until you log out or /reload.", stage = "idle" }
+        ns.PrepareNext()
+    elseif not on then ns.PrepareNext() end
+end
+function ns.SkipCount() local n = 0; for _ in pairs(ns.sessionSkip) do n = n + 1 end return n end
+function ns.Unskip() ns.sessionSkip = {}; ns.PrepareNext() end
+
 -- Everything you could list, with the things to list now at the top. all: add goods held elsewhere (see AwayList).
 function ns.SellList(all)
     local have, names, out = {}, {}, {}
@@ -211,9 +225,11 @@ function ns.SellList(all)
         if vc and vc.vendor then r.state, r.why, r.qty = VENDOR, vc.why, qty
         elseif vc and vc.safer then r.why = vc.why .. " " .. r.why end
         if bank then
-            if r.state ~= NOW then return end          -- no need to fetch it yet
+            if r.state ~= NOW or ns.sessionSkip[id] then return end          -- no need to fetch it yet
             r.state = BANK
         end
+        r.skipped = ns.sessionSkip[id] and true or nil
+        r.ticked = r.state == NOW and not r.skipped and r.qty > 0 or nil
         out[#out + 1] = r
     end
     for id, qty in pairs(have) do row(id, qty) end
@@ -221,7 +237,7 @@ function ns.SellList(all)
         local stored = num(C_Item.GetItemCount(id, true, false, true)) - num(C_Item.GetItemCount(id))
         if stored > 0 and not have[id] then row(id, stored, true) end
     end
-    if all then for _, r in ipairs(ns.AwayList()) do out[#out + 1] = r end end
+    if all then for _, r in ipairs(ns.AwayList()) do if not ns.sessionSkip[r.id] then out[#out + 1] = r end end end
     -- This character's goods first (by state, then profit), then this character's mailbox, then the other characters' goods, most profitable first.
     local function group(r) return not r.who and 1 or r.who == ns.char and 2 or 3 end
     table.sort(out, function(a, b)
@@ -282,7 +298,7 @@ function ns.Remind()
     if not ns.char or (ns.reminded and ns.now() - ns.reminded < 3600) then return end
     local t, more = {}, 0
     for _, r in ipairs(ns.SellList()) do
-        if r.state <= BANK and r.price > 0 then if #t < 3 then t[#t + 1] = r.name .. " x" .. r.have .. (r.bank and " (bank)" or "") else more = more + 1 end end
+        if r.state <= BANK and r.price > 0 and not r.skipped then if #t < 3 then t[#t + 1] = r.name .. " x" .. r.have .. (r.bank and " (bank)" or "") else more = more + 1 end end
     end
     if #t == 0 then return end
     ns.reminded = ns.now()
@@ -416,7 +432,7 @@ end
 function ns.PrepareNext(done)
     if not ns.atAuctionHouse or (ns.sale and ns.sale.stage ~= "idle") then return end
     for _, r in ipairs(ns.SellList()) do
-        if r.state == NOW and not r.bank and r.qty > 0 then
+        if r.ticked and not r.bank then
             ns.Prepare(r)
             if done and ns.sale then ns.sale.done = done end
             return

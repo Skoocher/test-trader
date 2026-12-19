@@ -745,3 +745,45 @@ class Release118(unittest.TestCase):
         self.assertIn("reset={2,4},", lua); self.assertIn('events={{1797500000,"Blackwing Lair"}},', lua)
         self.assertIn('xcopy /d /y /q "%%A\\SavedVariables\\MarketTrader.lua" "%DOCS%\\"', addon.BAT)
         self.assertIn("Documents\\Market Trader", addon.BAT)
+
+
+class Release120(unittest.TestCase):
+    NOW = 1797379200                                                       # a Saturday, midnight UTC
+
+    def cycle_rows(self, dear_sales=True, trend=0.0, wed=0.0):
+        rows = []
+        for k in range(28 * 24, -1, -1):
+            t = self.NOW - k * H; h, wd = t // H % 24, (t // 86400 + 3) % 7
+            p = 800 if h == 3 else 1200 if 11 <= h <= 14 else 1000
+            p = round(p * (1 - trend) ** (k / 24) * (1 + wed if wd == 2 else 1))
+            sold = (10 if 11 <= h <= 13 else 1) if dear_sales else 3
+            rows.append([t, p, p, p, 100, 5, sold, 0, 0, 0])
+        return rows
+
+    def test_daily_cycle_hours_how_often_and_when_it_sells(self):
+        b = analysis.best_hours(self.cycle_rows(), self.NOW, "UTC")
+        self.assertEqual(b["buy"], 3); self.assertIn(b["sell"], (12, 13)); self.assertEqual(b["held"], 100)
+        self.assertEqual(b["peak"], 11); self.assertEqual(b["peak_share"], round(100 * 30 / (30 + 21)))
+        rows = self.cycle_rows()
+        for r in rows:                                                    # dearest at 05:00 only because nothing sells then: not a selling hour
+            if r[0] // H % 24 == 5: r[2], r[6] = 1500, 0
+        self.assertNotEqual(analysis.best_hours(rows, self.NOW, "UTC")["sell"], 5)
+
+    def test_weekday_check_takes_out_the_trend(self):
+        flat = strategies.weekly(self.cycle_rows(trend=.01), self.NOW, "UTC")
+        self.assertLess(max(flat.values()) - min(flat.values()), .02)       # falling 1% a day is not a weekday pattern
+        wed = strategies.weekly(self.cycle_rows(trend=.01, wed=.1), self.NOW, "UTC")
+        self.assertGreater(wed[2], 1.05)
+
+    def test_cycle_strategy_and_its_export(self):
+        cfg = collect.config()
+        info = dict(min=1000, typical=1000, low=1000, sold24=300, rate=300, sold_before=300, qty=500, signal="Moving", change24=0, change72=0, stock_hours=9, timing=None)
+        hours = {1: analysis.best_hours(self.cycle_rows(), self.NOW, "UTC")}
+        find = lambda h, **d: [c for c in strategies.find({"vendor": {}, "sells": {}, "recipes": [], "items": {1: dict(name="Herb", cat="Herb")}}, {1: {**info, **d}}, {1: [(1000, 500)]}, {1: []}, [], None, self.NOW, {**cfg, "min_chance_profit_copper": 0}, h) if c["strat"] == "cycle"]
+        c = find(hours)[0]
+        self.assertAlmostEqual(c["buy"], 1000 * hours[1]["curve"][3] / 1000 * 1.02, delta=1); self.assertIn("Usually cheapest around 03:00", c["why"]); self.assertEqual(c["hours"][:3], [3, hours[1]["sell"], 100])
+        self.assertEqual(find({1: {**hours[1], "held": 60}}), [])                                            # doesn't hold often enough
+        self.assertEqual(find({}), [])
+        from tests.test_addon import SUMMARY
+        lua = addon.data_lua({**SUMMARY, "items": [{**SUMMARY["items"][0], "timing": {**hours[1], "days": 28}}]})
+        self.assertIn("cycle={\n[%d]={3,%d,100,11,59}," % (SUMMARY["items"][0]["id"], hours[1]["sell"]), lua)

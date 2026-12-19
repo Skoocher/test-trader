@@ -116,7 +116,7 @@ local function check(id, b)
     if now > 0 and now < b.price * .97 then
         return ns.SoldNews(("%s: %s%d of your %d sold in %s, but the price has dropped to %s. Hold for now."):format(b.name, sure and "" or "about ", sold, b.qty, ns.Ago(took), ns.Money(now)), false)
     end
-    local plan = left > 0 and ns.ListPlan(id, b.price, left)
+    local plan = left > 0 and not ns.Skipped(id) and ns.ListPlan(id, b.price, left)
     ns.SoldNews(("%s: %s%d of your %d sold in %s. %s"):format(b.name, sure and "" or "about ", sold, b.qty, ns.Ago(took),
         plan and ("List the next %d for %d hours. You have %d left."):format(plan.qty, plan.hours, left) or left > 0 and ("You have %d left."):format(left) or "That was the last of them."), plan ~= nil)
 end
@@ -176,7 +176,7 @@ function ns.TellAway(since)
     for _, x in pairs(got) do t[#t + 1] = ("%d %s"):format(x.n, x.name) end
     if #t > 0 then table.sort(t); ns.Say(("Sold while you were away: %s, for %s in all."):format(table.concat(t, ", "), ns.Money(sold))) end
     local next = {}
-    for _, r in ipairs(ns.SellList()) do if r.state == 1 and r.plan and #next < 3 then next[#next + 1] = ("%d %s for %d hours"):format(r.qty, r.name, r.plan.hours) end end
+    for _, r in ipairs(ns.SellList()) do if r.ticked and r.plan and #next < 3 then next[#next + 1] = ("%d %s for %d hours"):format(r.qty, r.name, r.plan.hours) end end
     if #next > 0 then ns.Say("Worth listing next: " .. table.concat(next, ", ") .. ".") end
 end
 

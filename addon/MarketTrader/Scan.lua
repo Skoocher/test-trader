@@ -85,6 +85,16 @@ function ns.Rough(id)
     if d.rate then a[3] = ("%s sell a day"):format(d.rate >= 10 and "about " .. math.floor(d.rate + .5) or d.rate >= 1 and "only " .. math.floor(d.rate + .5) or "hardly any") end
     return "|cffffb060Rough price:|r " .. table.concat(a, ", ") .. ". Press Check."
 end
+-- The newest cheapest price: a live check from the last quarter of an hour, then your scan, then the hourly file.
+-- price, when it was seen, and where from.
+function ns.Newest(id)
+    local l = live[id]
+    if l and ns.now() - l.at < 900 and l.levels and l.levels[1] then return l.levels[1][1], l.at, "live check" end
+    local d, s = ns.Item(id), fresh()
+    if not d then return 0, MarketTrader_Data.ts, "hourly prices" end
+    if s and s.items[id] then return d.min, s.ts, "your scan" end
+    return d.min, MarketTrader_Data.ts, "hourly prices"
+end
 function ns.Book(id)
     local l, s = live[id], fresh()
     if l and ns.now() - l.at < 900 then return l.levels, false end
@@ -168,7 +178,7 @@ function ns.Rework(prices, levels)
     end
     for _, c in ipairs(D.chances) do
         local strat, id = c[1], c[2]
-        if strat == "trend" or strat == "timing" then                         -- still there at that price?
+        if strat == "trend" or strat == "timing" or strat == "cycle" then     -- still there at that price?
             local n, cost = upTo(levels[id] or {}, c[3], c[5])
             add(strat, id, c[3], n, cost, c[4], net(c[4], id) * n - cost, c[7], c[8])
         elseif strat == "craft" or strat == "disenchant" then                 -- move each ingredient by how much its price changed

@@ -101,8 +101,8 @@ end
 function ns.SellsFor(id)
     local d, pays = ns.Item(id), num((select(11, C_Item.GetItemInfo(id))))
     if pays == 0 and d then pays = num(d.pays) end
-    local p = 0
-    if d and (not d.rate or d.rate >= 1) then p = (d.min > 0 and d.usual > 0 and math.min(d.min, d.usual) or math.max(d.min, d.usual)) * cut() end
+    local p, now = 0, d and ns.Newest(id) or 0
+    if d and (not d.rate or d.rate >= 1) then p = (now > 0 and d.usual > 0 and math.min(now, d.usual) or math.max(now, d.usual)) * cut() end
     return math.max(p, pays)
 end
 
@@ -160,6 +160,14 @@ function ns.GatherLines(name, level, short)
         end
     end
     if have < need then add("Needs " .. TITLE[prof] .. " " .. need, have > 0 and "you have " .. have or "you don't have it", true) end
+    local top = w.rows[1]
+    if top then                                                    -- the main find: today's price and the usual one; worth uses the lower
+        local d, now, at, from = ns.Item(top.id), ns.Newest(top.id)
+        if d and (now > 0 or d.usual > 0) then add("  " .. ns.GoodName(top.id) .. " now / usual", (now > 0 and about(now) or "–") .. " / " .. (d.usual > 0 and about(d.usual) or "–"), true) end
+        local age = math.max(0, ns.now() - num(at))
+        add(("Price from %s ago (%s)"):format(age < 3600 and math.max(1, math.floor(age / 60)) .. " min" or math.floor(age / 3600 + .5) .. " hr", from), "", true)
+    end
+    if ns.NewPrices and ns.NewPrices() then add("|cff8fd0aeNewer prices are ready: /reload|r", "", true) end
     add(w.own > 0 and ("From %d of your own and player records"):format(w.own) or "Average from player records", "", true)
     return out
 end

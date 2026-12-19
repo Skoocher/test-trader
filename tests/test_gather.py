@@ -52,6 +52,14 @@ class Gather(unittest.TestCase):
         self.assertIn("  4 Dreamfoil | 3g 2s", t); self.assertIn("  11% Stranglevine | 3s 99c", t); self.assertIn("  2.5% Black Lotus | 1g 42s", t)
         self.assertIn("Bountiful Harvest 5/5 | would add 3s 99c", t); self.assertNotIn("Cultiv", "".join(t)); self.assertEqual(t[-1], "Average from player records")
 
+    # The newest price: a live check beats your scan, which beats the hourly file. The age shows, and so does a waiting update.
+    def test_newest_price_and_its_age(self):
+        t = self.e("hover('Dreamfoil')").split("\n")
+        self.assertIn("  Dreamfoil now / usual | 80s / 80s", t); self.assertTrue(any(l.startswith("Price from ") and l.endswith("(hourly prices)") for l in t))
+        self.x("NS.Live(13463, { { 5000, 20 } })"); t = self.e("hover('Dreamfoil')").split("\n")
+        self.assertIn("  Dreamfoil now / usual | 50s / 80s", t); self.assertIn("Price from 1 min ago (live check)", t); self.assertIn("  4 Dreamfoil | 1g 89s", t)    # worth uses the lower
+        self.x("NS.NewPrices = function() return true end"); self.assertIn("Newer prices are ready: /reload", self.e("hover('Dreamfoil')"))
+
     def test_legacy_talent(self):
         self.x("RANK = 3; fire('TRAIT_CONFIG_UPDATED', 77)"); t = self.e("hover('Dreamfoil')"); self.assertIn("  17% Stranglevine | 6s 38c", t); self.assertIn("Bountiful Harvest 3/5 | +2s 39c, included", t); self.assertIn("Bountiful Harvest 5/5 | would add 1s 60c", t)
         self.x("RANK = 5; fire('TRAIT_CONFIG_UPDATED', 77)"); t = self.e("hover('Dreamfoil')"); self.assertIn("  21% Stranglevine | 7s 98c", t); self.assertIn("5/5 | +3s 99c, included", t); self.assertNotIn("would add", t)

@@ -267,10 +267,10 @@ class Crafting(unittest.TestCase):
         self.x("MarketTraderDB.queue = {}; MarketTraderDB.known['Bankalt/alchemy'] = 'K|1|Bankalt|alchemy|702'"); self.assertIn("added for Alch", self.e("NS.AddJob(700, 1)"))
 
     def test_rough_prices_after_a_scan(self):
-        self.x("MarketTrader_Data.timed = { { 3, 701, 100, 90, 160, 400, 80, 0 } }; MarketTrader_Data.book[701] = { 90, 50, 95, 900 }; MarketTrader_Data.items[701][2] = 90; NS.Open('main'); click('3 days'); local P = MarketTraderFrame.Trades; R = function() local r = P.table.rows[1]; return PLAIN(r.cells[2].text), PLAIN(table.concat(select(2, P.table.tip(r.x)), ' ')) end")
+        self.x("MarketTrader_Data.timed = { { 3, 701, 100, 90, 160, 400, 80, 0 } }; MarketTrader_Data.book[701] = { 90, 50, 95, 900 }; MarketTrader_Data.items[701][2] = 90; MarketTraderDB.trade.kind = 'timed'; NS.Open('main'); click('Trades'); local P = MarketTraderFrame.Trades; R = function() local r = P.table.rows[1]; return PLAIN(r.cells[3].text), PLAIN(table.concat(select(2, P.table.tip(r.x)), ' ')) end")
         deal, why = self.e("R()"); self.assertEqual(deal, "94c"); self.assertNotIn("Rough", why)
         self.x("MarketTraderDB.scan = { ts = T, items = { [701] = { 80, 3400 } }, chances = {} }; T = T + 60; MarketTraderDB.scan.ts = T; NS.Refresh()"); deal, why = self.e("R()")
-        self.assertTrue(deal.startswith("~")); self.assertIn("Pay no more than 1s each.", why); self.assertIn("Rough price: from 80c, 3400 listed, about 900 sell a day. Press Check.", why)
+        self.assertTrue(deal.startswith("~")); self.assertIn("at no more than 1s each.", why); self.assertIn("Rough price: from 80c, 3400 listed, about 900 sell a day. Press Check.", why)
         self.x("NS.Live(701, { { 80, 10 }, { 95, 3390 } }); NS.Refresh()"); deal, why = self.e("R()"); self.assertNotIn("~", deal); self.assertNotIn("Rough", why)                           # checked: the real amounts
 
     def test_scan_follows_the_same_sales_rule(self):

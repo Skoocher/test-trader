@@ -1,8 +1,8 @@
--- The Daily, 3 days and Weekly tabs: things to buy now that should sell within that time, at today's prices and within your filters.
+-- The Trades page: buy-and-hold trades for a day, 3 days and a week, with your filters, playtimes and the steps for each trade.
 local _, ns = ...
 local num = ns.num
 ns.PERIOD = { Daily = 1, ["3 days"] = 3, Weekly = 7 }
-ns.SORTS = { { "Most profit in all", "profit" }, { "Most profit each", "each" }, { "Cheapest first", "price" }, { "Sold in time most often", "hit" } }
+ns.SORTS = { { "Most profit a day", "perDay" }, { "Most profit in all", "profit" }, { "Most profit each", "each" }, { "Cheapest first", "price" }, { "Sold in time most often", "hit" } }
 
 local function cut() return 1 - (MarketTrader_Data.cut or 5) / 100 end
 -- Where it sells in good numbers: { from, to, sold a day, sold a day at the top price }.
@@ -211,6 +211,7 @@ function ns.BankList()
                 if r.state == 1 and not lp then r.state, r.why, r.suggest = 4, lwhy, 0 end
                 local vc = ns.VendorCheck(id, n, plan.price, lp)
                 if vc.vendor then r.state, r.why, r.suggest = 6, vc.why, 0 elseif vc.safer then r.why = vc.why .. " " .. r.why end
+                if ns.Skipped(id) and r.suggest > 0 then r.suggest, r.why = 0, "Skipped in the Sell panel until you log out or /reload. " .. r.why end
             end
             out[#out + 1] = r
         end
@@ -289,4 +290,176 @@ function ns.BankOpened()
     local kinds, need, free = ns.PullNeeds()
     if kinds > 0 and need > free then ns.Say(("your bags need %d more free %s for everything you chose. Taking out what fits."):format(need - free, need - free == 1 and "slot" or "slots")) end
     ns.TakeOut(ns.Say)
+end
+
+---------------------------------------------------------------------------------------------------
+-- My playtimes: when you're usually on, day by day, with changes on the fly. Deals are planned around them: buying needs
+-- you there, selling doesn't (a listing sells while you're away), and a listing should end when you're back to relist it.
+
+local DAYS = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
+ns.PLAY_DAYS = DAYS
+local function play()
+    if type(ns.DB.play) ~= "table" then ns.DB.play = {} end
+    local p = ns.DB.play
+    p.week, p.off = type(p.week) == "table" and p.week or {}, type(p.off) == "table" and p.off or {}
+    return p
+end
+-- "19-23", "19:30-01:00" or "off". Returns from and to in minutes after midnight (to may be past midnight), false for off, nil if unreadable.
+function ns.ParseHours(words)
+    words = tostring(words or ""):lower():gsub("%s", "")
+    if words == "off" or words == "-" then return false end
+    local a, b, c, d = words:match("^(%d%d?):?(%d?%d?)%-(%d%d?):?(%d?%d?)$")
+    if not a then return nil end
+    local from, to = tonumber(a) * 60 + (tonumber(b) or 0), tonumber(c) * 60 + (tonumber(d) or 0)
+    if from >= 1440 or to > 1440 then return nil end
+    if to <= from then to = to + 1440 end                                   -- past midnight
+    return from, to
+end
+function ns.PlayDay(k) return play().week[k] end
+function ns.SetPlayDay(k, words)
+    if not words or words:gsub("%s", "") == "" then play().week[k] = nil; return true end
+    if ns.ParseHours(words) == nil then return false end
+    play().week[k] = words:gsub("%s", ""); return true
+end
+function ns.HasPlaytimes() for k = 1, 7 do if play().week[k] then return true end end return false end
+local function dayKey(ts) return date("%Y-%m-%d", ts) end
+local function weekday(ts) return (tonumber(date("%w", ts)) + 6) % 7 + 1 end          -- Monday = 1
+-- Are you on at this moment? With no playtimes set, always.
+function ns.Active(ts)
+    local p = play()
+    if p["until"] and ts <= p["until"] and ts >= (p.from or 0) then return true end
+    if not ns.HasPlaytimes() then return true end
+    local t = date("*t", ts)
+    local mins = t.hour * 60 + t.min
+    for back = 0, 1 do                                                      -- today's hours, or yesterday's running past midnight
+        local day = ts - back * 86400
+        if not p.off[dayKey(day)] then
+            local from, to = ns.ParseHours(p.week[weekday(day)])
+            if from and mins + back * 1440 >= from and mins + back * 1440 < to then return true end
+        end
+    end
+    return false
+end
+-- The first hour you're on from ts, up to a week ahead, or nil.
+function ns.NextActive(ts)
+    for k = 0, 7 * 24 do local at = ts + k * 3600; if ns.Active(at) then return at end end
+end
+-- Quick changes from the Trades page.
+function ns.PlayUntil(hour)
+    local now, p = ns.now(), play()
+    local t = date("*t", now)
+    local at = now - (t.hour * 3600 + t.min * 60 + t.sec) + hour * 3600
+    if at <= now then at = at + 86400 end
+    p["until"], p.from = at, now
+    return ("Planning as if you're on until %s tonight."):format(date("%H:%M", at))
+end
+function ns.PlayOffTomorrow() play().off[dayKey(ns.now() + 86400)] = true; return ("Planning as if you're off on %s."):format(date("%A", ns.now() + 86400)) end
+function ns.PlayUsual() local p = play(); p["until"], p.from, p.off = nil, nil, {}; return "Back to your usual week." end
+function ns.PlayText()
+    local p = play()
+    if p["until"] and p["until"] > ns.now() then return "On until " .. date("%H:%M", p["until"]) end
+    if not ns.HasPlaytimes() then return "Playtimes not set" end
+    return ns.Active(ns.now()) and "On now" or "Off now"
+end
+
+---------------------------------------------------------------------------------------------------
+-- When to buy, list and sell: plain steps for a trade's tooltip, from the item's usual daily cycle and your playtimes.
+
+ns.HOLD_DAYS = { vendor = 1, disenchant = 1, deal = 3, craft = 2, route = 2, timing = 7, trend = 3, gap = 2, cycle = 1 }
+local function when(ts)
+    local today, d = dayKey(ns.now()), dayKey(ts)
+    local word = d == today and "today" or d == dayKey(ns.now() + 86400) and "tomorrow" or date("%A", ts)
+    local h = tonumber(date("%H", ts))
+    if word == "today" and h >= 18 then word = "tonight" end
+    return word .. " " .. date("%H:00", ts)
+end
+-- The next time it's this hour (local), from ts.
+local function nextHour(ts, hour)
+    local t = date("*t", ts)
+    local at = ts - (t.min * 60 + t.sec) + ((hour - t.hour) % 24) * 3600
+    return at
+end
+-- When it sells during the day, in words: "usually 11:00–14:00 (41% of its sales), and it's dearest around 13:00 on 82% of days."
+function ns.SellsWhen(id)
+    local c = MarketTrader_Data.cycle and MarketTrader_Data.cycle[id]
+    local dear = c and num(c[3]) >= 50 and ("dearest around %02d:00 on %d%% of days"):format(c[2], c[3])
+    if c and num(c[5]) > 0 then return ("usually %02d:00–%02d:00 (%d%% of its sales)%s."):format(c[4], (c[4] + 3) % 24, c[5], dear and ", and it's " .. dear or "") end
+    if dear then return ("best around %02d:00, %s."):format(c[2], dear) end
+    return "at any time: no reliable daily pattern."
+end
+-- Listing now: does a listing of this many hours cover the busy hours and end while you're on?
+function ns.ListWhen(id, hours)
+    local c = MarketTrader_Data.cycle and MarketTrader_Data.cycle[id]
+    local ends = ns.now() + hours * 3600
+    local covers = not c or ends >= nextHour(ns.now() + 1800, c[4]) + 3 * 3600
+    return ("A %d-hour listing ends %s%s%s."):format(hours, when(ends), ns.Active(ends) and ns.HasPlaytimes() and ", while you're on" or ns.HasPlaytimes() and ", while you're away" or "",
+        c and (covers and " and covers its busy hours" or ", before its busy hours") or "")
+end
+-- { lines, fits = can you do it in your playtimes, buyAt = when to buy (nil = now), tonight = a buy-tonight, sell-tomorrow trade }
+function ns.TradeSteps(x)
+    local c = MarketTrader_Data.cycle and MarketTrader_Data.cycle[x.id]
+    local d = ns.Item(x.id)
+    local now, days = ns.now(), x.days or 1
+    local out, fits = {}, true
+    out[1] = ("|cffffd100A deal that's done within %s.|r"):format(days <= 1 and "a day" or days == 3 and "3 days" or days == 2 and "2 days" or days == 7 and "a week" or days .. " days")
+    -- 1. Buy
+    local buyAt
+    if c and x.kind == "Daily cycle" then
+        local at = nextHour(now, c[1])
+        if ns.Active(at) then buyAt = at
+        elseif d and d.curve then                                          -- its cheap hour is outside your playtimes: the cheapest hour you're on
+            local best
+            for k = 0, 23 do local t = now + k * 3600; if ns.Active(t) then local h = tonumber(date("%H", t)); if not best or d.curve[h + 1] < d.curve[best[2] + 1] then best = { t, h } end end end
+            if best and d.curve[c[2] + 1] * cut() >= d.curve[best[2] + 1] * 1.08 then buyAt = best[1] else fits = false end
+        else fits = false end
+        if buyAt then
+            local hh = tonumber(date("%H", buyAt))
+            out[#out + 1] = ("|cff8fd0ae1. Buy|r %s, %s. Up to %d at no more than %s each."):format(when(buyAt), hh == c[1] and "when it's usually cheapest" or "the cheapest hour while you're on", x.units or 0, ns.Money(x.limit or 0))
+        else out[#out + 1] = ("|cffffb0601. Buy|r around %02d:00, when it's usually cheapest, but that's outside your playtimes."):format(c[1]) end
+    else
+        local extra = ""
+        if c and d and d.curve then                                         -- cheaper later while you're on?
+            for k = 1, 6 do
+                local t = now + k * 3600; local h = tonumber(date("%H", t))
+                if ns.Active(t) and d.curve[h + 1] <= d.curve[tonumber(date("%H", now)) + 1] * .95 then extra = (" Usually %d%% cheaper at %s."):format(math.floor((1 - d.curve[h + 1] / d.curve[tonumber(date("%H", now)) + 1]) * 100 + .5), date("%H:00", t)); break end
+            end
+        end
+        local first = "now"
+        if not ns.Active(now) then                                          -- you're not on now: when you next are
+            buyAt = ns.NextActive(now)
+            if buyAt then first = "when you're next on, " .. when(buyAt) else fits = false end
+        end
+        if x.strat == "craft" or x.strat == "disenchant" then
+            out[#out + 1] = ("|cff8fd0ae1. Make|r %s: buy the ingredients for %d, about %s each.%s"):format(first, x.units or 0, ns.Money(x.limit or x.price or 0), extra)
+        else out[#out + 1] = ("|cff8fd0ae1. Buy|r %s, up to %d at no more than %s each.%s"):format(first, x.units or 0, ns.Money(x.limit or x.price or 0), extra) end
+    end
+    if x.strat == "vendor" then                                               -- a vendor flip: no listing at all
+        out[#out + 1] = ("|cff8fd0ae2. Sell|r to any vendor straight away, for %s each."):format(ns.Money(x.sell or 0))
+        return out, fits, buyAt, false
+    end
+    -- 2. List: up through the busiest selling hours, ending when you're on to relist.
+    local start = buyAt or now
+    local peak = c and c[4]
+    local length = 24
+    if peak then
+        local p = nextHour(start + 1800, peak)
+        for _, hours in ipairs({ 8, 24 }) do
+            local ends = start + hours * 3600
+            if ends >= p + 3 * 3600 and (ns.Active(ends) or hours == 24) then length = hours; break end
+        end
+    end
+    local ends = start + length * 3600
+    out[#out + 1] = ("|cff8fd0ae2. List|r %s straight after, for %d hours%s. It ends %s%s."):format(x.strat == "disenchant" and "the materials" or "it", length, x.strat == "disenchant" and "" or ", at " .. ns.Money(x.sell or 0),
+        when(ends), ns.Active(ends) and ", while you're on" or ns.HasPlaytimes() and ", while you're away; relist when you're back" or "")
+    -- 3. Sells
+    out[#out + 1] = "|cff8fd0ae3. Sells|r " .. ns.SellsWhen(x.id)
+    if x.hit and not x.held then out[#out + 1] = ("Sold in time %d%% of the times it was this cheap."):format(x.hit) end
+    -- Fits your playtimes: you can buy and list while you're on, and you're back at least once before it's due, to relist or collect.
+    if fits and ns.HasPlaytimes() then
+        local back = ns.NextActive(start + 3600)
+        if not back or back > now + days * 86400 + 86400 then fits = false end
+    end
+    local tonight = c and x.kind == "Daily cycle" and buyAt and dayKey(buyAt) == dayKey(now) and c[2] < tonumber(date("%H", buyAt)) or false
+    if tonight then out[#out + 1] = "|cff8fd0aeBuy today, sell tomorrow.|r" end
+    return out, fits, buyAt, tonight
 end

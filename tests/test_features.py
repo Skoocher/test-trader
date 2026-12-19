@@ -100,6 +100,19 @@ class Features(unittest.TestCase):
         MarketTrader_Data.items = items; MarketTrader_Data.names = {}
         function lines(kind, k) local t = {}; for _, r in ipairs((NS.KitLines(kind, k))) do t[#t + 1] = (r.on and '' or '-') .. r.name end return table.concat(t, ', ') end"""
 
+    # Firewater: compared on what 5 actually cost from the listings, and within 5% the one that sells more.
+    def test_kit_options_compare_the_full_cost(self):
+        self.x(self.KIT + """; local w, d = 990, KID['Distilled Firewater']; KID['Winterfall Firewater'] = w; NAME[w] = 'Winterfall Firewater'
+            MarketTrader_Data.items[w] = { 'Winterfall Firewater', 1000, 1200, 900, 5, 'Moving', 0 }; MarketTrader_Data.items[d][2] = 2000; MarketTrader_Data.names = {}
+            MarketTrader_Data.book = { [w] = { 1000, 1, 3000, 40 }, [d] = { 2000, 50 } }
+            function water() for _, r in ipairs((NS.KitLines('pve', FURY))) do if r.name:find('Firewater') then return r.name .. ' ' .. r.cost end end end
+            FURY = { class = 'WARRIOR', spec = 2, tier = 'best', raids = 2, hours = 3, raid = 'ony', set = {} }""")
+        self.assertEqual(self.e("water()"), "Distilled Firewater 10000")                       # Winterfall's 10s is only one: 5 would cost 1g 30s
+        self.x("MarketTrader_Data.book = { [990] = { 2050, 40 }, [KID['Distilled Firewater']] = { 2000, 50 } }; MarketTrader_Data.items[990][2] = 2050")
+        self.assertEqual(self.e("water()"), "Winterfall Firewater 10250")                      # within 5%, and it sells more
+        self.x("MarketTrader_Data.book = { [990] = { 1000, 3, 3000, 40 }, [KID['Distilled Firewater']] = { 2000, 50 } }; MarketTrader_Data.items[990][2] = 1000")
+        self.assertEqual(self.e("water()"), "Winterfall Firewater 9000")                       # 3 at 10s and 2 at 30s: cheaper in all
+
     def test_kits_follow_the_guides_and_the_raid(self):
         self.x(self.KIT)
         fury = "{ class = 'WARRIOR', spec = 2, tier = 'best', raids = 2, hours = 3, raid = 'ony', set = {} }"
@@ -190,6 +203,60 @@ class Features(unittest.TestCase):
     def test_a_numbered_name_gives_way_to_the_games(self):
         self.x("MarketTrader_Data.names = { [705] = 'Item 705' }"); self.assertEqual(self.e("NS.GoodName(705)"), "Odd")
 
+
+
+class Playtimes(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+    CLOCK = """function at(day, hour, min) return os.time({ year = 2026, month = 12, day = 14 + day, hour = hour, min = min or 0 }) end      -- day 0 = Monday 14 December
+        function GetServerTime() return T end; T = at(0, 12)"""
+
+    def test_hours_and_quick_changes(self):
+        self.x(self.CLOCK)
+        self.assertEqual(self.e("NS.PlayText()"), "Playtimes not set"); self.assertTrue(self.e("NS.Active(at(0, 4))"))           # not set: always on
+        self.assertFalse(self.e("NS.SetPlayDay(1, 'evenings')")); self.assertTrue(self.e("NS.SetPlayDay(1, '19-23')")); self.assertTrue(self.e("NS.SetPlayDay(2, '18:30 - 01:00')")); self.assertTrue(self.e("NS.SetPlayDay(3, 'off')"))
+        for day, hour, minute, on in ((0, 20, 0, True), (0, 18, 59, False), (0, 23, 0, False), (1, 18, 30, True), (2, 0, 30, True), (2, 1, 0, False), (2, 20, 0, False), (3, 20, 0, False)):
+            self.assertEqual(self.e(f"NS.Active(at({day}, {hour}, {minute}))"), on, (day, hour, minute))
+        self.assertEqual(self.e("NS.PlayText()"), "Off now"); self.assertEqual(self.e("NS.NextActive(T)"), self.e("at(0, 19)"))
+        self.assertIn("until 01:00", self.e("NS.PlayUntil(1)")); self.assertTrue(self.e("NS.Active(at(0, 15))")); self.assertTrue(self.e("NS.Active(at(1, 0, 30))")); self.assertEqual(self.e("NS.PlayText()"), "On until 01:00")
+        self.assertIn("off on Tuesday", self.e("NS.PlayOffTomorrow()")); self.assertFalse(self.e("NS.Active(at(1, 20))"))
+        self.assertIn("usual week", self.e("NS.PlayUsual()")); self.assertTrue(self.e("NS.Active(at(1, 20))")); self.assertFalse(self.e("NS.Active(at(0, 15))"))
+        self.x("NS.OpenSettings(); P = MarketTraderFrame.Settings; P.play[4].text = '20-22'; P.play[4].scripts.OnTextChanged(P.play[4], true)"); self.assertEqual(self.e("NS.PlayDay(4)"), "20-22")
+        self.x("P.play[4].text = ''; P.play[4].scripts.OnTextChanged(P.play[4], true)"); self.assertIsNone(self.e("NS.PlayDay(4)"))
+
+    # A daily cycle: cheapest at 03:00, dearest and busiest around midday.
+    CYCLE = """local curve = {}; for h = 0, 23 do curve[h + 1] = h == 3 and 800 or h >= 19 and 900 or h >= 11 and h <= 15 and 1200 or 1000 end
+        MarketTrader_Data.items[701][8] = curve; MarketTrader_Data.cycle = { [701] = { 3, 13, 82, 11, 41 } }
+        X = { id = 701, kind = 'Daily cycle', days = 1, units = 20, limit = 82, sell = 120 }
+        function steps() local l, fits, buyAt, tonight = NS.TradeSteps(X); return PLAIN(table.concat(l, ' / ')), fits, buyAt, tonight end"""
+
+    def test_trade_steps_follow_the_cycle_and_your_hours(self):
+        self.x(self.CLOCK + "; " + self.CYCLE)
+        text, fits, buy, tonight = self.e("steps()")
+        self.assertIn("1. Buy tomorrow 03:00, when it's usually cheapest. Up to 20 at no more than 82c each.", text)
+        self.assertIn("2. List it straight after, for 24 hours, at 1s 20c. It ends Wednesday 03:00", text); self.assertIn("3. Sells usually 11:00–14:00 (41% of its sales), and it's dearest around 13:00 on 82% of days.", text)
+        self.assertTrue(fits); self.assertEqual(buy, self.e("at(1, 3)")); self.assertFalse(tonight)
+        self.x("T = at(0, 2)"); self.assertEqual(self.e("(select(3, steps()))"), self.e("at(0, 3)"))
+        # On only in the evenings: buy at the cheapest hour you're on, if it still pays.
+        self.x("T = at(0, 12); for k = 1, 7 do NS.SetPlayDay(k, '19-23') end"); text, fits, buy, tonight = self.e("steps()")
+        self.assertIn("1. Buy tonight 19:00, the cheapest hour while you're on.", text); self.assertTrue(fits); self.assertTrue(tonight); self.assertIn("Buy today, sell tomorrow.", text)
+        self.assertIn("ends tomorrow 19:00, while you're on", text)                                  # covers the midday rush and ends when you're back
+        self.x("for h = 20, 24 do MarketTrader_Data.items[701][8][h] = 1150 end"); self.assertFalse(self.e("(select(2, steps()))"))   # evening prices too dear: doesn't fit
+        self.assertIn("outside your playtimes", self.e("(steps())"))
+        # Any other trade: buy now, or when you're next on.
+        self.x("X.kind = 'Deal'; MarketTrader_Data.cycle = {}"); self.assertIn("1. Buy when you're next on, tonight 19:00", self.e("(steps())")); self.assertIn("3. Sells at any time", self.e("(steps())"))
+        self.x("NS.PlayUsual(); for k = 1, 7 do NS.SetPlayDay(k, nil) end"); self.assertIn("1. Buy now, up to 20", self.e("(steps())"))
+
+    def test_trades_page_filters(self):
+        self.x(self.CLOCK + "; " + self.CYCLE + """; MONEY = 10 ^ 9
+            MarketTrader_Data.chances = { { 'cycle', 701, 82, 120, 20, 500, 'Usually cheapest around 03:00.', 'Medium' }, { 'deal', 701, 90, 120, 10, 200, 'w', 'Low' }, { 'trend', 701, 90, 130, 10, 300, 'r', 'High' } }
+            MarketTrader_Data.timed = {}; MarketTraderDB.ui.mine = false; NS.Open('main'); click('Trades'); P = MarketTraderFrame.Trades; F = MarketTraderDB.trade
+            function kinds() local t = {}; for _, r in ipairs(P.table.rows) do if r:IsVisible() then t[#t + 1] = r.x.strat end end return table.concat(t, ',') end""")
+        self.assertEqual(self.e("kinds()"), "cycle,trend,deal")                                       # profit a day: 500 in a day, then 300 and 200 over 3 days
+        self.x("F.chance = 80; NS.Refresh()"); self.assertEqual(self.e("kinds()"), "cycle,deal")         # held on 82% of days; low risk counts as 80
+        self.x("F.chance = nil; F.hold = 1; NS.Refresh()"); self.assertEqual(self.e("kinds()"), "cycle")
+        self.x("F.hold = nil; for k = 1, 7 do NS.SetPlayDay(k, '19-23') end; for h = 20, 24 do MarketTrader_Data.items[701][8][h] = 1150 end; F.fits = true; NS.Refresh()"); self.assertEqual(self.e("kinds()"), "trend,deal")
+        self.x("P.play.scripts.OnClick(); click('On until 03:00 tonight')"); self.assertEqual(self.e("kinds()"), "cycle,trend,deal"); self.assertEqual(self.e("P.play.text"), "On until 03:00")
+        self.x("P.kind.scripts.OnClick(); click('Daily cycle (1)')"); self.assertEqual(self.e("kinds()"), "cycle"); self.assertIn("1. Buy", self.e("PLAIN(table.concat(select(2, P.table.tip(P.table.rows[1].x)), ' '))"))
 
 if __name__ == "__main__":
     unittest.main()

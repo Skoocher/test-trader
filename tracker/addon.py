@@ -195,6 +195,10 @@ def data_lua(s, ver=""):
         extra, r = "", made.get(c["id"]) if c["strat"] in ("craft", "disenchant") else None
         if r: extra = ",{" + ",".join(f"[{p['id']}]={num(p['cost'])}" for p in r["parts"]) + "}" + (f",{r['main']}" if c["strat"] == "disenchant" else ",0") + f",{quote(c.get('prof', 'alchemy'))}" + f",{num((r.get('learn') or {}).get('skill'))},{quote(where(r.get('learn')))}"
         lines.append(f"{{{quote(c['strat'])},{c['id']},{c['buy']},{c['sell']},{c['units']},{c['profit']},{quote(c['why'])},{quote(c['risk'])}{extra}}},")
+    lines += ["},", "cycle={"]                                 # item: cheapest hour, dearest hour, % of days that held, first of the 3 busiest selling hours
+    for i in s["items"]:
+        t = i.get("timing") or {}
+        if t.get("buy") is not None: lines.append(f"[{i['id']}]={{{t['buy']},{t['sell']},{num(t.get('held'))},{num(t.get('peak', t['sell']))},{num(t.get('peak_share'))}}},")
     lines += ["},", "timed={"]                                 # days, item, most to pay, about what each costs, asking price, how many, sold in time out of 100 past times, falling
     for c in s.get("timed", []): lines.append(f"{{{c['days']},{c['id']},{c['buy']},{c['cost']},{c['sell']},{c['units']},{c['hit']},{int(c['falling'])},{num(round(c.get('allow') or 0))}}},")
     lines += ["},", "practice={" + ",".join(f"[{d}]={{{p['n']},{p['sold']},{p['won']},{num(p['ret'])}}}" for d, p in s.get("practice", {}).items()) + "},",

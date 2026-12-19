@@ -216,6 +216,20 @@ local function price(id)
     if m and m.cost > 0 and #m.missing == 0 then return m.each, m.each end
     return 0, 0
 end
+-- What each one really costs when you buy n: the listings in order, not just the cheapest one.
+local function costEach(id, n)
+    local d = id and ns.Item(id)
+    if d and d.min > 0 and ns.CostOf then return ns.CostOf(id, math.max(1, n)) / math.max(1, n) end
+    return (price(id))
+end
+local function sells(id) local d = id and ns.Item(id); return d and num(d.rate or d.sold) or 0 end
+-- a is the better buy than b: cheaper by more than 5%, or within 5% and it sells more.
+local function better(a, b)
+    if a.hour < b.hour * .95 then return true end
+    if b.hour < a.hour * .95 then return false end
+    if a.sold ~= b.sold then return a.sold > b.sold end
+    return a.hour < b.hour
+end
 local function idOf(name)
     local id = ns.IdFromName(name)
     if id == 0 and name == "Elixir of Giants" then id = ns.IdFromName("Elixir of Greater Strength") end
@@ -287,15 +301,20 @@ function ns.KitLines(kind, k)
         elseif s.pair then
             -- The cheaper pair per hour, or the one you switched to.
             local best, cost = nil, {}
+            local rank = {}
             for i, p in ipairs(s.options) do
-                local c, ok = 0, true
+                local c, ok, sold = 0, true, math.huge
                 for _, name in ipairs(p) do
-                    local id = idOf(name); local each = price(id); local mins = ns.Minutes(id, name, "elixir")
+                    local id = idOf(name); local mins = ns.Minutes(id, name, "elixir")
+                    local n = math.max(1, (m.carry[name] or CARRY.elixir or 5) - held(id))
+                    local each = costEach(id, n)
                     if each <= 0 then ok = false end
                     c = c + each / math.max(1, mins) * 60
+                    sold = math.min(sold, sells(id))
                 end
                 cost[i] = ok and c or math.huge
-                if not best or cost[i] < cost[best] then best = i end
+                rank[i] = { hour = cost[i], sold = sold }
+                if not best or better(rank[i], rank[best]) then best = i end
             end
             local pick = m.pick[pkey] or best
             local o = pick == 1 and 2 or 1
@@ -309,8 +328,9 @@ function ns.KitLines(kind, k)
             -- the two firewaters, and anything in the budget kit go by the cheapest per hour.
             local pick, all = m.pick[pkey], {}
             for i, name in ipairs(s.options) do
-                local id = idOf(name); local each = price(id); local mins = ns.Minutes(id, name, s.kind) or 60
-                all[i] = { name = name, each = each, hour = each > 0 and each / math.max(1, mins) * 60 or math.huge }
+                local id = idOf(name); local mins = ns.Minutes(id, name, s.kind) or 60
+                local each = costEach(id, math.max(1, (m.carry[name] or CARRY[s.kind] or 5) - held(id)))
+                all[i] = { name = name, each = each, hour = each > 0 and each / math.max(1, mins) * 60 or math.huge, sold = sells(id) }
             end
             if not pick then
                 pick = 1
@@ -318,7 +338,7 @@ function ns.KitLines(kind, k)
                 elseif s.kind == "food" or s.cheap or tier == "budget" and s.kind == "weapon" then
                     local want = FOOD[s.options[1]]
                     for i, o in ipairs(all) do
-                        if (s.kind ~= "food" or FOOD[o.name] == want) and o.hour < all[pick].hour then pick = i end
+                        if (s.kind ~= "food" or FOOD[o.name] == want) and better(o, all[pick]) then pick = i end
                     end
                 end
             end
@@ -336,7 +356,11 @@ function ns.KitLines(kind, k)
             r.cost, r.costUsual = 0, 0
             for _, p in ipairs(r.parts) do p.get = math.max(0, p.n * r.get - p.have); r.cost = r.cost + p.get * p.each end
             r.costUsual = r.get * r.usual
-        else r.cost, r.costUsual = r.get * r.each, r.get * r.usual end
+        else
+            local d = r.id and ns.Item(r.id)
+            r.cost = r.get > 0 and d and d.min > 0 and ns.CostOf(r.id, r.get) or r.get * r.each          -- the listings it takes, not just the cheapest
+            r.costUsual = r.get * r.usual
+        end
         if r.on then
             if r.kind == "flask" then t.flasks = t.flasks + r.cost else t.now, t.usual = t.now + r.cost, t.usual + r.costUsual end
         end
