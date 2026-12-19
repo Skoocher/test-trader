@@ -144,7 +144,7 @@ class Features(unittest.TestCase):
         self.x("MarketTraderDB.owned.Alch = { KID['Bear Bruscitti'] .. ':9:1000', 0, T }"); self.assertEqual(self.e(food).get, 1)     # on auction doesn't count
         self.assertIn("1 Bear Bruscitti", self.e("NS.KitPlan()"))
         self.assertIn("buy:1 Bear Bruscitti", self.e("steps()"))
-        self.assertIn("Kit for Bankalt", " ".join(r["title"] for r in self.e("NS.JobRows()").values() if r["title"]))
+        t = [r["title"] for r in self.e("NS.JobRows()").values() if r["title"]]; self.assertIn("   Kit  ", " ".join(t)); self.assertLess(t.index("|cffffd100- Bankalt (you)|r"), [k for k, x in enumerate(t) if x.startswith("   Kit")][0])
 
     def test_blasted_lands_parts_and_hand_in(self):
         self.x(self.KIT + "; K = NS.KitChoice(); K.class, K.spec = 'WARRIOR', 2; NS.KitToggle('pve', 'blasted')")
@@ -257,6 +257,44 @@ class Playtimes(unittest.TestCase):
         self.x("F.hold = nil; for k = 1, 7 do NS.SetPlayDay(k, '19-23') end; for h = 20, 24 do MarketTrader_Data.items[701][8][h] = 1150 end; F.fits = true; NS.Refresh()"); self.assertEqual(self.e("kinds()"), "trend,deal")
         self.x("P.play.scripts.OnClick(); click('On until 03:00 tonight')"); self.assertEqual(self.e("kinds()"), "cycle,trend,deal"); self.assertEqual(self.e("P.play.text"), "On until 03:00")
         self.x("P.kind.scripts.OnClick(); click('Daily cycle (1)')"); self.assertEqual(self.e("kinds()"), "cycle"); self.assertIn("1. Buy", self.e("PLAIN(table.concat(select(2, P.table.tip(P.table.rows[1].x)), ' '))"))
+
+
+class Release121(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # Newer data carries looser suggestions with their chance; your thresholds pick from them. Gold an hour uses the cast time.
+    def test_thresholds_pick_from_looser_crafts(self):
+        self.x("""MarketTrader_Data.crafts = { { 700, 1, 12, 310, 4999, 1, 50000, 95, 'List it now.', 'alchemy', 300, 0, 0, 80 },
+                { 702, 1, 40, 100, 160, 1, 1600, 60, 'List it now.', 'alchemy', 200, 0, 0, 55 },
+                { 703, 1, 1, 9000, 30000, 1, 19000, 64, 'List it now.', 'alchemy', 200, 1, 0, 62 } }
+            MarketTraderDB.ui.recipes = 'all'; function ids() local t = {}; for _, c in ipairs(NS.Crafts()) do t[#t + 1] = c.id end return table.concat(t, ',') end""")
+        self.assertEqual(self.e("ids()"), "700,703")                                             # 702: 55% and 16s; the cooldown craft passes at 62%
+        self.x("NS.SetT('craftChance', 50); NS.SetT('craftLeast', 1000); NS.SetT('craftHour', 0)"); self.assertEqual(self.e("ids()"), "700,702,703")
+        self.x("NS.SetT('coolChance', 70)"); self.assertEqual(self.e("ids()"), "700,702")
+        self.assertAlmostEqual(self.e("NS.PerHour(702, 40, 1)"), 40 / 5 * 3600)                  # 5 seconds a craft until the window is read
+        self.x("NS.SetT('craftHour', 30000)"); self.assertEqual(self.e("ids()"), "700")           # 702 makes 2g 88s an hour
+        self.x("MarketTraderDB.cast[702] = 1.5"); self.assertEqual(self.e("ids()"), "700,702")      # its real cast time is shorter
+        self.x("MarketTraderDB.cast[700] = 300; MarketTraderDB.ui.craftSort = 'hour'"); self.assertEqual(self.e("ids()"), "702,700")            # 9g 60s an hour beats 5g
+        self.assertEqual(self.e("NS.T('busy')"), 100); self.x("NS.SetT('busy', 5)"); self.assertEqual(self.e("NS.T('busy')"), 100)     # can't go under what the tracker used
+        self.x("NS.SetT('craftChance', nil)"); self.assertEqual(self.e("NS.T('craftChance')"), 70)
+
+    def test_cast_time_read_from_the_profession_window(self):
+        self.x("""function GetSpellInfo(id) return 'x', nil, nil, id == 501 and 3000 or 0 end
+            function GetProfessions() return 1 end; function GetProfessionInfo() return 'Alchemy', 'i', 300, 300, 1, 1, 171 end
+            C_TradeSkillUI = { IsTradeSkillReady = function() return true end, GetBaseProfessionInfo = function() return { professionID = 171 } end, GetAllRecipeIDs = function() return { 501 } end,
+                GetRecipeInfo = function() return { learned = true } end, GetRecipeSchematic = function() return { outputItemID = 700 } end }
+            fire('SKILL_LINES_CHANGED'); NS.ReadRecipes()""")
+        self.assertEqual(self.e("MarketTraderDB.cast[700]"), 3); self.assertEqual(self.e("select(2, NS.CastTime(700))"), True)
+
+    def test_thresholds_tab(self):
+        self.x("NS.OpenSettings(); P = MarketTraderFrame.Settings; P.thresholds.scripts.OnClick(); function row(k) for _, r in ipairs(P.thr) do if r.t[1] == k then return r end end end")
+        self.assertTrue(self.e("row('craftHour').box:IsShown()")); self.assertFalse(self.e("P.sliders[1]:IsShown()"))
+        self.x("local b = row('craftHour').box; b.text = '35g'; b.scripts.OnTextChanged(b, true)"); self.assertEqual(self.e("NS.T('craftHour')"), 350000)
+        self.x("NS.Refresh()"); self.assertIn("Standard: 20g.", self.e("PLAIN(row('craftHour').note.text)"))
+        self.x("local b = row('chance').box; b.text = 'lots'; b.scripts.OnTextChanged(b, true); NS.Refresh()"); self.assertIn("Type a number", self.e("P.thrHelp.text"))
+        self.x("row('craftHour').reset.scripts.OnClick()"); self.assertEqual(self.e("NS.T('craftHour')"), 200000)
+        self.x("local b = row('sure').box; b.text = '83'; b.scripts.OnTextChanged(b, true)"); self.assertEqual(self.e("MarketTraderDB.ui.sure"), 85)
+        self.x("P.general.scripts.OnClick()"); self.assertTrue(self.e("P.sliders[1]:IsShown()"))
 
 if __name__ == "__main__":
     unittest.main()

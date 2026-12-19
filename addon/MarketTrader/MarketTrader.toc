@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Market Trader
 ## Notes: Finds trading chances, prepares your listings and records your trades. Type /mkt
-## Version: 1.20.0
+## Version: 1.21.0
 ## SavedVariables: MarketTraderDB
 ## AddonCompartmentFunc: MarketTrader_Toggle
 

@@ -200,11 +200,11 @@ def data_lua(s, ver=""):
         t = i.get("timing") or {}
         if t.get("buy") is not None: lines.append(f"[{i['id']}]={{{t['buy']},{t['sell']},{num(t.get('held'))},{num(t.get('peak', t['sell']))},{num(t.get('peak_share'))}}},")
     lines += ["},", "timed={"]                                 # days, item, most to pay, about what each costs, asking price, how many, sold in time out of 100 past times, falling
-    for c in s.get("timed", []): lines.append(f"{{{c['days']},{c['id']},{c['buy']},{c['cost']},{c['sell']},{c['units']},{c['hit']},{int(c['falling'])},{num(round(c.get('allow') or 0))}}},")
+    for c in s.get("timed", []): lines.append(f"{{{c['days']},{c['id']},{c['buy']},{c['cost']},{c['sell']},{c['units']},{c['hit']},{int(c['falling'])},{num(round(c.get('allow') or 0))},{c.get('odds', c['hit'])}}},")
     lines += ["},", "practice={" + ",".join(f"[{d}]={{{p['n']},{p['sold']},{p['won']},{num(p['ret'])}}}" for d, p in s.get("practice", {}).items()) + "},",
               "band={" + ",".join(f"[{i['id']}]={{{','.join(f'{v:g}' for v in i['band'])}}}" for i in s["items"] if i.get("band")) + "},"]   # sells well from, to, how many a day, how many a day at the top
     lines += ["crafts={"]                                      # item, made per craft, how many, cost each, asking price, days, profit, sold in time %, why, profession, skill, has a cooldown
-    for c in s.get("workshop", []): lines.append(f"{{{c['id']},{c['makes']},{c['units']},{c['cost']},{c['sell']},{c['days']},{c['profit']},{c['hit']},{quote(c['why'])},{quote(c['prof'])},{num(c['skill'])},{int(c['slow'])},{num(round(c.get('allow') or 0))}}},")
+    for c in s.get("workshop", []): lines.append(f"{{{c['id']},{c['makes']},{c['units']},{c['cost']},{c['sell']},{c['days']},{c['profit']},{c['hit']},{quote(c['why'])},{quote(c['prof'])},{num(c['skill'])},{int(c['slow'])},{num(round(c.get('allow') or 0))},{c.get('odds', c['hit'])}}},")
     lines += ["},", "made={" + ",".join(f"[{d}]={{{p['n']},{p['sold']},{p['won']},{num(p['ret'])}}}" for d, p in s.get("made_score", {}).items()) + "},",
               "plain={" + ",".join(f"[{i}]=true" for i in s.get("plain", ())) + "},",
               "paused={" + ",".join(f"[{i}]={p[0]}" for i, p in sorted((s.get("paused") or {}).items())) + "},",

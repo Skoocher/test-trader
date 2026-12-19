@@ -46,6 +46,13 @@ def describe(rows, now, daily=(), about=None):
     if d["typical"] is None:
         old = [r[LOW] for r in daily if r[T] > now - 8 * DAY] + ([median(week)] if week else [])
         if len(old) >= 3: d["typical"] = round(median(old))
+    # After a crash the week's middle lags behind: when each of the last 2 days sits 25% or more under it, they are the usual price.
+    two = [r[LOW] for r in recent(rows, now, 2 * DAY) if r[QTY]]
+    one = [r[LOW] for r in recent(rows, now, DAY) if r[QTY]]
+    prev = [r[LOW] for r in rows if now - 2 * DAY < r[T] <= now - DAY and r[QTY]]
+    if d["typical"] and len(one) >= 12 and len(prev) >= 12 and max(median(one), median(prev)) <= d["typical"] * .75:
+        d["dropped"] = round((1 - median(two) / d["typical"]) * 100)
+        d["typical"] = round(median(two))
     long = [r[SOLD] for r in recent(rows, now, 7 * DAY) if r[SOLD] is not None]
     if len(long) >= 48: d["sold7"] = round(sum(long) / len(long) * 168, 1)
     old = [r[LOW] for r in rows if now - 84 * HOUR <= r[T] <= now - 60 * HOUR and r[QTY]]

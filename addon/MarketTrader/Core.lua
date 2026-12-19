@@ -198,7 +198,7 @@ local function notePost(kind)
 end
 
 function ns.ReadOwned()
-    local list, pending, ids = {}, 0, {}
+    local list, pending, ids, ends = {}, 0, {}, {}
     for _, o in ipairs(C_AuctionHouse.GetOwnedAuctions() or {}) do
         local id, price = plain(o.itemKey and o.itemKey.itemID), num(o.buyoutAmount)
         if o.status == (Enum.AuctionStatus and Enum.AuctionStatus.Sold or 1) then pending = pending + price
@@ -207,11 +207,14 @@ function ns.ReadOwned()
             local key = id .. ":" .. price
             ids[key] = ids[key] or {}
             if num(o.auctionID) > 0 then table.insert(ids[key], { num(o.auctionID), num(o.quantity) }) end
+            if num(o.timeLeftSeconds) > 0 then ends[key] = math.max(ends[key] or 0, now() + num(o.timeLeftSeconds)) end      -- when it expires
             if o.itemLink and not ns.Item(id) then DB.names[id] = clean(o.itemLink:match("%[(.-)%]") or "") end
         end
     end
     ns.ids = ids                                         -- what Cancel needs; only good while the auction house is open
     DB.owned[char] = { table.concat(list, ","), pending, now() }
+    if type(DB.ownedEnd) ~= "table" then DB.ownedEnd = {} end
+    DB.ownedEnd[char] = ends
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -347,7 +350,8 @@ function ns.Cancel(row, say)
     if not ns.atAuctionHouse or row.who ~= char then return say("Open the auction house on " .. row.who .. " to cancel this.") end
     if not x then return say("The game hasn't listed your auctions yet. Open its own Auctions tab once, then try again.") end
     if not C_AuctionHouse.CanCancelAuction(x[1]) then return say("The game won't let this one be cancelled. It may have just sold.") end
-    cancelling = { id = x[1], say = say, text = ("Cancelled %d %s. Collect them from your mailbox, then they are under Sell again."):format(x[2], row.name) }
+    cancelling = { id = x[1], say = say, text = ("Cancelled %d %s. They're in your mailbox now: collect them, and the Sell panel lines up the relist."):format(x[2], row.name) }
+    DB.cancelled = DB.cancelled or {}; DB.cancelled[row.id] = { at = now(), price = row.relist }
     say("Cancelling...")
     C_AuctionHouse.CancelAuction(x[1])
 end
@@ -377,7 +381,7 @@ function on.ADDON_LOADED(name)
     if name ~= "MarketTrader" then return end
     MarketTraderDB = type(MarketTraderDB) == "table" and MarketTraderDB or {}
     DB = MarketTraderDB
-    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade", "queue", "sent", "spell", "made", "gather", "cool", "coolSpells", "coolGroup", "amount", "intent", "watch", "watchSaid", "lots", "legacy", "fav", "targets", "needs", "effect", "stationId", "kit" }) do DB[k] = DB[k] or {} end
+    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade", "queue", "sent", "spell", "made", "gather", "cool", "coolSpells", "coolGroup", "amount", "intent", "watch", "watchSaid", "lots", "legacy", "fav", "targets", "needs", "effect", "stationId", "kit", "cast", "thr", "cancelled", "ownedEnd" }) do DB[k] = DB[k] or {} end
     ns.DB = DB
     ns.SetupUI(); ns.ReadyUI(); ns.ReadyMail()
 

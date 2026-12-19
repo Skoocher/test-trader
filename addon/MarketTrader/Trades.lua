@@ -2,7 +2,7 @@
 local _, ns = ...
 local num = ns.num
 ns.PERIOD = { Daily = 1, ["3 days"] = 3, Weekly = 7 }
-ns.SORTS = { { "Most profit a day", "perDay" }, { "Most profit in all", "profit" }, { "Most profit each", "each" }, { "Cheapest first", "price" }, { "Sold in time most often", "hit" } }
+ns.SORTS = { { "Most profit a day", "perDay" }, { "Most gold an hour (crafts)", "hour" }, { "Most profit in all", "profit" }, { "Most profit each", "each" }, { "Cheapest first", "price" }, { "Sold in time most often", "hit" } }
 
 local function cut() return 1 - (MarketTrader_Data.cut or 5) / 100 end
 -- Where it sells in good numbers: { from, to, sold a day, sold a day at the top price }.
@@ -37,8 +37,68 @@ local function buy(id, limit, most)
 end
 
 -- Gold you can use: what this character carries, less 2g kept back.
-local KEEP = 20000
-function ns.Spendable() return math.max(0, (GetMoney and num(GetMoney()) or 0) - KEEP) end
+---------------------------------------------------------------------------------------------------
+-- Your thresholds (Settings > Thresholds). The tracker sends looser suggestions too, and these decide what you see.
+-- { key, group, label, default, min, max, step, kind }  kinds: money (copper), pct, n
+local THRESH = {
+    { "craftHour", "Crafting", "Gold an hour of crafting, at least", 200000, 0, 5000000, 10000, "money" },
+    { "craftMargin", "Crafting", "Margin after the cut, at least", 10, 0, 100, 1, "pct" },
+    { "craftChance", "Crafting", "Chance of selling in time, at least", 70, 50, 95, 5, "pct" },
+    { "coolChance", "Crafting", "Cooldown crafts: chance within a day, at least", 60, 50, 95, 5, "pct" },
+    { "craftLeast", "Crafting", "Total profit, at least", 5000, 1000, 1000000, 1000, "money" },
+    { "chance", "Trades", "Chance of selling in time, at least", 70, 50, 95, 5, "pct" },
+    { "least", "Trades", "Profit per trade, at least", 3000, 1000, 1000000, 1000, "money" },
+    { "deal", "Trades", "Deals: under the usual price by at least", 15, 15, 60, 1, "pct" },
+    { "busy", "Sales needed", "Goods under 20s: sold a day, at least", 100, 100, 5000, 10, "n" },
+    { "slow", "Sales needed", "Goods 20s or more: sold a day, at least", 10, 10, 1000, 1, "n" },
+    { "hold", "Listing", "Hold when the price is under its usual by", 10, 3, 50, 1, "pct" },
+    { "maxSpend", "Gold", "Most to spend on one item", 500000, 10000, 100000000, 10000, "money" },
+    { "keep", "Gold", "Gold kept back", 20000, 0, 10000000, 10000, "money" },
+    { "share", "Gold", "Share of your gold for one item", 25, 5, 100, 5, "pct" },
+}
+ns.THRESH = THRESH
+local DEFAULT = {}
+for _, t in ipairs(THRESH) do DEFAULT[t[1]] = t end
+-- The lowest the tracker sends: you can't go below what it filtered with.
+local function floorOf(k)
+    local r = MarketTrader_Data.rules or {}
+    if k == "deal" then return num(r.deal) > 0 and r.deal or 15 end
+    if k == "busy" then return num(r.busy) > 0 and r.busy or 100 end
+    if k == "slow" then return num(r.slow) > 0 and r.slow or 10 end
+    return DEFAULT[k][5]
+end
+function ns.ThreshMin(k) return floorOf(k) end
+function ns.T(k)
+    local t, v = DEFAULT[k], ns.DB.thr and ns.DB.thr[k]
+    if v == nil then v = t[4] end
+    return math.max(floorOf(k), math.min(t[6], v))
+end
+function ns.SetT(k, v)
+    if type(ns.DB.thr) ~= "table" then ns.DB.thr = {} end
+    if v == nil then ns.DB.thr[k] = nil; return end
+    local t = DEFAULT[k]
+    ns.DB.thr[k] = math.max(floorOf(k), math.min(t[6], v))
+end
+function ns.ThreshDefault(k) return DEFAULT[k][4] end
+function ns.Raised(k) return ns.T(k) > floorOf(k) end
+-- Sells enough a day for its price? The tracker already checked its own minimum, so this only bites when you've raised yours.
+function ns.SellsEnough(id, price)
+    local d = ns.Item(id)
+    if not (ns.Raised("busy") or ns.Raised("slow")) or not d or not d.rate then return true end
+    local cheap = num(MarketTrader_Data.rules and MarketTrader_Data.rules.cheap); if cheap == 0 then cheap = 2000 end
+    return d.rate >= (num(price) < cheap and ns.T("busy") or ns.T("slow"))
+end
+
+-- How long a craft takes: its cast time, read from the profession window, or an estimate until then.
+ns.CAST_GUESS = 5
+function ns.CastTime(id) local s = ns.DB.cast and ns.DB.cast[id]; return s and s > 0 and s or ns.CAST_GUESS, s ~= nil and s > 0 end
+-- Gold an hour of crafting: profit per item x items per craft, over the seconds a craft takes.
+function ns.PerHour(id, eachProfit, makes)
+    local secs = ns.CastTime(id)
+    return num(eachProfit) * math.max(1, num(makes)) / math.max(.5, secs) * 3600
+end
+
+function ns.Spendable() return math.max(0, (GetMoney and num(GetMoney()) or 0) - ns.T("keep")) end
 -- What n cost, cheapest first. Past the last listing, the dearest price is assumed.
 function ns.CostOf(id, n)
     local got, cost, top = 0, 0, 0
@@ -103,13 +163,15 @@ function ns.Timed(days, f)
         if c[1] == days then
             local id, d, most = c[2], ns.Item(c[2]), c[6]
             local first, cap = (ns.Book(id))[1], c[6]
-            if ns.DB.ui.fit and first then most = math.min(most, math.floor(gold / 4 / first[1])) end
+            if ns.DB.ui.fit and first then most = math.min(most, math.floor(gold * ns.T("share") / 100 / first[1])) end
+            if first then most = math.min(most, math.max(1, math.floor(ns.T("maxSpend") / first[1]))) end
             local n, cost = 0, 0
             if most > 0 then n, cost = buy(id, c[3], most) end
             local allow = c[9] or (d and d.pays or 0) * num(MarketTrader_Data.rules and MarketTrader_Data.rules.fee)     -- deposits likely lost on listings that expire first
             local after = c[5] * cut() - allow
             local each = n > 0 and after - cost / n or 0
-            if each > 0 then
+            local strict = c[10] ~= nil                                   -- newer data carries the marked-down chance; older data was already filtered
+            if each > 0 and (not strict or (c[10] >= ns.T("chance") and each * n >= ns.T("least"))) and ns.SellsEnough(id, c[5]) then
                 all = all + 1
                 local r = { id = id, name = ns.GoodName(id), days = days, limit = c[3], price = cost / n, sell = c[5], units = n, each = each, profit = each * n, hit = c[7], falling = c[8] == 1, cap = cap, key = days .. ":" .. id, allow = allow }
                 local amount, over = ns.Amount(r.key, r)

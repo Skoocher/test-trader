@@ -418,7 +418,7 @@ class Addon(unittest.TestCase):
         self.lua.execute("typed(V.qty, '9999')"); self.assertEqual((self.lua.eval("V.slide.value"), self.lua.eval("V.qty.text")), (400, "9999"))
         self.lua.execute("V.slide:SetValue(1); click('Post')"); self.assertEqual(self.posts(), ["14227x1@7299/2"])
 
-    OWN = """SAID = {}; OWNED = { { auctionID = 11, itemKey = { itemID = 14227 }, quantity = 60, buyoutAmount = 7500, status = 0 }, { auctionID = 12, itemKey = { itemID = 14227 }, quantity = 40, buyoutAmount = 7500, status = 0 },
+    OWN = """SAID = {}; OWNED = { { auctionID = 11, itemKey = { itemID = 14227 }, quantity = 60, buyoutAmount = 7500, status = 0, timeLeftSeconds = 7200 }, { auctionID = 12, itemKey = { itemID = 14227 }, quantity = 40, buyoutAmount = 7500, status = 0, timeLeftSeconds = 7200 },
             { auctionID = 13, itemKey = { itemID = 13463 }, quantity = 5, buyoutAmount = 9000, status = 0 } }; MarketTraderDB.owned.Alt = { '14227:9:9000', 0, T }
             MarketTrader_Data.book = { [14227] = { 7300, 300 } }; fire('OWNED_AUCTIONS_UPDATED'); NS.Open('main'); click('Auctions')
             function row(i) return MarketTraderFrame.Auctions.rows[i] end; function note() return MarketTraderFrame.Auctions.note.text end"""
@@ -429,10 +429,16 @@ class Addon(unittest.TestCase):
         self.assertEqual(self.lua.eval("#CANCELLED"), 0)                                # never by itself
         self.lua.execute("""for _, r in ipairs(MarketTraderFrame.Auctions.rows) do if r:IsVisible() then if r.row.who == 'Alt' then ALT = r elseif r.row.id == 14227 then MINE = r else GONE = r end end end""")
         self.assertFalse(self.lua.eval("ALT.more:IsShown()")); self.assertTrue(self.lua.eval("MINE.more:IsShown()"))
-        self.assertIn("Undercut|r: others are at 73s. Relist at 72s 99c to sell soon.", self.lua.eval("MINE.why.text"))
+        self.assertIn("Undercut|r: others are at 73s. |cff8fd0aeCancel and relist|r: about", self.lua.eval("MINE.why.text")); self.assertIn("Leave 2%, relist 84%.", self.lua.eval("MINE.why.text"))
+        tip = self.lua.eval("(function() local t, l = MarketTraderFrame.Auctions.tip(MINE.row); return PLAIN(table.concat(l, ' / ')) end)()")
+        for bit in ("300 listed cheaper than yours", "Leave it: about 2% chance it all sells in the 2 hours left", "Cancel and relist at 72s 99c for 8 hours: about 84% chance", "Cancelling loses the", "An expired listing loses it too", "Advice: cancel and relist", "straight to your mailbox"):
+            self.assertIn(bit, tip)
         self.lua.execute("MINE.more.scripts.OnClick()"); self.assertEqual(list(self.lua.eval("CANCELLED").values()), [11])
         self.lua.execute("OWNED = { OWNED[2], OWNED[3] }; fire('AUCTION_CANCELED', 11); fire('OWNED_AUCTIONS_UPDATED')")
-        self.assertIn("Cancelled 60 Ironweb Spider Silk. Collect them from your mailbox", self.lua.eval("note()"))
+        self.assertIn("Cancelled 60 Ironweb Spider Silk. They're in your mailbox now", self.lua.eval("note()"))
+        self.assertEqual(self.lua.eval("MarketTraderDB.cancelled[14227].price"), 7299)
+        self.lua.execute("MAIL = { { subject = 'Auction cancelled', items = { 14227, 60 }, expires = T + 86400 } }; PLAN = NS.MailPlan()")
+        self.assertEqual(self.lua.eval("PLAN.take[1].id"), 14227); self.assertIn("Cancelled at the auction house: take them to relist at about 72s 99c", self.lua.eval("PLAN.take[1].why"))
         self.assertEqual(self.lua.eval("MarketTraderDB.owned.Tester[1]"), "14227:40:7500,13463:5:9000")
         # The letter that brings them back must not take the other auction off as well.
         self.lua.execute("MAIL = { { subject = 'Auction canceled: Ironweb Spider Silk (60)', items = { 14227, 60 }, expires = T + 2592000 } }; fire('MAIL_INBOX_UPDATE')")

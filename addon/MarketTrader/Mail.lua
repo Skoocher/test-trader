@@ -65,6 +65,14 @@ function ns.MailPlan()
     local out, taken, mail = { take = {}, send = {}, keep = {} }, {}, inMail()
     local invest = {}
     if ns.Investments then for _, r in ipairs(ns.Investments().rows) do invest[r.id] = true end end
+    -- Cancelled at the auction house a moment ago: first out, to relist.
+    for id, c in pairs(ns.DB.cancelled or {}) do
+        if ns.now() - num(c.at) > 86400 then ns.DB.cancelled[id] = nil
+        elseif (mail[id] or 0) > 0 then
+            out.take[#out.take + 1] = { id = id, n = mail[id], why = "Cancelled at the auction house: take them to relist" .. (num(c.price) > 0 and " at about " .. ns.Money(c.price) or "") .. "." }
+            taken[id] = mail[id]
+        end
+    end
     for _, s in ipairs(ns.Steps(ns.char)) do
         if s.kind == "collect" then
             for _, g in ipairs(s.goods) do

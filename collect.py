@@ -22,7 +22,9 @@ DEFAULTS = dict(max_other_goods=500, deal_discount_percent=15, min_trade_margin_
                 always_follow=["Ironweb Spider Silk"], ah_ledger_market="forever.pvp.horde.eu", follow_all_materials=True, starter_history=True, min_chance_profit_copper=5000, crafting="all",
                 min_timed_profit_copper=3000, min_timed_margin_percent=5, max_timed_spend_copper=500000,
                 blizzard_news=True, cheap_item_copper=2000, min_sales_per_day_cheap=100, min_sales_per_day=10,
-                weekly_reset=[2, 4], raid_openings=[])                        # weekly reset: weekday (Monday 0) and hour in UTC, Wednesday 04:00 in Europe
+                weekly_reset=[2, 4], raid_openings=[],
+                cooldown_chance_percent=60,                                  # cooldown crafts (transmutes) need this chance of selling within a day
+                export_chance_percent=50, export_margin_percent=3, export_profit_copper=1000)   # looser floors: the addon and dashboard apply your own thresholds                        # weekly reset: weekday (Monday 0) and hour in UTC, Wednesday 04:00 in Europe
 
 
 def config():
@@ -61,10 +63,10 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=
     score = strategies.score(record, chances, full, now, cat, cfg)
     pasts = timed.ready(histories, now)
     calls = [c for c in timed.find(cat, info, books, pasts, now, cfg) if c["id"] not in stop]
-    practice = timed.score(record, calls, full, now, cat, cfg)
+    practice = timed.score(record, [c for c in calls if c["std"]], full, now, cat, cfg)      # practice follows only what the standard settings would suggest
     made = [c for c in workshop.find(cat, info, books, pasts, cfg) if c["id"] not in stop]
     lots = {i: t for i, p in pasts.items() if i in info and (info[i].get("sold24") or 0) >= 5 for t in [listing.table_for(p)] if t}     # batch sizes for the Sell panel
-    made_score = timed.score(record, made, full, now, cat, cfg, "crafted")
+    made_score = timed.score(record, [c for c in made if c["std"]], full, now, cat, cfg, "crafted")
     first = min((h["h"][0][0] for h in store.items.values() if h["h"]), default=now)
     return dict(updated=now, house=cfg["house_name"], ledger=cfg["ah_ledger_market"], tz=cfg["timezone"], cut=cfg["auction_house_cut_percent"], demo=demo,
                 first=first, source=cat["source"], missing=cat["missing"], batch=cfg["crafts_per_batch"], other=cfg["compare_with_house_name"] if other else None,

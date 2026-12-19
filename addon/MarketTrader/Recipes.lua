@@ -34,6 +34,9 @@ function ns.ReadRecipes()
         local made = info and call("GetRecipeSchematic", id, false)
         local product = made and num(made.outputItemID) or 0
         if product > 0 then
+            -- How long it takes: the recipe's own cast time.
+            local cast = GetSpellInfo and select(4, GetSpellInfo(id))
+            if num(cast) > 0 then ns.DB.cast[product] = num(cast) / 1000 end
             -- Which workstation it needs, and whether this recipe makes one.
             local req = call("GetRecipeRequirements", id)
             if type(req) == "table" then

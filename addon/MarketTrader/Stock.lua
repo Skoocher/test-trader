@@ -203,6 +203,59 @@ function ns.Auctions()
     return out, under
 end
 
+-- Undercut: leave it, or cancel and relist? Both lose the deposit on whatever doesn't sell, so cancelling costs the chance it
+-- would still have sold, plus the new deposit. { leave = { chance, sold, gold, hours }, relist = { ... }, lose, deposit, pick, why }
+local function chanceOf(sales, need) if need <= 0 then return 1 end local x = sales / need; return x * x / (1 + x * x) end
+function ns.CancelAdvice(r)
+    if not r.under or not r.relist then return end
+    local d = ns.Item(r.id)
+    local rate = d and num(d.rate) or 0
+    if rate <= 0 then return { why = "How fast it sells isn't known, so there's no estimate." } end
+    local cutP = 1 - (MarketTrader_Data.cut or 5) / 100
+    local ends = ns.DB.ownedEnd and ns.DB.ownedEnd[r.who] and ns.DB.ownedEnd[r.who][r.id .. ":" .. r.price]
+    local b = ns.DB.lots and ns.DB.lots[r.id]
+    if not ends and b and b.price == r.price then ends = b.at + b.hours * 3600 end
+    local left = ends and math.max(0, (ends - ns.now()) / 3600) or nil
+    local k = b and b.price == r.price and ({ [2] = 1, [8] = 2, [24] = 3 })[b.hours] or 3
+    local deposit = ns.DepositEach(r.id, k) * r.qty
+    local ahead = 0
+    for _, l in ipairs((ns.Book(r.id))) do if l[1] < r.price then ahead = ahead + l[2] end end
+    local per = rate / 24 * .75                                       -- new sellers keep arriving, so count three quarters of sales
+    local out = { deposit = deposit, ahead = ahead, left = left }
+    -- Leave it: everything cheaper has to go first.
+    local hours = left or 12
+    local sales = per * hours
+    local sold = math.max(0, math.min(r.qty, sales - ahead))
+    out.leave = { chance = math.min(.97, chanceOf(sales, ahead + r.qty)), sold = sold, hours = hours, gold = sold * r.price * cutP + deposit * sold / r.qty }
+    -- Cancel and relist just under the others, for the length the Sell panel would choose.
+    local plan = ns.ListPlan(r.id, r.relist, r.qty, ns.PaidEach(r.id, r.qty))
+    local nk = plan and plan.duration or 2
+    local nh = ns.LIST_HOURS[nk]
+    local newDep = ns.DepositEach(r.id, nk) * r.qty
+    local sales2 = per * nh
+    local sold2 = math.min(r.qty, sales2)
+    out.relist = { chance = math.min(.97, chanceOf(sales2, r.qty)), sold = sold2, hours = nh, deposit = newDep, gold = sold2 * r.relist * cutP - newDep * (1 - sold2 / r.qty) }
+    out.lose = deposit
+    local paid = ns.PaidEach(r.id, r.qty)
+    if paid and r.relist < ns.BreakEven(paid) then out.pick, out.why = "leave", "relisting would be under what you paid"
+    elseif out.relist.gold - out.leave.gold > math.max(newDep, r.qty * r.relist * .01) then out.pick, out.why = "cancel", ("about %s more expected"):format(ns.Money(math.floor(out.relist.gold - out.leave.gold)))
+    else out.pick, out.why = "leave", out.leave.chance >= .5 and "it should still sell" or "relisting gains too little for the new deposit" end
+    return out
+end
+function ns.CancelText(r, short)
+    local a = ns.CancelAdvice(r)
+    if not a or not a.leave then return a and a.why end
+    local pct = function(x) return math.floor(x * 100 + .5) .. "%" end
+    local lines = {
+        ("Leave it: about %s chance it all sells in %s%s (%d cheaper ahead), about %s back."):format(pct(a.leave.chance), a.left and (a.left < 1 and "under an hour" or math.floor(a.left + .5) .. " hours") or "the time left",
+            a.left and "" or " (time left not known, 12 hours assumed)", a.ahead, ns.Money(math.floor(a.leave.gold))),
+        ("Cancel and relist at %s for %d hours: about %s chance, about %s back. Cancelling loses the %s deposit; the new one is %s."):format(ns.Money(r.relist), a.relist.hours, pct(a.relist.chance), ns.Money(math.floor(a.relist.gold)), ns.Money(a.lose), ns.Money(a.relist.deposit)),
+        (a.pick == "cancel" and "|cff8fd0aeCancel and relist|r: " or "|cff8fd0aeLeave it|r: ") .. a.why .. ".",
+    }
+    if short then return lines[3] .. (" Leave %s, relist %s."):format(pct(a.leave.chance), pct(a.relist.chance)) end
+    return table.concat(lines, " ")
+end
+
 function ns.TellUndercut()
     if ns.toldUndercut then return end
     ns.toldUndercut = true

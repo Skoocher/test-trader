@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.20.0.
+For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.21.0.
 
 You get two things:
 
@@ -227,6 +227,32 @@ Lines marked **overnight** are buy today, sell tomorrow trades. The note at the 
 
 **Daily cycle** is a new kind. The tracker looks for goods that are cheaper at one hour and dearer at another on at least 70% of days, by 8% or more after the cut. The dear hour must be one when it actually sells: a high asking price at a quiet hour only means the cheap ones ran out. Gains over 60% are left out as thin markets. The day-of-week check now compares each day with the days around it, so a falling price isn't mistaken for a weekly pattern.
 
+## Thresholds
+
+Open **Settings**, then **Thresholds**, to set what counts as good enough. Each setting has its own **Reset**, and a note when it isn't the standard.
+
+| Group | Setting | Standard |
+|---|---|---|
+| Crafting | Gold an hour of crafting, at least | 20g |
+| | Margin after the cut, at least | 10% |
+| | Chance of selling in time, at least | 70% |
+| | Cooldown crafts: chance within a day, at least | 60% |
+| | Total profit, at least | 50s |
+| Trades | Chance of selling in time, at least | 70% |
+| | Profit per trade, at least | 30s |
+| | Deals: under the usual price by at least | 15% |
+| Sales needed | Goods under 20s: sold a day, at least | 100 |
+| | Goods 20s or more: sold a day, at least | 10 |
+| Listing | How sure a batch should be to sell before it expires | 90% |
+| | Hold when the price is under its usual by | 10% |
+| Gold | Most to spend on one item | 50g |
+| | Gold kept back | 2g |
+| | Share of your gold for one item | 25% |
+
+The tracker sends looser suggestions too, down to a 50% chance, a 3% margin and 10s of profit. So lowering a chance or profit shows more straight away, with no wait for the next update. Sales needed and the deal discount can only be raised: the tracker has already filtered with the standard ones.
+
+The dashboard has its own **Thresholds** page for the chances, profits and margin, kept in your browser. Gold an hour is only in the game, because only the game can read cast times.
+
 ## My playtimes
 
 In **Settings**, type the hours you usually play for each day, like `19-23`, `18:30-01:00` (past midnight is fine) or `off`. Leave them all empty to plan as if you're always on.
@@ -279,16 +305,20 @@ The history doesn't say how many were for sale at each price, so those figures a
 
 **Worth making** lists crafts that should sell at a profit. Each one says what it costs to make, what to list it at and one of two things:
 
-- **List when made** (green): the price is around or above its usual level, and it normally sells within a day.
+- **List when made** (green): it pays at today's price and normally sells within a day. If today's price is under its usual one, it says **below usual**, and the tooltip says by how much.
 - **Make and hold** (yellow): the ingredients are worth buying now, but the finished item isn't at a good price. It says what price to wait for and for how long, up to 3 days or a week.
 
-Being cheap to make is never a reason to sell. If the price is well under normal and it doesn't usually recover within a week, it isn't listed at all. Uncommon gear and things that hardly sell are left out too.
+If a clearly better price usually comes within a few days, it isn't offered for listing now. Uncommon gear and things that hardly sell are left out too.
+
+- **Cooldown crafts** (transmutes and the like) can only be made once in a while, so they get an easier bar: 60% within a day, or today's price within 3 days.
+- **After a crash** the usual price catches up: when each of the last 2 days sits 25% or more under the week's middle price, those 2 days become the usual price. Prices halved after the herb hotfix in December, and this stops last week's prices making things look better than they are.
+- **Gold an hour** is the profit for an hour of crafting: profit per craft over its cast time. Cast times come from your profession windows. Until one has been opened, each craft counts as 5 seconds, and the figure shows a `~`. Click the column heading to sort by it. Cooldown crafts show **cooldown** and come after the rest, because they can't be repeated. Crafts on **Trades** show it in their tooltip, and the sort menu there has **Most gold an hour (crafts)**.
 
 Crafts follow the same rule for how many must sell a day. In the same replay, 187 of 249 sold in time and 227 made a profit. Once 20 have finished for real, it shows your own auction house's results instead.
 
 **Making a list**
 1. Set how many and press **Add**. You can do this on any character. The job goes to whoever knows the recipe.
-2. Open **My list**. The first rows are this character's next steps. Below them are your other characters' steps, then each job.
+2. Open **My list**. It's grouped by the character who crafts. Under each character come its next steps (buy, send, collect), then each craft. Under each craft are any crafts that go into it (like the Oil for a Flask), then the ingredients: how many it needs, and how many that character already has. Press **Fold** on a character to hide its part, and **Open** to show it again.
 3. Press the **Sell from** button to choose who sells the finished goods, such as a bank character.
 
 **Clear list** empties My list, after asking: every job and the kits' shopping. Anything you already bought or made stays yours. **Remove** on a single job or kit takes off just that.
@@ -614,7 +644,13 @@ Each character's list is as fresh as your last visit on it. The game only shows 
 
 When you open your auctions at the auction house, the addon says in chat how many are undercut. The prices it compares are from your last scan or price update. For the character you are on there are two buttons:
 - **Check** gets the live price.
-- **Cancel** appears on undercut auctions. One click cancels one auction. You lose its deposit, and the game sends the goods to your mailbox. Collect them, and they are under **Sell** again with a new price.
+- **Cancel** appears on undercut auctions. One click cancels one auction. The goods go straight to your mailbox. The Mail panel lists them first to collect, and the Sell panel lines up their relist first.
+
+**Leave it or cancel?** Each undercut auction says which is better. Hover over it, or its Cancel button, for the figures:
+- **Leave it:** the chance it all sells in the time left. That depends on how many are listed cheaper than yours, and how fast it sells (counting three quarters of sales, because new sellers keep arriving). It also shows what you'd get back.
+- **Cancel and relist** just under the others, for the length the Sell panel would choose: the chance, what you'd get back, and the new deposit.
+- **The deposit:** cancelling loses the one you paid. An expired listing loses it too, so the real cost of cancelling is the chance it would still have sold, plus the new deposit.
+- It says **Cancel and relist** only when that's expected to bring in more than the new deposit. It never suggests relisting under what you paid.
 
 It never cancels or relists by itself. An auction isn't called undercut if the cheaper ones should be gone soon.
 

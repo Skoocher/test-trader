@@ -632,8 +632,8 @@ class Timed(unittest.TestCase):
         self.assertEqual(self.look(self.rows(lambda k: 800 if k < 30 else 1200)), [])                                             # never been this cheap before
         self.assertEqual(self.look(self.rows(self.dip, sold=lambda k: 0)), [])                                                    # nothing sells
         self.assertEqual(self.look(self.rows(self.dip, sold=lambda k: 400 if k % 24 < 6 else 0)), [])                             # sells only while it is cheap
-        self.assertEqual(self.look(self.rows(self.dip), min_timed_profit_copper=10 ** 9), [])
-        half = self.look(self.rows(lambda k: 800 if k % 24 < 6 or (k // 24) % 2 else 1200, sold=lambda k: 40 if (k // 24) % 2 == 0 else 1)); self.assertFalse([c for c in half if c["days"] == 1])
+        self.assertEqual([c for c in self.look(self.rows(self.dip), min_timed_profit_copper=10 ** 9) if c["std"]], [])           # only looser ones, for your own thresholds
+        half = self.look(self.rows(lambda k: 800 if k % 24 < 6 or (k // 24) % 2 else 1200, sold=lambda k: 40 if (k // 24) % 2 == 0 else 1)); self.assertFalse([c for c in half if c["days"] == 1 and c["std"]]); self.assertTrue(all(c["odds"] < 70 for c in half if c["days"] == 1))
 
     def test_stops_at_the_price_limit_and_the_most_to_spend(self):
         c = self.look(self.rows(self.dip), levels=[(800, 10), (1190, 5000)])[0]; self.assertEqual((c["units"], c["cost"]), (10, 800)); self.assertLess(c["buy"], 1190)
@@ -668,13 +668,13 @@ class Sales(unittest.TestCase):
 class Workshop(unittest.TestCase):
     """Two herbs at 1s make a potion that usually sells for 5s."""
     NOW = 1797379200
-    def look(self, price=lambda k: 500, sold=lambda k: 40, herb=100, usual=None, plain=(), qty=1, **cfg):
+    def look(self, price=lambda k: 500, sold=lambda k: 40, herb=100, usual=None, plain=(), qty=1, transmute=False, **cfg):
         from tracker import timed, workshop
         row = lambda p, s: lambda k: [self.NOW - k * H, p(k), p(k), p(k), 900, 9, s(k), 5, 0, 0]
         rows = {1: [row(lambda k: herb, lambda k: 400)(k) for k in range(28 * 24, -1, -1)], 2: [row(price, sold)(k) for k in range(28 * 24, -1, -1)]}
         info = {i: analysis.describe(r, self.NOW) for i, r in rows.items()}
         if usual: info[2]["typical"] = usual
-        cat = dict(vendor={}, sells={}, plain=plain, recipes=[dict(product=2, qty=qty, reagents=[[1, 2]], transmute=False, prof="alchemy")])
+        cat = dict(vendor={}, sells={}, plain=plain, recipes=[dict(product=2, qty=qty, reagents=[[1, 2]], transmute=transmute, prof="alchemy")])
         return workshop.find(cat, info, {1: [(herb, 10 ** 6)], 2: [(price(0), 900)]}, timed.ready(rows, self.NOW), {**CFG, **cfg})
 
     def test_list_now_when_the_price_is_normal_and_sells_daily(self):
@@ -682,8 +682,8 @@ class Workshop(unittest.TestCase):
         self.assertEqual(c["profit"], round((499 * .95 - 200) * c["units"])); self.assertLessEqual(c["units"], 960 * .05)
 
     def test_cheap_to_make_is_no_reason_to_sell(self):
-        # It has fallen from 5s to 4s and never came back, so there is profit on paper (cost 2 copper) but no good moment to sell.
-        self.assertEqual(self.look(price=lambda k: 400 if k < 60 else 500, herb=1), [])
+        # It has fallen from 5s to 4s and never came back. It still pays at today's price and sells within a day, so it's shown, with a note.
+        c, = self.look(price=lambda k: 400 if k < 60 else 500, herb=1); self.assertEqual((c["when"], c["sell"]), ("now", 399)); self.assertIn("still pays at today's price", c["why"])
 
     def test_make_now_but_hold(self):
         dip = lambda k: 350 if k % 96 < 30 else 500                                              # every four days it dips for a bit over a day
@@ -787,3 +787,23 @@ class Release120(unittest.TestCase):
         from tests.test_addon import SUMMARY
         lua = addon.data_lua({**SUMMARY, "items": [{**SUMMARY["items"][0], "timing": {**hours[1], "days": 28}}]})
         self.assertIn("cycle={\n[%d]={3,%d,100,11,59}," % (SUMMARY["items"][0]["id"], hours[1]["sell"]), lua)
+
+
+class Release121(unittest.TestCase):
+    NOW = 1797379200
+
+    def test_usual_price_catches_up_after_a_crash(self):
+        rows = [[self.NOW - k * H, 1000 if k > 48 else 500, 1000 if k > 48 else 500, 1000, 900, 9, 40, 5, 0, 0] for k in range(10 * 24, -1, -1)]
+        d = analysis.describe(rows, self.NOW); self.assertEqual(d["typical"], 500); self.assertEqual(d["dropped"], 50)
+        rows = [[self.NOW - k * H, 1000 if k > 20 else 500, 1000 if k > 20 else 500, 1000, 900, 9, 40, 5, 0, 0] for k in range(10 * 24, -1, -1)]
+        self.assertEqual(analysis.describe(rows, self.NOW)["typical"], 1000)                        # one low day isn't a crash yet
+
+    def test_cooldown_crafts_and_looser_suggestions(self):
+        w = Workshop("look")
+        c, = w.look(); self.assertTrue(c["std"]); self.assertEqual(c["odds"] >= 70, True); self.assertIn("margin", c)
+        c, = w.look(min_chance_profit_copper=10 ** 9); self.assertFalse(c["std"])                     # still sent, for your own thresholds
+        dip = lambda k: 400 if k % 72 < 40 else 500                                                   # cheap for most of each 3 days
+        made = w.look(price=dip, transmute=True, crafts_per_batch=1)
+        self.assertTrue(made and made[0]["units"] == 1)
+        lua = addon.data_lua({**__import__("tests.test_addon", fromlist=["SUMMARY"]).SUMMARY, "workshop": [dict(c, odds=62)], "timed": [dict(days=1, id=13463, buy=1, cost=1, sell=2, units=1, hit=80, odds=71, falling=False, allow=0)]})
+        self.assertIn(",62},", lua); self.assertIn("{1,13463,1,1,2,1,80,0,0,71},", lua)

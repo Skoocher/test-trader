@@ -65,9 +65,10 @@ class Windows(unittest.TestCase):
         self.lua.execute("T = MarketTrader_Data.ts + 7200; NS.FreshButtons()"); self.assertTrue(self.ev("MarketTraderFrame.fresh:IsShown() and MarketTraderSideFrame.fresh:IsShown()"))      # the widest title bar
         for text, (w, h), scale in itertools.product((80, 100, 125, 150), ((340, 390), (500, 420), (640, 540), (1000, 700)), (60, 100)):
             self.lua.execute(f"local u = MarketTraderDB.ui; u.text, u.main.w, u.main.h, u.main.scale, u.sell.w, u.sell.h = {text}, {w}, {h}, {scale}, {min(w, 600)}, {h}; NS.ApplyUI()")
-            for page in ("Trades", "Crafting", "Crafting list", "Crafting cooldowns", "Crafting search", "Crafting camp", "Crafting ask", "Bank", "Investments", "Auctions", "Stock", "Watch list", "Targets", "Shopping", "Kits", "Results", "Export", "Settings"):
+            for page in ("Trades", "Crafting", "Crafting list", "Crafting cooldowns", "Crafting search", "Crafting camp", "Crafting ask", "Bank", "Investments", "Auctions", "Stock", "Watch list", "Targets", "Shopping", "Kits", "Results", "Export", "Settings", "Settings thresholds"):
                 self.lua.execute(f"MarketTraderFrame.Shopping.watch, MarketTraderFrame.Shopping.aim = {'true' if page == 'Watch list' else 'false'}, {'true' if page == 'Targets' else 'false'}")
                 if page in ("Watch list", "Targets"): page = "Shopping"
+                if page.startswith("Settings"): self.lua.execute(f"MarketTraderFrame.Settings.view = '{'thr' if page.endswith('thresholds') else 'general'}'"); page = "Settings"
                 view = page
                 if page.startswith("Crafting"): self.lua.execute(f"MarketTraderFrame.Crafting.list, MarketTraderFrame.Crafting.cool, MarketTraderFrame.Crafting.asking = {'true' if page.endswith('list') else 'false'}, {'true' if page.endswith('cooldowns') else 'false'}, nil"); page = "Crafting"
                 self.lua.execute(f"pcall(click, '{page}')")
@@ -89,7 +90,7 @@ class Windows(unittest.TestCase):
             self.lua.execute("NS.MailConfirm(false); NS.Close('mail')")
         self.assertEqual(bad, [], "\n".join(map(str, bad[:12])))
         self.lua.execute("click('Trades')"); self.assertTrue(self.ev("MarketTraderFrame.Trades.table.rows[1]:IsVisible()"))   # the check above had something to look at
-        self.lua.execute("click('Settings')")
+        self.lua.execute("MarketTraderFrame.Settings.view = 'general'; click('Settings')")
         self.lua.execute("MarketTraderFrame.Settings.reset:ClearAllPoints(); MarketTraderFrame.Settings.reset:SetPoint('TOPLEFT', 4, -10)")
         self.assertIn("overlap", self.ev("problems(MarketTraderFrame)"))                            # the check itself works
 

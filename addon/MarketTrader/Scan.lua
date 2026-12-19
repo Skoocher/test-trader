@@ -29,12 +29,16 @@ function ns.Shown()
             local state = ns.RecipeState(c[11], c[2], c[12])
             if ns.DB.ui.recipes == "learn" then ok = state == "learn" else ok = state == "known" or state == "unread" or state == "none" end
         end
+        if ok and c[1] == "deal" and ns.Raised("deal") and d and d.usual > 0 and c[3] > d.usual * (1 - ns.T("deal") / 100) then ok = false end
+        if ok and c[1] ~= "vendor" and c[1] ~= "craft" and c[1] ~= "disenchant" and not ns.SellsEnough(c[2], c[4]) then ok = false end
+        local base = num(MarketTrader_Data.rules and MarketTrader_Data.rules.least)
+        if ok and base > 0 and ns.T("least") > base and c[6] < ns.T("least") then ok = false end
         if c[1] == "vendor" then
             local pays = select(11, C_Item.GetItemInfo(c[2]))
             if pays and d and d.min > 0 and d.min >= pays then ok = false end
         end
         if ok and fit and c[3] > 0 then
-            units = math.min(units, math.max(1, math.floor(gold * .25 / c[3])))
+            units = math.min(units, math.max(1, math.floor(gold * ns.T("share") / 100 / c[3])))
             if c[3] > gold then ok = false end
         end
         if ok and units == c[5] then out[#out + 1] = c

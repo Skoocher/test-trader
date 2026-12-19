@@ -1,7 +1,8 @@
 """What is worth crafting to sell, and whether to list it straight away or hold it.
 
-Being cheap to make is never a reason to sell. The product's own price decides that: "now" needs a price around or above its usual
-one that normally sells within a day; "hold" needs a price it usually reaches within three days or a week. Otherwise it isn't shown."""
+"Now" needs today's price to pay after the cut and to normally sell within a day; below its usual price it says so. "Hold" needs a
+price it usually reaches within three days or a week. Cooldown crafts (transmutes) can wait: 60% within a day will do, or today's
+price within 3 days. Each row says whether the standard settings would show it (std); looser ones go down to the export floors."""
 from collections import defaultdict
 from .analysis import cost_of
 from .strategies import net, sells_enough
@@ -18,6 +19,9 @@ def find(cat, info, books, pasts, cfg):
     by_product = defaultdict(list)
     for r in cat["recipes"]: by_product[r["product"]].append(r)
     out = {}
+    floor = cfg.get("export_chance_percent", 70) / 100
+    margin_floor = min(cfg["min_craft_margin_percent"], cfg.get("export_margin_percent", cfg["min_craft_margin_percent"]))
+    least = min(cfg["min_chance_profit_copper"], cfg.get("export_profit_copper", cfg["min_chance_profit_copper"]))
     for r in cat["recipes"]:
         i = r["product"]; d, past = info.get(i), pasts.get(i)
         if i in cat.get("plain", ()) or i in cat["vendor"] or not d or not d.get("min") or not past or not past.ok: continue
@@ -32,7 +36,8 @@ def find(cat, info, books, pasts, cfg):
         # What the ingredients of one usually come to, to say whether they are cheap today.
         normal = [cat["vendor"].get(x) or (info.get(x) or {}).get("typical") for x, _ in r["reagents"]]
         normal = sum(p * q for p, (_, q) in zip(normal, r["reagents"])) / r["qty"] if all(normal) else None
-        options = [(1, price - 1)] if price >= usual * UNDER else []
+        options = [(1, price - 1)]                                          # today's price: shown if it pays, with a note when under usual
+        if r["transmute"]: options.append((3, price - 1))                    # a cooldown craft can wait a few days at today's price
         options += [(days, p - 1) for days in (3, 7) for p in sorted(set(prices)) if p - 1 >= price * 1.08]
         for days, sell in options:
             if best and days > best[1] and sell < best[2] * 1.05: continue      # no point waiting longer for the same price
@@ -45,26 +50,29 @@ def find(cat, info, books, pasts, cfg):
             after = lot["after"]
             while crafts:                                        # bigger batches push ingredient prices up, so shrink until it pays
                 each = cost(crafts)
-                if each and after >= each * (1 + cfg["min_craft_margin_percent"] / 100) and each * crafts * r["qty"] <= max(cfg["max_timed_spend_copper"], each * r["qty"]): break
+                if each and after >= each * (1 + margin_floor / 100) and each * crafts * r["qty"] <= max(cfg["max_timed_spend_copper"], each * r["qty"]): break
                 crafts = crafts * 2 // 3 if crafts > 1 else 0
             if not crafts: continue
             units = crafts * r["qty"]; odds, hits, cases, _ = chance(past, price, sell, days, units, price * .9 if days == 1 else 0)
             if listing.deposit(cat.get("sells", {}).get(i, 0), lot["hours"], cfg) > sell * (1 - cfg["auction_house_cut_percent"] / 100) - each: continue   # an expiry would cost more than a sale makes
             profit = (after - each) * units
-            if odds < LIKELY or profit < cfg["min_chance_profit_copper"]: continue
+            if odds < floor or profit < least: continue
+            bar = cfg.get("cooldown_chance_percent", 60) / 100 if r["transmute"] and days == 1 else LIKELY
+            std = odds >= bar and profit >= cfg["min_chance_profit_copper"] and after >= each * (1 + cfg["min_craft_margin_percent"] / 100)
             # Waiting has to be clearly better than selling today, so each extra day costs a little.
             worth = (odds * after + (1 - odds) * net(min(price, usual) * .85, i, cat, cfg) - each) * units * {1: 1, 3: .9, 7: .75}[days]
-            if not best or worth > best[0]: best = (worth, days, sell, units, each, profit, round(100 * hits / cases), cases, lot)
+            if not best or (std, worth) > (best[9], best[0]): best = (worth, days, sell, units, each, profit, round(100 * hits / cases), cases, lot, std, round(100 * odds))
         if not best or best[0] <= 0: continue
-        _, days, sell, units, each, profit, hit, cases, lot = best
+        _, days, sell, units, each, profit, hit, cases, lot, std, odds = best
         gap = round((price / usual - 1) * 100)
         now_text = "around its usual price" if abs(gap) < 3 else f"{abs(gap)}% {'above' if gap > 0 else 'under'} its usual price"
-        if days == 1: why = f"List it now: it is {now_text}, and it sold within a day {hit}% of the times the price was like this."
+        if days == 1: why = f"List it now: it is {now_text}{', but it still pays at today' + chr(39) + 's price' if gap <= -5 else ''}, and it sold within a day {hit}% of the times the price was like this."
+        elif r["transmute"] and sell == price - 1: why = f"A cooldown craft: list it at today's price and give it up to 3 days. It is {now_text}, and it sold within 3 days {hit}% of the times."
         else: why = f"Make it now but hold it: it is {now_text}. It usually reaches a better price within {days_text(days)} ({hit}% of the times it was this low)."
         if normal and each <= normal * .95: why += f" Ingredients are {round((1 - each / normal) * 100)}% cheaper than usual."
         elif normal and each >= normal * 1.1: why += f" Ingredients are {round((each / normal - 1) * 100)}% dearer than usual."
         row = dict(id=i, prof=r.get("prof", "alchemy"), skill=(r.get("learn") or {}).get("skill") or 0, makes=r["qty"], units=units, cost=max(1, round(each)), sell=sell, days=days,
                    when="now" if days == 1 else "hold", each=round(profit / units), profit=round(profit), hit=hit, cases=cases, slow=bool(r["transmute"]), why=why,
-                   allow=lot["allow"], hours=lot["hours"], batch=lot["batch"])
-        if i not in out or out[i]["profit"] < row["profit"]: out[i] = row
+                   allow=lot["allow"], hours=lot["hours"], batch=lot["batch"], std=std, odds=odds, margin=round((lot["after"] / each - 1) * 100))
+        if i not in out or (row["std"], row["profit"]) > (out[i]["std"], out[i]["profit"]): out[i] = row
     return sorted(out.values(), key=lambda c: -c["profit"])

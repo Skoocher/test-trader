@@ -138,7 +138,7 @@ function ns.Advice(d, price)
     if not curve and d.days < 14 then curve = MarketTrader_Data.market end
     local gap, about = 0, d.usual > 0 and "Around its usual price." or "Too new to know its usual price."
     if d.usual > 0 then gap = (price / d.usual - 1) * 100 end
-    if gap <= -10 then
+    if gap <= -(ns.T and ns.T("hold") or 10) then
         return HOLD, ("%d%% under its usual %s.%s"):format(math.floor(-gap + .5), ns.Money(d.usual),
             d.trend <= -15 and " Still falling, so holding is a gamble." or " Keep it for now.")
     end
@@ -422,6 +422,7 @@ function ns.Posted(id)
     own[1] = (own[1] ~= "" and own[1] .. "," or "") .. id .. ":" .. s.qty .. ":" .. s.price
     ns.DB.owned[ns.char] = own
     pcall(ns.ListedBatch, id, s.name, s.qty, s.price, s.duration)
+    if ns.DB.cancelled then ns.DB.cancelled[id] = nil end
     local done = ("Listed %d %s at %s."):format(s.qty, s.name, ns.Money(s.price))
     tell(done .. " Click another item to go on.", "idle")
     if ns.Refresh then ns.Refresh() end
@@ -431,7 +432,15 @@ end
 -- Lines up the first thing that's ready to list, so the panel is filled in when you arrive and after each post. It never posts.
 function ns.PrepareNext(done)
     if not ns.atAuctionHouse or (ns.sale and ns.sale.stage ~= "idle") then return end
-    for _, r in ipairs(ns.SellList()) do
+    local list = ns.SellList()
+    for _, r in ipairs(list) do                                       -- goods you just cancelled to relist come first
+        if r.ticked and not r.bank and ns.DB.cancelled and ns.DB.cancelled[r.id] then
+            ns.Prepare(r)
+            if done and ns.sale then ns.sale.done = done end
+            return
+        end
+    end
+    for _, r in ipairs(list) do
         if r.ticked and not r.bank then
             ns.Prepare(r)
             if done and ns.sale then ns.sale.done = done end

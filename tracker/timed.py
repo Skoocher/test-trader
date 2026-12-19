@@ -76,8 +76,11 @@ def chance(past, price, sell, days, units=None, floor=0):
 
 
 def find(cat, info, books, pasts, now, cfg):
+    """Buy now, sell within a day, 3 days or a week. Each comes with std: whether the standard settings (70%, the least profit) would
+    suggest it. Looser ones are kept too, down to the export floors, so your own thresholds in the addon and dashboard can show them."""
     from . import listing
     out = []
+    floor, least = cfg.get("export_chance_percent", 70) / 100, min(cfg["min_timed_profit_copper"], cfg.get("export_profit_copper", cfg["min_timed_profit_copper"]))
     for i, past in pasts.items():
         d, levels = info[i], books.get(i)
         if not past.ok or not levels or i in cat["vendor"] or i in cat.get("plain", ()) or not sells_enough(d.get("typical") or levels[0][0], past.day, cfg): continue
@@ -102,11 +105,12 @@ def find(cat, info, books, pasts, now, cfg):
                 odds, each = found[0], cost / units
                 if listing.deposit(cat.get("sells", {}).get(i, 0), lot["hours"], cfg) > sell * (1 - cfg["auction_house_cut_percent"] / 100) - each: continue   # an expiry would cost more than a sale makes
                 after = lot["after"]; gain = after - each
-                if odds < LIKELY or gain * units < cfg["min_timed_profit_copper"]: continue
+                if odds < floor or gain * units < least: continue
+                std = odds >= LIKELY and gain * units >= cfg["min_timed_profit_copper"]
                 worth = odds * gain - (1 - odds) * each * .15            # a miss has cost about 15% on average
-                if worth > 0 and (not best or worth * units > best[0]):
-                    best = (worth * units, dict(days=days, id=i, buy=round(limit), cost=max(1, round(each)), sell=sell, units=units, each=round(gain),
-                            profit=round(gain * units), hit=round(100 * found[1] / found[2]), cases=found[2], falling=falling, allow=lot["allow"], hours=lot["hours"], batch=lot["batch"]))
+                if worth > 0 and (not best or (std, worth * units) > best[0]):          # a standard one always beats a looser one
+                    best = ((std, worth * units), dict(days=days, id=i, buy=round(limit), cost=max(1, round(each)), sell=sell, units=units, each=round(gain),
+                            profit=round(gain * units), hit=round(100 * found[1] / found[2]), odds=round(100 * odds), std=std, cases=found[2], falling=falling, allow=lot["allow"], hours=lot["hours"], batch=lot["batch"]))
             if best: out.append(best[1])
     return sorted(out, key=lambda x: (x["days"], -x["profit"]))
 

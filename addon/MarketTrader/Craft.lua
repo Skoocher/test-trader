@@ -17,10 +17,10 @@ function ns.Timing(id, cost)
     if not d or not plan then return { now = false, text = "No market price for this one, so check it yourself first.", unknown = true } end
     local base = plan.base
     if cost and base * cut() < cost then
-        return { now = false, price = plan.price, text = ("Hold. Selling at %s would lose money: each cost %s to make."):format(ns.Money(base), ns.Money(cost)) }
+        return { now = false, loss = true, price = plan.price, text = ("Hold. Selling at %s would lose money: each cost %s to make."):format(ns.Money(base), ns.Money(cost)) }
     end
     local later = ns.Later(id, base)
-    if later then return { now = false, price = plan.price, text = ("Hold. The price is %s now. %s"):format(ns.Money(base), later) } end
+    if later then return { now = false, later = true, price = plan.price, text = ("Hold. The price is %s now. %s"):format(ns.Money(base), later) } end
     local state, why = ns.Advice(d, base)
     if plan.wait then return { now = false, price = plan.price, text = "Hold. " .. plan.why } end
     if state == 1 then return { now = true, price = plan.price, text = ("List it now at %s. %s"):format(ns.Money(plan.price), why) } end
@@ -35,8 +35,16 @@ function ns.Crafts()
         local want = ns.DB.ui.recipes
         if (want == "all" or want == "learn" and state == "learn" or want ~= "learn" and (state == "known" or state == "unread")) and (not only or fav[c[1]]) then
             local t = ns.Timing(c[1], c[4])
-            if c[6] > 1 or t.now then
-                local x = { id = c[1], name = ns.GoodName(c[1]), makes = c[2], units = c[3], cost = c[4], sell = c[6] == 1 and t.price or c[5], days = c[6], profit = c[7], hit = c[8], why = c[9], prof = c[10], skill = c[11], slow = c[12] == 1, allow = c[13], state = state, who = who, has = has, at = k }
+            local odds, slow = c[14] or c[8], c[12] == 1
+            local sell = c[6] == 1 and t.price or c[5]
+            local margin = num(c[4]) > 0 and ((sell or c[5]) * cut() / c[4] - 1) * 100 or 100
+            local each = c[3] > 0 and c[7] / c[3] or 0
+            local hour = ns.PerHour(c[1], each, c[2])
+            local strict = c[14] ~= nil                                   -- newer data has looser suggestions too, for your thresholds to pick from
+            if (c[6] > 1 or not (t.loss or t.later)) and (not strict or (odds >= (slow and c[6] == 1 and ns.T("coolChance") or ns.T("craftChance")) and margin >= ns.T("craftMargin")
+                and c[7] >= ns.T("craftLeast") and (slow or hour >= ns.T("craftHour")))) then
+                local x = { id = c[1], name = ns.GoodName(c[1]), makes = c[2], units = c[3], cost = c[4], sell = sell, days = c[6], profit = c[7], hit = c[8], why = c[9], prof = c[10], skill = c[11], slow = slow, allow = c[13], state = state, who = who, has = has, at = k,
+                    hour = hour, timing = t, odds = odds }
                 -- Master Chef: the same ingredients give a little more food, planned at 60% of the real chance.
                 local extra = c[10] == "cooking" and ns.ChefExtra(ns.CookOf("cooking", c[1], c[11])) or 0
                 if extra > 0 then x.cost = math.floor(c[4] / (1 + extra) + .5); x.profit = c[7] + c[3] * (c[4] - x.cost); x.chef = extra end
@@ -45,7 +53,13 @@ function ns.Crafts()
             end
         end
     end
-    table.sort(out, function(a, b) if a.fav ~= b.fav then return a.fav end return a.at < b.at end)
+    local by = ns.DB.ui.craftSort
+    table.sort(out, function(a, b)
+        if a.fav ~= b.fav then return a.fav end
+        if by == "hour" and a.slow ~= b.slow then return b.slow end              -- cooldown crafts can't be repeated, so they come after
+        if by == "hour" and a.hour ~= b.hour then return a.hour > b.hour end
+        return a.at < b.at
+    end)
     return out
 end
 function ns.Favourite(id) return ns.DB.fav[id] or false end
@@ -302,27 +316,63 @@ function ns.ClearJobs()
 end
 
 -- Everything for the page: your steps, the other characters' steps, then each job and whether to sell it yet.
+-- The list as a tree: each character that crafts, then its next steps, then each craft with what goes into it,
+-- down to the ingredients. A character's group folds shut when you click its heading (until you log out).
+ns.folded = ns.folded or {}
+function ns.ToggleFold(who) ns.folded[who] = not ns.folded[who] or nil end
+local function heldBy(who, id)
+    local x = ns.AllStock()[id]; local w = x and x.who[who]
+    return w and w[1] + w[2] + w[3] or 0
+end
 function ns.JobRows()
     local out = {}
-    for _, s in ipairs(ns.Steps(me())) do out[#out + 1] = { title = s.title, deal = s.where, why = s.why, step = s } end
-    local names = {}
-    for who in pairs(people()) do if who ~= me() then names[#names + 1] = who end end
-    table.sort(names)
-    for _, who in ipairs(names) do
-        for _, s in ipairs(ns.Steps(who)) do out[#out + 1] = { title = s.title, deal = "|cffffd100On " .. who .. "|r, " .. s.where:lower(), why = s.why } end
-    end
-    for who, list in pairs(ns.KitWants and ns.KitWants() or {}) do
-        local t = {}
-        for id, n in pairs(list) do t[#t + 1] = n .. " " .. ns.GoodName(id) end
-        table.sort(t)
-        if #t > 0 then out[#out + 1] = { kit = who, title = ("Kit for %s  |cffaaaaaacarry %s|r"):format(who, table.concat(t, ", ")), deal = "|cff8fd0aeBuying only what's missing|r", why = "From the Kits page. Everything your characters hold counts, except what's on auction." } end
-    end
-    for _, j in ipairs(queue()) do
+    local function jobRow(j, depth)
         local when = not j.sub and ns.Timing(j.id, j.cost)
         local need, cheaper = ns.NeedsText(j.id), not j.sub and j.made <= 0 and j.left > 0 and ns.CraftCheck(j.id, math.max(1, math.floor(j.left * j.per)))
-        out[#out + 1] = { job = j, title = ("%s  |cffaaaaaa%s%s|r"):format(j.name, j.left > 0 and math.floor(j.left * j.per + 1e-9) .. " to make" or "all made", j.made > 0 and ", " .. math.floor(j.made + 1e-9) .. " to sell" or ""),
-            deal = j.sub and "Made by " .. j.who .. " for the " .. ns.GoodName(j.sub) or cheaper and ("|cffffb060Cheaper to buy right now|r, made by %s"):format(j.who) or ("|cff%s%s|r, made by %s"):format(when.now and "8fd0ae" or "ffd100", when.now and "Good time to sell" or "Not the time to sell", j.who),
+        out[#out + 1] = { job = j, depth = depth, title = ("%s%s  |cffaaaaaa%s%s|r"):format(("   "):rep(depth), j.name, j.left > 0 and math.floor(j.left * j.per + 1e-9) .. " to make" or "all made", j.made > 0 and ", " .. math.floor(j.made + 1e-9) .. " to sell" or ""),
+            deal = j.sub and "For the " .. ns.GoodName(j.sub) or cheaper and "|cffffb060Cheaper to buy right now|r" or ("|cff%s%s|r"):format(when.now and "8fd0ae" or "ffd100", when.now and "Good time to sell" or "Not the time to sell"),
             why = (cheaper and cheaper.text .. " " or "") .. (when and (j.cost and ("Costs about %s each. "):format(ns.Money(j.cost)) or "") .. when.text or "Used up by that craft.") .. (need and " |cffffb060" .. need .. "|r" or "") }
+        -- What goes into it: each ingredient for the crafts still to do, what this character holds, and what's still needed.
+        if j.left > 0 then
+            for k = 1, #j.parts, 2 do
+                local id, n = j.parts[k], math.ceil(j.parts[k + 1] * j.left - 1e-9)
+                local made = false
+                for _, s in ipairs(queue()) do if s.sub == j.id and s.id == id and s.who == j.who then made = true end end
+                if not made then
+                    local have = heldBy(j.who, id)
+                    out[#out + 1] = { part = true, depth = depth + 1, title = ("%s|cffffffff%d %s|r"):format(("   "):rep(depth + 1), n, ns.GoodName(id)),
+                        deal = have >= n and "|cff8fd0aeHas them|r" or ("|cffffd100Has %d, needs %d more|r"):format(have, n - have), why = "" }
+                end
+            end
+        end
+        for _, s in ipairs(queue()) do if s.sub == j.id and s.who == j.who then jobRow(s, depth + 1) end end
+    end
+    -- Everybody with something to do: you first, then the others by name.
+    local names, seen = {}, {}
+    local function add(who) if who and not seen[who] then seen[who] = true; names[#names + 1] = who end end
+    for _, j in ipairs(queue()) do add(j.who) end
+    for who in pairs(people()) do add(who) end
+    for who in pairs(ns.KitWants and ns.KitWants() or {}) do add(who) end
+    table.sort(names, function(a, b) if (a == me()) ~= (b == me()) then return a == me() end return a < b end)
+    for _, who in ipairs(names) do
+        local steps, jobs = ns.Steps(who), {}
+        for _, j in ipairs(queue()) do if j.who == who and not j.sub then jobs[#jobs + 1] = j end end
+        local kit = ns.KitWants and ns.KitWants()[who]
+        if #steps > 0 or #jobs > 0 or (kit and next(kit)) then
+            local shut = ns.folded[who]
+            out[#out + 1] = { head = who, title = ("|cffffd100%s %s|r"):format(shut and "+" or "-", who == me() and who .. " (you)" or who),
+                deal = ("%d %s, %d %s"):format(#jobs, #jobs == 1 and "craft" or "crafts", #steps, #steps == 1 and "step" or "steps"), why = shut and "Click to open." or "" }
+            if not shut then
+                for _, s in ipairs(steps) do out[#out + 1] = { depth = 1, title = "   " .. s.title, deal = who == me() and s.where or "|cffffd100On " .. who .. "|r, " .. s.where:lower(), why = s.why, step = who == me() and s or nil } end
+                if kit then
+                    local t = {}
+                    for id, n in pairs(kit) do t[#t + 1] = n .. " " .. ns.GoodName(id) end
+                    table.sort(t)
+                    if #t > 0 then out[#out + 1] = { kit = who, depth = 1, title = ("   Kit  |cffaaaaaacarry %s|r"):format(table.concat(t, ", ")), deal = "|cff8fd0aeBuying only what's missing|r", why = "From the Kits page. Everything your characters hold counts, except what's on auction." } end
+                end
+                for _, j in ipairs(jobs) do jobRow(j, 1) end
+            end
+        end
     end
     return out
 end

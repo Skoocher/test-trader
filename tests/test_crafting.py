@@ -123,7 +123,7 @@ class Crafting(unittest.TestCase):
         self.x("MarketTraderDB.queue = { { id = 700, name = 'Flask', prof = 'alchemy', who = 'Bankalt', left = 0, per = 1, parts = { 701, 2 }, made = 5, cost = 310, at = T } }; give('Bankalt', 0, 700, 5); NS.Hold()")
         self.assertEqual(self.e("steps()"), "list:5 Flask"); self.assertTrue(self.e("NS.Timing(700, 310).now"))
         self.x("MarketTrader_Data.hold = { [700] = { 6000, 3, 88 } }"); self.assertEqual(self.e("steps()"), ""); self.assertEqual(self.e("NS.Timing(700, 310).text"), "Hold. The price is 50s now. It usually reaches 60s within 3 days, so waiting should pay.")
-        row = self.e("NS.JobRows()[1]"); self.assertIn("Not the time to sell", row.deal); self.assertIn("Costs about 3s 10c each. Hold.", row.why)
+        row = self.e("NS.JobRows()[2]"); self.assertEqual(self.e("NS.JobRows()[1].head"), "Bankalt"); self.assertIn("Not the time to sell", row.deal); self.assertIn("Costs about 3s 10c each. Hold.", row.why)
         # Well under its usual price, even though it cost next to nothing to make.
         self.x("MarketTrader_Data.hold = {}; MarketTrader_Data.items[700][3] = 6500"); self.assertFalse(self.e("NS.Timing(700, 10).now")); self.assertIn("Hold.", self.e("NS.Timing(700, 10).text"))
         self.x("MarketTrader_Data.items[700][3] = 5000"); self.assertIn("would lose money", self.e("NS.Timing(700, 4900).text")); self.assertFalse(self.e("NS.Timing(700, 4900).now"))
@@ -163,7 +163,8 @@ class Crafting(unittest.TestCase):
         self.assertEqual(self.e("cells(1)"), "Flask | List when made | 3s 10c | 49s 99c | +5g | 95%"); self.assertEqual(self.e("W[1].box.text"), "12")
         self.assertIn("Alch knows it.", self.e("table.concat(select(2, P.table.tip(W[1].x)), ' ')"))
         self.x("typed(W[1].box, '3')"); self.assertIn("+1g 25s", self.e("cells(1)")); self.x("click('Add')"); self.assertEqual(self.e("MarketTraderDB.queue[1].left"), 3); self.assertIn("3 Flask added for Alch", self.e("P.note.text"))
-        self.x("P.mine.scripts.OnClick()"); self.assertEqual(self.e("P.mine.label and P.mine.label.text or P.mine.text"), "My list (1)"); t = [self.e(f"PLAIN(P.rows[{i}].title.text)") for i in range(1, 6)]; self.assertEqual(t[:3], ["Buy 6 Herb", "Buy 3 Vial from a vendor", "Buy 6 Eel"]); self.assertIn("Flask  3 to make", t)
+        self.x("P.mine.scripts.OnClick()"); self.assertEqual(self.e("P.mine.label and P.mine.label.text or P.mine.text"), "My list (1)"); t = [self.e(f"PLAIN(P.rows[{i}].title.text)") for i in range(1, 5)]; self.assertEqual(t, ["- Bankalt (you)", "   Buy 6 Herb", "   Buy 3 Vial from a vendor", "   Buy 6 Eel"])
+        tree = [self.e(f"PLAIN(NS.JobRows()[{i}].title)") for i in range(1, self.e("#NS.JobRows()") + 1)]; self.assertIn("   Flask  3 to make", tree); self.assertIn("      6 Herb", tree[tree.index("   Flask  3 to make"):])
         self.x("fire('AUCTION_HOUSE_SHOW'); click('Buy'); pump()"); self.assertIn("Press Confirm", self.e("P.note.text")); self.x("click('Confirm')"); self.assertEqual(list(self.e("PAID").values()), ["701x6"])
         self.x("click('Remove')"); self.assertEqual(self.e("#MarketTraderDB.queue"), 0); self.assertIn("Nothing here yet", self.e("P.note.text"))
         self.x("P.worth.scripts.OnClick(); MarketTrader_Data.hold = { [700] = { 6000, 3, 88 } }; NS.Refresh()"); self.assertFalse(self.e("W[1]:IsShown()"))                  # no longer the time to sell, so no longer offered as that
