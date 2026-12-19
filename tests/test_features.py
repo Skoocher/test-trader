@@ -89,13 +89,71 @@ class Features(unittest.TestCase):
         self.assertIsNone(self.e("NS.Effect(701)"))                                              # not a consumable
         self.assertIn("E|", self.e("NS.Export()"))
 
-    def test_kits_stack_and_plan(self):
-        rows = self.e("(function() local k = { class = 'WARRIOR', spec = 2, tier = 'best', raids = 2 }; local r = NS.KitRows('pve', k); local t = {}; for _, x in ipairs(r) do t[#t + 1] = x.name .. ' ' .. x.target end return table.concat(t, ', ') end)()")
-        self.assertEqual(rows, "Flask of Natural Aggression 2, Elixir of the Grizzly 4, Elixir of the Mongoose 4, Steaming Stag Steak 4, Elemental Sharpening Stone 4, Mighty Rage Potion 6")
-        kept, dropped = self.e("NS.KitStack({ { name = 'A', slot = 'flask' }, { name = 'B', slot = 'flask' }, { name = 'C', slot = 'elixir:agility crit' }, { name = 'D', slot = 'elixir:crit' }, { name = 'E', slot = 'potion' }, { name = 'F', slot = 'potion' } })")
-        self.assertEqual(len(kept), 4); self.assertEqual(len(dropped), 2)                       # one flask, one crit elixir, any number of potions
-        self.x("MarketTrader_Data.names = { [700] = 'Free Action Potion' }"); self.assertIn("Added to your crafting list: 2 Free Action Potion", self.e("NS.KitPlan({ class = 'WARRIOR', spec = 1, tier = 'budget', raids = 1 })"))
-        self.x("NS.Open('main'); click('Kits')"); self.assertTrue(self.e("MarketTraderFrame.Kits:IsVisible()"))
+    KIT = """local names = { 'Flask of the Titans', 'Flask of Natural Aggression', 'Flask of Natural Precision', 'Flask of Supreme Power', 'Elixir of the Mongoose', 'Elixir of Giants',
+            'Elixir of the Grizzly', 'Elixir of Greater Agility', 'Distilled Firewater', 'Smoked Desert Dumplings', 'Steaming Stag Steak', 'Bear Bruscitti', 'Swiftstrike Steak',
+            'Elemental Sharpening Stone', 'Dense Sharpening Stone', 'Major Frenzy Potion', 'Mighty Rage Potion', 'Thistle Tea', 'Snickerfang Jowl', 'Blasted Boar Lung', 'Scorpok Pincer', 'R.O.I.D.S.',
+            'Free Action Potion', 'Major Healing Potion', 'Greater Arcane Elixir', 'Elixir of Fire Power', 'Elixir of the Owl', 'Lobster Stew', 'Sage\\'s Tea' }
+        local cost = { ['Elixir of the Mongoose'] = 4800, ['Elixir of Giants'] = 5900, ['Elixir of the Grizzly'] = 10500, ['Elixir of Greater Agility'] = 1600, ['Bear Bruscitti'] = 1100, ['Steaming Stag Steak'] = 2000,
+            ['Smoked Desert Dumplings'] = 2400, ['Snickerfang Jowl'] = 500, ['Blasted Boar Lung'] = 3300, ['Scorpok Pincer'] = 6300 }
+        KID = {}; local items = {}; for k, v in pairs(MarketTrader_Data.items) do items[k] = v end
+        for i, n in ipairs(names) do KID[n] = 900 + i; NAME[900 + i] = n; items[900 + i] = { n, cost[n] or 10000, cost[n] or 10000, 500, 500, 'Moving', 0 } end
+        MarketTrader_Data.items = items; MarketTrader_Data.names = {}
+        function lines(kind, k) local t = {}; for _, r in ipairs((NS.KitLines(kind, k))) do t[#t + 1] = (r.on and '' or '-') .. r.name end return table.concat(t, ', ') end"""
+
+    def test_kits_follow_the_guides_and_the_raid(self):
+        self.x(self.KIT)
+        fury = "{ class = 'WARRIOR', spec = 2, tier = 'best', raids = 2, hours = 3, raid = 'ony', set = {} }"
+        self.assertEqual(self.e(f"lines('pve', {fury})"), "Flask of the Titans, Elixir of the Mongoose, Elixir of Giants, Distilled Firewater, Bear Bruscitti, -Rumsey Rum Black Label, Elemental Sharpening Stone, Major Frenzy Potion, Mighty Rage Potion, -R.O.I.D.S.")
+        self.assertNotIn("Mighty Rage", self.e("lines('pve', { class = 'PALADIN', spec = 3, tier = 'best', raids = 2, hours = 3, raid = 'ony', set = {} })"))    # Warrior and Druid only
+        cat = self.e("lines('pve', { class = 'DRUID', spec = 2, tier = 'best', raids = 2, hours = 3, raid = 'hyjal', set = {} })")
+        self.assertTrue(cat.startswith("Flask of Natural Aggression")); self.assertIn("Thistle Tea", cat); self.assertIn("Mighty Rage Potion", cat)
+        self.assertTrue(self.e("lines('pve', { class = 'WARRIOR', spec = 3, tier = 'best', raids = 2, hours = 3, raid = 'barrow', set = {} })").startswith("Flask of Natural Precision"))
+        self.assertTrue(self.e("lines('pve', { class = 'MAGE', spec = 2, tier = 'best', raids = 2, hours = 3, raid = 'hyjal', set = {} })").startswith("Flask of Supreme Power, Greater Arcane Elixir, Elixir of Fire Power"))
+        self.assertNotIn("Power,", self.e("lines('pve', { class = 'MAGE', spec = 1, tier = 'best', raids = 2, hours = 3, raid = 'ony', set = {} })").replace("Supreme Power,", ""))   # Arcane: no school elixir
+        self.assertIn("-Flask", self.e(f"lines('pve', {{ class = 'WARRIOR', spec = 2, tier = 'next', raids = 2, hours = 3, raid = 'ony', set = {{}} }})"))
+        self.assertEqual(self.e(f"NS.KitLines('pve', {fury})[1].carry"), 3)                       # 2 nights of 3 hours, 2 hours a flask
+
+    def test_cheapest_elixir_pair_and_durations_from_the_game(self):
+        self.x(self.KIT + "; K = { class = 'WARRIOR', spec = 2, tier = 'best', raids = 1, hours = 3, raid = 'ony', set = {} }")
+        r = self.e("NS.KitLines('pve', K)[2]"); self.assertEqual(r.name, "Elixir of the Mongoose"); self.assertIn("Grizzly", " ".join(r.pairOther.names.values()))
+        self.x("""GetItemSpell = function(id) return 'x', id end; C_Spell = { GetSpellDescription = function(id) return id == KID['Elixir of the Grizzly'] and 'Increases Strength by 25 and crit by 2% for 2 hours.' or 'Increases Agility by 25 for 1 hour.' end }
+            C_Item.GetItemInfoInstant = function(id) return id, '', '', '', 0, 0 end; MarketTraderDB.effect = {}""")
+        self.assertEqual(list(self.e("{ NS.Minutes(KID['Elixir of the Grizzly'], 'Elixir of the Grizzly', 'elixir') }").values()), [120, True])
+        self.assertEqual(self.e("NS.KitLines('pve', K)[2].name"), "Elixir of the Grizzly")         # lasting twice as long makes it the cheaper pair now
+        self.x("NS.KitSwitch('pve', 'pair', K)"); self.assertEqual(self.e("NS.KitLines('pve', K)[2].name"), "Elixir of the Mongoose")
+
+    def test_carry_amounts_buy_only_whats_missing(self):
+        self.x(self.KIT + """; K = NS.KitChoice(); K.class, K.spec, K.tier = 'WARRIOR', 2, 'budget'
+            MarketTraderDB.hold.Alch = 'H|' .. T .. '|Alch|' .. KID['Bear Bruscitti'] .. ':4:x||||'""")
+        food = "(function() for _, r in ipairs((NS.KitLines('pve'))) do if r.kind == 'food' then return r end end end)()"
+        self.assertEqual(self.e(food).have, 4); self.assertEqual(self.e(food).get, 6)              # carry 10 by default, 4 held on another character
+        self.x("NS.KitCarry('Bear Bruscitti', 5)"); self.assertEqual(self.e(food).get, 1)
+        self.x("MarketTraderDB.owned.Alch = { KID['Bear Bruscitti'] .. ':9:1000', 0, T }"); self.assertEqual(self.e(food).get, 1)     # on auction doesn't count
+        self.assertIn("1 Bear Bruscitti", self.e("NS.KitPlan()"))
+        self.assertIn("buy:1 Bear Bruscitti", self.e("steps()"))
+        self.assertIn("Kit for Bankalt", " ".join(r["title"] for r in self.e("NS.JobRows()").values() if r["title"]))
+
+    def test_blasted_lands_parts_and_hand_in(self):
+        self.x(self.KIT + "; K = NS.KitChoice(); K.class, K.spec = 'WARRIOR', 2; NS.KitToggle('pve', 'blasted')")
+        r = self.e("(function() for _, r in ipairs((NS.KitLines('pve'))) do if r.parts then return r end end end)()")
+        self.assertEqual(r.name, "R.O.I.D.S."); self.assertEqual(r.each, 3 * 500 + 2 * 3300 + 6300); self.assertTrue(r.on)
+        self.x("NS.KitPlan()"); st = self.e("steps()")
+        for part in ("3 Snickerfang Jowl", "2 Blasted Boar Lung", "1 Scorpok Pincer"): self.assertIn("buy:" + part, st)
+        self.x("give('Bankalt', 0, KID['Snickerfang Jowl'], 3); give('Bankalt', 0, KID['Blasted Boar Lung'], 2); give('Bankalt', 0, KID['Scorpok Pincer'], 1); NS.Hold()")
+        hand = self.e("(function() for _, s in ipairs(NS.Steps('Bankalt')) do if s.kind == 'handin' then return s end end end)()")
+        self.assertIn("Bloodmage Drazial", hand.title); self.assertNotIn("Snickerfang", self.e("steps()"))
+        self.x("NS.KitSwitch('pve', 'blasted')"); self.assertEqual(self.e("(function() for _, r in ipairs((NS.KitLines('pve'))) do if r.parts then return r.name end end end)()"), "Ground Scorpok Assay")
+
+    def test_clear_list(self):
+        self.x("NS.AddJob(700, 3); MarketTraderDB.kitBuy = { Bankalt = { [701] = 50 } }; NS.Open('main'); click('Crafting'); P = MarketTraderFrame.Crafting; P.mine.scripts.OnClick(); P.clear.scripts.OnClick()")
+        self.assertIn("Clear the whole list", self.e("PLAIN(P.ask.text.text)")); self.assertEqual(self.e("#MarketTraderDB.queue"), 2)      # the Flask and the Oil it needs
+        self.x("P.ask.craft.scripts.OnClick()"); self.assertEqual(self.e("#MarketTraderDB.queue"), 2)          # Keep it
+        self.x("P.clear.scripts.OnClick(); P.ask.buy.scripts.OnClick()"); self.assertEqual(self.e("#MarketTraderDB.queue"), 0); self.assertIsNone(self.e("next(MarketTraderDB.kitBuy)"))
+        self.assertIn("Cleared", self.e("P.note.text"))
+
+    def test_kits_page(self):
+        self.x(self.KIT + "; NS.Open('main'); click('Kits')"); self.assertTrue(self.e("MarketTraderFrame.Kits:IsVisible()"))
+        self.assertIn("Flasks for 2 raid nights", self.e("MarketTraderFrame.Kits.note.text"))
 
     def test_price_targets(self):
         self.x("MarketTraderDB.ui.chat = true; MarketTraderDB.ui.icon = true; NS.PlaceIcon()")

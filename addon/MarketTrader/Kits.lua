@@ -1,88 +1,157 @@
--- Consumable kits for each class and spec, for raids (PvE) and battlegrounds (PvP), in three tiers: the best, the next best for
--- the gold, and a budget kit. Edit the lists below if you want different items; the names must match the game's.
+-- Consumable kits for each class and spec: raids (PvE) beside battlegrounds (PvP), in three tiers. Flasks are counted from
+-- your raid nights, as they last 2 hours and survive death. Everything else is how many you want to carry.
+-- Edit the lists below if you want different items; the names must match the game's.
 --
--- Sources, checked 19 Dec 2026:
---   Raid kits by role, and the stacking rules: ConquestCapped, "WoW Forever Raid Consumables Guide" (checked against live Forever
---   tooltips on 3 Dec 2026), https://conquestcapped.com/guides/wow-forever/raid-consumables/
---   PvP kit: RankedBoost, "WoW Forever PvP Buffs and Consumables" (checked 10 Nov 2026), https://rankedboost.com/world-of-warcraft/forever/buffs/pvp/
+-- Sources, checked 19 Dec 2026. Where they disagree, both items are offered and the cheaper one is picked:
+--   RankedBoost, WoW Forever consumables by class (checked 9 Dec 2026), https://rankedboost.com/world-of-warcraft/forever/buffs/consumables/
+--   ConquestCapped, WoW Forever Raid Consumables Guide (updated 16 Dec 2026), https://conquestcapped.com/guides/wow-forever/raid-consumables/
+--   Icy Veins, WoW Forever Feral Druid and Subtlety Rogue consumables (updated 12 Dec 2026), https://www.icy-veins.com/wow-forever/
+--   Warcraft Tavern, WoW Forever Balance Druid consumables, https://www.warcrafttavern.com/forever/guides/balance-druid-enchants-consumables/
+--   Item tooltips from the Forever item database (metaforge.app): Mighty Rage Potion is Warrior and Druid only in Forever; durations
+--   changed in the 14 and 15 Dec 2026 hotfixes, so the addon reads them from the game and these are only used until it has.
+--   Blasted Lands buffs: Gamingcy, WoW Forever Blasted Lands Buffs Guide (9 Dec 2026).
 --
--- Stacking in WoW Forever: one flask (2 hours, lasts through death). Elixirs: one per stat; if two raise the same stat only the
--- higher counts, and only one 2% crit elixir counts. One Well Fed food. One oil or stone per weapon. All potions share one
--- 2-minute cooldown. World buffs do nothing in raids. Each item below is tagged with what it takes up, and a kit never holds two
--- things that take up the same place.
+-- Stacking: one flask. One elixir per stat; only one 2% crit counts. One Well Fed food. One alcohol. One oil or stone per weapon.
+-- One Blasted Lands buff (carry one of each, 1 hour cooldown). Potions share a 2 minute cooldown; runes, healthstones and Thistle Tea
+-- share another. Natural flasks give 30 Stamina anywhere and their 2% only on Mount Hyjal, in Hyjal Summit and the Barrow Deeps.
 local _, ns = ...
 local num = ns.num
 
--- name, how many for one raid (or one evening of battlegrounds), what it takes up, a note
-local I = function(name, n, slot, note) return { name = name, n = n, slot = slot, note = note } end
+-- What each kind lasts (minutes) until the game has told us, and how many to carry until you say.
+local LASTS = { flask = 120, elixir = 60, food = 15, alcohol = 15, firewater = 30, weapon = 30, blasted = 60 }
+local CARRY = { elixir = 5, food = 10, alcohol = 5, firewater = 5, weapon = 4, potion = 10, rune = 10, tea = 10, stone = 0 }
+local SHORT = { ["Elixir of Shadow Power"] = 30, ["Elixir of Nature Power"] = 30, ["Elixir of Fire Power"] = 30, ["Elixir of Frost Power"] = 30, ["Greater Cleric's Elixir"] = 30,
+    ["Greater Mageblood Elixir"] = 30, ["Elixir of the Phalanx"] = 30, ["Arcane Elixir"] = 30 }
+-- What each food gives, so "cheapest" only compares foods for the same stat.
+local FOOD = { ["Smoked Desert Dumplings"] = "Strength", ["Steaming Stag Steak"] = "Strength", ["Bear Bruscitti"] = "Strength", ["Swiftstrike Steak"] = "Agility",
+    ["Grilled Squid"] = "crit", ["Mightfish Steak"] = "attack power", ["Lobster Stew"] = "spell damage", ["Baked Salmon"] = "spell damage", ["Sage's Tea"] = "healing",
+    ["Sunny Tea"] = "healing", ["Triage Tea"] = "healing", ["Soaring Pamplona"] = "healing", ["Bat Hachee"] = "healing", ["Dirge's Kickin' Chimaerok Chops"] = "Stamina", ["Savory Turtle Stew"] = "Stamina" }
+local RAIDS = { { "ony", "Onyxia's Lair" }, { "hyjal", "Hyjal Summit" }, { "barrow", "Barrow Deeps" }, { "mount", "Mount Hyjal" } }
+ns.RAIDS = RAIDS
+local NATURE = { hyjal = true, barrow = true, mount = true }
+
+-- The Blasted Lands buffs: parts handed to a Bloodmage at the north entrance of the Blasted Lands.
+ns.BLASTED = {
+    { "R.O.I.D.S.", "+25 Strength", "Drazial", { "Snickerfang Jowl", 3, "Blasted Boar Lung", 2, "Scorpok Pincer", 1 } },
+    { "Ground Scorpok Assay", "+25 Agility", "Drazial", { "Scorpok Pincer", 3, "Vulture Gizzard", 2, "Blasted Boar Lung", 1 } },
+    { "Lung Juice Cocktail", "+25 Stamina", "Drazial", { "Blasted Boar Lung", 3, "Scorpok Pincer", 2, "Basilisk Brain", 1 } },
+    { "Cerebral Cortex Compound", "+25 Intellect", "Lynnore", { "Basilisk Brain", 10, "Vulture Gizzard", 2 } },
+    { "Gizzard Gum", "+25 Spirit", "Lynnore", { "Vulture Gizzard", 10, "Snickerfang Jowl", 2 } },
+}
+local function blasted(name) for i, b in ipairs(ns.BLASTED) do if b[1] == name then return b, i end end end
+
+-- A slot: { key, kind, options = { names }, note, core = in the budget kit, off = left out unless you tick it, only = classes, pair = true }
+local function S(key, kind, options, x) x = x or {}; x.key, x.kind, x.options = key, kind, options; return x end
+local MELEE_FLASK = { ony = { "Flask of the Titans", "Flask of Natural Aggression" }, nature = { "Flask of Natural Aggression", "Flask of Natural Accuracy", "Flask of Natural Swiftness", "Flask of Natural Precision", "Flask of the Titans" } }
+local FLASK = {
+    melee = MELEE_FLASK,
+    tank = { ony = { "Flask of the Titans", "Flask of Chromatic Resistance", "Flask of Natural Precision" }, nature = { "Flask of Natural Precision", "Flask of the Titans" } },
+    caster = { ony = { "Flask of Supreme Power", "Flask of Chromatic Resistance" }, nature = { "Flask of Supreme Power" } },
+    healer = { ony = { "Flask of Distilled Wisdom", "Flask of Chromatic Resistance" }, nature = { "Flask of Distilled Wisdom" } },
+}
+local STRENGTH_PAIR = { { "Elixir of the Mongoose", "Elixir of Giants" }, { "Elixir of the Grizzly", "Elixir of Greater Agility" } }
+local WEAPON = { "Elemental Sharpening Stone", "Dense Sharpening Stone", "Dense Weightstone" }
 local ROLES = {
-    strength = {
-        label = "Strength melee",
-        best = { I("Flask of Natural Aggression", 1, "flask", "For Mount Hyjal. In Onyxia's Lair, Flask of the Titans."), I("Elixir of the Grizzly", 2, "elixir:strength"), I("Elixir of the Mongoose", 2, "elixir:agility crit"),
-            I("Steaming Stag Steak", 2, "food"), I("Elemental Sharpening Stone", 2, "weapon"), I("Mighty Rage Potion", 3, "potion") },
-        next = { I("Elixir of the Grizzly", 2, "elixir:strength"), I("Elixir of the Mongoose", 2, "elixir:agility crit"), I("Smoked Desert Dumplings", 2, "food"), I("Dense Sharpening Stone", 2, "weapon"), I("Mighty Rage Potion", 2, "potion") },
-        budget = { I("Elixir of the Mongoose", 2, "elixir:agility crit"), I("Smoked Desert Dumplings", 2, "food"), I("Dense Sharpening Stone", 2, "weapon") },
-    },
-    agility = {
-        label = "Agility melee",
-        best = { I("Flask of Natural Aggression", 1, "flask", "For Mount Hyjal. In Onyxia's Lair, Flask of the Titans."), I("Elixir of the Mongoose", 2, "elixir:agility crit"), I("Swiftstrike Steak", 2, "food"),
-            I("Elemental Sharpening Stone", 2, "weapon", "Or poisons."), I("Major Frenzy Potion", 3, "potion") },
-        next = { I("Elixir of the Mongoose", 2, "elixir:agility crit"), I("Swiftstrike Steak", 2, "food"), I("Dense Sharpening Stone", 2, "weapon", "Or poisons."), I("Major Frenzy Potion", 2, "potion") },
-        budget = { I("Elixir of the Mongoose", 2, "elixir:agility crit"), I("Dense Sharpening Stone", 2, "weapon", "Or poisons.") },
-    },
-    hunter = {
-        label = "Hunter",
-        best = { I("Flask of Natural Aggression", 1, "flask", "For Mount Hyjal. In Onyxia's Lair, Flask of the Titans."), I("Elixir of the Mongoose", 2, "elixir:agility crit"), I("Elixir of Cunning", 2, "elixir:cunning"),
-            I("Swiftstrike Steak", 2, "food"), I("Major Frenzy Potion", 3, "potion") },
-        next = { I("Elixir of the Mongoose", 2, "elixir:agility crit"), I("Elixir of Cunning", 2, "elixir:cunning"), I("Swiftstrike Steak", 2, "food"), I("Major Frenzy Potion", 2, "potion") },
-        budget = { I("Elixir of the Mongoose", 2, "elixir:agility crit"), I("Swiftstrike Steak", 2, "food") },
-    },
-    caster = {
-        label = "Caster",
-        best = { I("Flask of Supreme Power", 1, "flask"), I("Greater Arcane Elixir", 2, "elixir:spell power"), I("$school", 2, "elixir:school"), I("Baked Salmon", 2, "food", "Or Lobster Stew."),
-            I("Wizard Oil", 2, "weapon"), I("Major Spellblasting Potion", 3, "potion") },
-        next = { I("Arcane Elixir", 2, "elixir:spell power"), I("$school", 2, "elixir:school"), I("Lobster Stew", 2, "food"), I("Wizard Oil", 2, "weapon"), I("Major Spellblasting Potion", 2, "potion") },
-        budget = { I("Arcane Elixir", 2, "elixir:spell power"), I("Lobster Stew", 2, "food") },
-    },
-    healer = {
-        label = "Healer",
-        best = { I("Flask of Distilled Wisdom", 1, "flask"), I("Greater Cleric's Elixir", 2, "elixir:healing"), I("Greater Mageblood Elixir", 2, "elixir:mana regen"), I("Sage's Tea", 2, "food", "Or Soaring Pamplona or Bat Hachee."),
-            I("Lesser Mana Oil", 2, "weapon"), I("Major Mana Potion", 3, "potion", "Or Major Mender's Potion.") },
-        next = { I("Greater Cleric's Elixir", 2, "elixir:healing"), I("Elixir of Sages", 2, "elixir:intellect spirit", "Does little on top of Arcane Intellect or Divine Spirit."), I("Sage's Tea", 2, "food"), I("Lesser Mana Oil", 2, "weapon"), I("Major Mana Potion", 2, "potion") },
-        budget = { I("Elixir of Sages", 2, "elixir:intellect spirit", "Does little on top of Arcane Intellect or Divine Spirit."), I("Lesser Mana Oil", 2, "weapon"), I("Major Mana Potion", 2, "potion") },
-    },
-    tank = {
-        label = "Tank",
-        best = { I("Flask of the Titans", 1, "flask"), I("Elixir of the Phalanx", 2, "elixir:armor"), I("Elixir of the Mongoose", 2, "elixir:agility crit", "For threat."), I("Dirge's Kickin' Chimaerok Chops", 2, "food", "Or Savory Turtle Stew."),
-            I("$stone", 2, "weapon"), I("Greater Stoneshield Potion", 3, "potion") },
-        next = { I("Elixir of the Phalanx", 2, "elixir:armor"), I("Elixir of the Mongoose", 2, "elixir:agility crit", "For threat."), I("Savory Turtle Stew", 2, "food"), I("$stone", 2, "weapon"), I("Greater Stoneshield Potion", 2, "potion") },
-        budget = { I("Elixir of the Phalanx", 2, "elixir:armor"), I("Savory Turtle Stew", 2, "food"), I("$stone", 2, "weapon") },
-    },
+    strength = { label = "Strength melee", flask = "melee", slots = {
+        S("pair", "elixir", STRENGTH_PAIR, { pair = true, core = true, note = "Strength, Agility and 2% crit. The crit counts once, so the cheaper pair is used." }),
+        S("fire", "firewater", { "Distilled Firewater", "Winterfall Firewater" }, { cheap = true, note = "+35 attack power. Both give the same buff." }),
+        S("food", "food", { "Smoked Desert Dumplings", "Steaming Stag Steak", "Bear Bruscitti", "Mightfish Steak", "Grilled Squid" }, { core = true }),
+        S("alcohol", "alcohol", { "Rumsey Rum Black Label", "Gordok Green Grog" }, { off = true }),
+        S("weapon", "weapon", WEAPON, { core = true }),
+        S("frenzy", "potion", { "Major Frenzy Potion" }),
+        S("rage", "potion", { "Mighty Rage Potion" }, { only = { WARRIOR = true, DRUID = true } }),
+    } },
+    cat = { label = "Feral cat", flask = "melee", slots = {
+        S("pair", "elixir", STRENGTH_PAIR, { pair = true, core = true, note = "Strength, Agility and 2% crit. The crit counts once, so the cheaper pair is used." }),
+        S("fire", "firewater", { "Distilled Firewater", "Winterfall Firewater" }, { cheap = true, note = "+35 attack power. Both give the same buff." }),
+        S("food", "food", { "Swiftstrike Steak", "Steaming Stag Steak", "Bear Bruscitti", "Smoked Desert Dumplings", "Grilled Squid", "Mightfish Steak" }, { core = true }),
+        S("alcohol", "alcohol", { "Rumsey Rum Black Label", "Gordok Green Grog" }, { off = true }),
+        S("weapon", "weapon", { "Dense Sharpening Stone", "Dense Weightstone", "Elemental Sharpening Stone" }, { core = true, note = "Sharpening stone for a polearm, weightstone for a mace or staff." }),
+        S("rage", "potion", { "Mighty Rage Potion" }, { note = "In Cat Form only its +60 Strength counts; the rage is wasted." }),
+        S("frenzy", "potion", { "Major Frenzy Potion" }),
+        S("tea", "tea", { "Thistle Tea" }, { note = "100 energy. It shares a cooldown with runes, not with potions." }),
+        S("rune", "rune", { "Demonic Rune", "Dark Rune" }, { off = true, note = "Mana for shifting. Shares the Thistle Tea cooldown." }),
+    } },
+    agility = { label = "Agility melee", flask = "melee", slots = {
+        S("mongoose", "elixir", { "Elixir of the Mongoose" }, { core = true }),
+        S("fire", "firewater", { "Distilled Firewater", "Winterfall Firewater" }, { cheap = true, note = "+35 attack power. Both give the same buff." }),
+        S("food", "food", { "Swiftstrike Steak", "Grilled Squid", "Mightfish Steak" }, { core = true }),
+        S("alcohol", "alcohol", { "Rumsey Rum Black Label", "Gordok Green Grog" }, { off = true }),
+        S("weapon", "weapon", { "Elemental Sharpening Stone", "Dense Sharpening Stone" }, { core = true, note = "A stone and a poison compete for the same hand." }),
+        S("frenzy", "potion", { "Major Frenzy Potion" }),
+        S("tea", "tea", { "Thistle Tea" }, { note = "100 energy. It shares a cooldown with runes, not with potions." }),
+    } },
+    hunter = { label = "Hunter", flask = "melee", slots = {
+        S("mongoose", "elixir", { "Elixir of the Mongoose" }, { core = true }),
+        S("food", "food", { "Swiftstrike Steak", "Grilled Squid", "Mightfish Steak" }, { core = true }),
+        S("alcohol", "alcohol", { "Rumsey Rum Black Label", "Gordok Green Grog" }, { off = true }),
+        S("frenzy", "potion", { "Major Frenzy Potion" }),
+        S("mana", "potion", { "Major Mana Potion" }),
+    } },
+    tank = { label = "Tank", flask = "tank", slots = {
+        S("phalanx", "elixir", { "Elixir of the Phalanx" }, { core = true }),
+        S("troll", "elixir", { "Major Troll's Blood Elixir" }),
+        S("brute", "elixir", { "Elixir of Brute Force" }, { core = true }),
+        S("food", "food", { "Dirge's Kickin' Chimaerok Chops", "Savory Turtle Stew" }, { core = true }),
+        S("alcohol", "alcohol", { "Rumsey Rum Black Label", "Gordok Green Grog" }),
+        S("weapon", "weapon", { "Dense Sharpening Stone", "Dense Weightstone", "Elemental Sharpening Stone" }, { off = true }),
+        S("stoneshield", "potion", { "Greater Stoneshield Potion" }),
+        S("fireprot", "potion", { "Greater Fire Protection Potion" }),
+        S("healing", "potion", { "Major Healing Potion" }),
+        S("rage", "potion", { "Mighty Rage Potion" }, { only = { WARRIOR = true, DRUID = true } }),
+    } },
+    caster = { label = "Caster", flask = "caster", slots = {
+        S("arcane", "elixir", { "Greater Arcane Elixir", "Arcane Elixir" }, { core = true }),
+        S("school", "elixir", {}, { school = true }),
+        S("owl", "elixir", { "Elixir of the Owl" }),
+        S("food", "food", { "Lobster Stew", "Baked Salmon", "Sage's Tea", "Sunny Tea" }, { core = true, main = 2, note = "Teas give healing power and mana while you eat, not spell damage." }),
+        S("weapon", "weapon", { "Brilliant Wizard Oil", "Wizard Oil" }, { core = true }),
+        S("spell", "potion", { "Major Spellblasting Potion" }),
+        S("mana", "potion", { "Major Mana Potion" }),
+        S("rune", "rune", { "Demonic Rune", "Dark Rune" }),
+    } },
+    healer = { label = "Healer", flask = "healer", slots = {
+        S("cleric", "elixir", { "Greater Cleric's Elixir" }, { core = true }),
+        S("mageblood", "elixir", { "Greater Mageblood Elixir" }, { core = true }),
+        S("owl", "elixir", { "Elixir of the Owl" }),
+        S("food", "food", { "Sage's Tea", "Soaring Pamplona", "Bat Hachee", "Sunny Tea", "Triage Tea" }, { core = true }),
+        S("weapon", "weapon", { "Brilliant Mana Oil", "Lesser Mana Oil" }, { core = true }),
+        S("mender", "potion", { "Major Mender's Potion" }),
+        S("mana", "potion", { "Major Mana Potion" }),
+        S("rune", "rune", { "Dark Rune", "Demonic Rune" }),
+    } },
 }
-local PVP = {
-    best = { I("Free Action Potion", 3, "potion", "Immune to stuns and slows."), I("Swiftness Potion", 3, "potion"), I("Major Healing Potion", 5, "potion"), I("Limited Invulnerability Potion", 2, "potion", "Against melee."),
-        I("Major Healthstone", 2, "stone", "A warlock makes these: ask one. It has its own cooldown, so use it right after a potion.") },
-    next = { I("Free Action Potion", 3, "potion", "Immune to stuns and slows."), I("Swiftness Potion", 2, "potion"), I("Major Healing Potion", 5, "potion"), I("Major Healthstone", 2, "stone", "A warlock makes these: ask one.") },
-    budget = { I("Free Action Potion", 2, "potion", "Immune to stuns and slows."), I("Major Healing Potion", 3, "potion") },
-}
--- class -> { { spec, role, school elixir or stone } }. Hybrids the guide leaves to their own pages use the closest role.
+local BLASTED_FOR = { strength = 1, cat = 1, agility = 2, hunter = 2, tank = 3, caster = 4, healer = 4 }
+local PVP = { slots = {
+    S("free", "potion", { "Free Action Potion" }, { core = true, note = "Immune to stuns and slows." }),
+    S("swift", "potion", { "Swiftness Potion" }),
+    S("healing", "potion", { "Major Healing Potion" }, { core = true }),
+    S("invuln", "potion", { "Limited Invulnerability Potion" }, { note = "Against melee." }),
+    S("rage", "potion", { "Mighty Rage Potion" }, { only = { WARRIOR = true, DRUID = true } }),
+    S("tea", "tea", { "Thistle Tea" }, { only = { ROGUE = true, DRUID = true }, note = "100 energy." }),
+    S("healthstone", "stone", { "Major Healthstone" }, { note = "A warlock makes these: ask one. It shares a cooldown with runes, so use it right after a potion." }),
+} }
+
+-- class -> { { spec, role, school elixir } }. Retribution and Enhancement use the strength melee list, as the guides do.
 ns.SPECS = {
-    WARRIOR = { { "Arms", "strength" }, { "Fury", "strength" }, { "Protection", "tank", "Dense Sharpening Stone" } },
-    PALADIN = { { "Holy", "healer" }, { "Protection", "tank", "Dense Weightstone" }, { "Retribution", "strength" } },
+    WARRIOR = { { "Arms", "strength" }, { "Fury", "strength" }, { "Protection", "tank" } },
+    PALADIN = { { "Holy", "healer" }, { "Protection", "tank" }, { "Retribution", "strength" } },
     HUNTER = { { "Beast Mastery", "hunter" }, { "Marksmanship", "hunter" }, { "Survival", "hunter" } },
     ROGUE = { { "Assassination", "agility" }, { "Combat", "agility" }, { "Subtlety", "agility" } },
     PRIEST = { { "Discipline", "healer" }, { "Holy", "healer" }, { "Shadow", "caster", "Elixir of Shadow Power" } },
     SHAMAN = { { "Elemental", "caster", "Elixir of Nature Power" }, { "Enhancement", "strength" }, { "Restoration", "healer" } },
-    MAGE = { { "Arcane", "caster", "Elixir of the Owl" }, { "Fire", "caster", "Elixir of the Owl" }, { "Frost", "caster", "Elixir of the Owl" } },
+    MAGE = { { "Arcane", "caster" }, { "Fire", "caster", "Elixir of Fire Power" }, { "Frost", "caster", "Elixir of Frost Power" } },
     WARLOCK = { { "Affliction", "caster", "Elixir of Shadow Power" }, { "Demonology", "caster", "Elixir of Shadow Power" }, { "Destruction", "caster", "Elixir of Shadow Power" } },
-    DRUID = { { "Balance", "caster", "Elixir of Nature Power" }, { "Feral", "strength" }, { "Feral tank", "tank", "Dense Weightstone" }, { "Restoration", "healer" } },
+    DRUID = { { "Balance", "caster", "Elixir of Nature Power" }, { "Feral", "cat" }, { "Feral tank", "tank" }, { "Restoration", "healer" } },
 }
 ns.CLASSES = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
 ns.TIERS = { { "best", "Best" }, { "next", "Next best for the gold" }, { "budget", "Budget" } }
 local function pretty(c) return c:sub(1, 1) .. c:sub(2):lower() end
 ns.ClassName = pretty
 
--- This character's choice: { class, spec (index), tier, raids }
+---------------------------------------------------------------------------------------------------
+-- Your choices: class, spec, tier, raid, raid nights and hours. Ticks, switches and carry amounts are kept per character and spec.
+
 function ns.KitChoice()
     if type(ns.DB.kit) ~= "table" then ns.DB.kit = {} end
     local k = ns.DB.kit[ns.char or "?"]
@@ -91,73 +160,260 @@ function ns.KitChoice()
         k = { class = ns.SPECS[class] and class or "WARRIOR", spec = 1, tier = "best", raids = 2 }
         ns.DB.kit[ns.char or "?"] = k
     end
+    k.raid, k.hours, k.raids = k.raid or "ony", k.hours or 3, k.raids or 2
+    k.set = type(k.set) == "table" and k.set or {}
     return k
 end
 function ns.KitSpecName(k) k = k or ns.KitChoice(); local s = ns.SPECS[k.class][k.spec] or ns.SPECS[k.class][1]; return s[1] .. " " .. pretty(k.class), s end
-
--- Only one of each place: one flask, one food, one weapon oil or stone, one elixir per stat and only one crit elixir.
-function ns.KitStack(list)
-    local used, out, dropped = {}, {}, {}
-    for _, x in ipairs(list) do
-        local keys = {}
-        if x.slot == "potion" then keys = {}
-        elseif x.slot:find("^elixir:") then
-            for word in x.slot:sub(8):gmatch("%S+") do keys[#keys + 1] = "elixir:" .. word end
-        else keys = { x.slot } end
-        local clash
-        for _, key in ipairs(keys) do if used[key] then clash = used[key] end end
-        if clash then dropped[#dropped + 1] = ("%s left out: it takes the same place as %s."):format(x.name, clash)
-        else for _, key in ipairs(keys) do used[key] = x.name end; out[#out + 1] = x end
-    end
-    return out, dropped
-end
-
-local function held(id) local x = id and id > 0 and ns.AllStock()[id]; return x and x.total or 0 end
--- The rows for one kind: "pve" or "pvp". Each row: { id, name, n, each, cost, have, target, short, effect, note, craft = who can make it }
-function ns.KitRows(kind, k)
-    k = k or ns.KitChoice()
+function ns.RaidName(k) for _, r in ipairs(RAIDS) do if r[1] == (k or ns.KitChoice()).raid then return r[2] end end return "Onyxia's Lair" end
+-- This spec's own settings: { on = { [key] = true/false }, pick = { [key] = option }, carry = { [name] = n } }
+local function mine(k)
     local _, spec = ns.KitSpecName(k)
-    local list = kind == "pvp" and PVP[k.tier] or ROLES[spec[2]][k.tier]
-    local named = {}
-    for _, x in ipairs(list) do
-        local name = x.name == "$school" and (spec[3] or "Elixir of the Owl") or x.name == "$stone" and (spec[3] or "Dense Sharpening Stone") or x.name
-        named[#named + 1] = { name = name, n = x.n, slot = x.slot, note = x.note }
-    end
-    local kept, dropped = ns.KitStack(named)
-    local out, total = {}, 0
-    for _, x in ipairs(kept) do
-        local id = ns.IdFromName(x.name)
-        id = id > 0 and id or nil
-        local d = id and ns.Item(id)
-        local each = d and d.min > 0 and d.min or id and ns.VendorPrice(id) or 0
-        local target = x.n * math.max(1, num(k.raids))
-        local have = held(id)
-        local craft
-        if id then for _, way in ipairs(ns.Recipes(id)) do local s, who = ns.RecipeState(way[3], id, way[4]); if s == "known" or s == "unread" then craft = who end end end
-        local free = x.slot == "stone"                                        -- healthstones: a warlock makes them, nobody sells them
-        local r = { id = id, name = x.name, n = x.n, each = each, have = have, target = target, short = free and 0 or math.max(0, target - have), effect = id and ns.Effect(id), note = x.note, craft = craft, free = free }
-        r.cost = each * r.short
-        total = total + each * x.n
-        out[#out + 1] = r
-    end
-    return out, total, dropped
+    local key = k.class .. ":" .. spec[1]
+    k.set[key] = type(k.set[key]) == "table" and k.set[key] or {}
+    local m = k.set[key]
+    m.on, m.pick, m.carry = m.on or {}, m.pick or {}, m.carry or {}
+    return m
 end
 
--- Plans the gap: crafts for what your characters make, a shopping line for the rest. Returns a message.
+-- How long one lasts, in minutes: from the item's own tooltip once the game has it, else the lists above.
+function ns.Minutes(id, name, kind)
+    local e = id and ns.Effect(id)
+    local h, m = e and e:match(", (%d+) h$"), e and e:match(", (%d+) min$")
+    if h then return tonumber(h) * 60, true end
+    if m then return tonumber(m), true end
+    return SHORT[name] or LASTS[kind], false
+end
+local function gourmand() local L = ns.DB.legacy[ns.char or "?"] or {}; return num(L.gourmand or L.setGourmand) end
+
+-- How many of something this character carries, found by its name (for things the price list doesn't have).
+function ns.InBagsByName(name)
+    local n = 0
+    for bag = 0, 4 do
+        for slot = 1, num(C_Container.GetContainerNumSlots(bag)) do
+            local c = C_Container.GetContainerItemInfo(bag, slot)
+            if c and ns.Plain(c.itemName) == name then n = n + math.max(1, num(c.stackCount)) end
+        end
+    end
+    return n
+end
+-- What you hold for the kit: every character's bags, bank and mailbox, the post, and crafts on your list. Not what's on auction.
+local function held(id)
+    if not id then return 0 end
+    local n = ns.OnTheWay(id)
+    for _, h in ipairs(ns.Holders(id, true)) do n = n + h[2] end
+    for _, j in ipairs(ns.DB.queue) do if j.id == id and not j.sub then n = n + math.floor(j.left * j.per + 1e-9) end end
+    return n
+end
+ns.KitHeld = held
+local function price(id)
+    if not id then return 0, 0 end
+    local d = ns.Item(id)
+    if d and d.min > 0 then return d.min, d.usual > 0 and d.usual or d.min end
+    local v = ns.VendorPrice(id)
+    if v then return v, v end
+    local m = ns.MatsCost and ns.MatsCost(id)
+    if m and m.cost > 0 and #m.missing == 0 then return m.each, m.each end
+    return 0, 0
+end
+local function idOf(name)
+    local id = ns.IdFromName(name)
+    if id == 0 and name == "Elixir of Giants" then id = ns.IdFromName("Elixir of Greater Strength") end
+    return id > 0 and id or nil
+end
+local function crafter(id)
+    for _, way in ipairs(id and ns.Recipes(id) or {}) do local s, who = ns.RecipeState(way[3], id, way[4]); if s == "known" or s == "unread" then return who end end
+end
+
+-- One line of the kit.
+local function line(m, slot, name, kind, k, extra)
+    local id = idOf(name)
+    local each, usual = price(id)
+    local mins, read = ns.Minutes(id, name, kind)
+    if kind == "food" and mins then mins = math.floor(mins * (1 + .33 * gourmand()) + .5) end
+    local r = { key = slot.key, slot = slot, name = name, id = id, kind = kind, each = each, usual = usual, minutes = mins, read = read, note = slot.note, craft = crafter(id), have = held(id), effect = id and ns.Effect(id) }
+    if extra then for a, b in pairs(extra) do r[a] = b end end
+    if kind == "flask" then r.carry = math.ceil(num(k.raids) * num(k.hours) / 2 - 1e-9); r.fixed = "raids"
+    elseif kind == "stone" then r.carry, r.free = 0, true
+    else r.carry = m.carry[name] or CARRY[kind] or 5 end
+    return r
+end
+
+-- The kit's lines for "pve" or "pvp", with what each costs, and totals. Also gives the lines left out and the other elixir pair.
+function ns.KitLines(kind, k)
+    k = k or ns.KitChoice()
+    local m = mine(k)
+    local _, spec = ns.KitSpecName(k)
+    local role = kind == "pvp" and PVP or ROLES[spec[2]]
+    local out, tier = {}, k.tier
+    local function on(slot)
+        if m.on[(kind == "pvp" and "pvp:" or "") .. slot.key] ~= nil then return m.on[(kind == "pvp" and "pvp:" or "") .. slot.key] end
+        if slot.off then return false end
+        if tier == "budget" then return slot.core and true or false end
+        if tier == "next" and slot.kind == "flask" then return false end
+        return true
+    end
+    local slots = {}
+    if kind == "pve" then
+        local f = FLASK[role.flask]
+        slots[#slots + 1] = S("flask", "flask", NATURE[k.raid] and f.nature or f.ony,
+            { note = NATURE[k.raid] and role.flask ~= "caster" and role.flask ~= "healer" and "Natural flasks give their 2% only here, in Hyjal and the Barrow Deeps. Aggression for crit (hit capped), Accuracy if short of hit, Swiftness for haste, Precision for tanks." or nil })
+    end
+    for _, s in ipairs(role.slots) do
+        if (not s.only or s.only[k.class]) and not (s.school and not spec[3]) then
+            if s.school then s = S("school", "elixir", { spec[3] }) end
+            slots[#slots + 1] = s
+        end
+    end
+    if kind == "pve" then slots[#slots + 1] = S("blasted", "blasted", {}, { off = true }) end
+    local other
+    for _, s in ipairs(slots) do
+        local pkey = (kind == "pvp" and "pvp:" or "") .. s.key
+        local isOn = on(s)
+        if s.key == "blasted" then
+            local b = ns.BLASTED[m.pick[pkey] or BLASTED_FOR[spec[2]]] or ns.BLASTED[1]
+            local parts, cost, usual = {}, 0, 0
+            for i = 1, #b[4], 2 do
+                local pid = idOf(b[4][i])
+                local each, u = price(pid)
+                parts[#parts + 1] = { id = pid, name = b[4][i], n = b[4][i + 1], each = each, have = held(pid) }
+                cost, usual = cost + each * b[4][i + 1], usual + u * b[4][i + 1]
+            end
+            local r = line(m, s, b[1], "blasted", k, { parts = parts, giver = b[3], stat = b[2], options = #ns.BLASTED })
+            if not r.id then r.have = ns.InBagsByName and ns.InBagsByName(b[1]) or 0 end        -- it binds when you get it, so it isn't in the price list
+            r.each, r.usual, r.carry, r.fixed = cost, usual, 1, "one"
+            r.note = ("%s for an hour. Hand the parts to Bloodmage %s at the north entrance of the Blasted Lands. You can carry one, and it's lost on death."):format(b[2], b[3])
+            r.on = isOn; out[#out + 1] = r
+        elseif s.pair then
+            -- The cheaper pair per hour, or the one you switched to.
+            local best, cost = nil, {}
+            for i, p in ipairs(s.options) do
+                local c, ok = 0, true
+                for _, name in ipairs(p) do
+                    local id = idOf(name); local each = price(id); local mins = ns.Minutes(id, name, "elixir")
+                    if each <= 0 then ok = false end
+                    c = c + each / math.max(1, mins) * 60
+                end
+                cost[i] = ok and c or math.huge
+                if not best or cost[i] < cost[best] then best = i end
+            end
+            local pick = m.pick[pkey] or best
+            local o = pick == 1 and 2 or 1
+            other = { names = s.options[o], cost = cost[o], mine = cost[pick], chosen = pick == best }
+            for j, name in ipairs(s.options[pick]) do
+                local r = line(m, s, name, "elixir", k, { options = #s.options, pairCost = cost[pick], pairOther = other, pairPart = j, pick = pick })
+                r.on = isOn; out[#out + 1] = r
+            end
+        elseif #s.options > 0 then
+            -- One of several: the one you switched to. Otherwise the guides' first choice, except that foods for the same stat,
+            -- the two firewaters, and anything in the budget kit go by the cheapest per hour.
+            local pick, all = m.pick[pkey], {}
+            for i, name in ipairs(s.options) do
+                local id = idOf(name); local each = price(id); local mins = ns.Minutes(id, name, s.kind) or 60
+                all[i] = { name = name, each = each, hour = each > 0 and each / math.max(1, mins) * 60 or math.huge }
+            end
+            if not pick then
+                pick = 1
+                if s.kind == "elixir" and tier == "budget" and #s.options > 1 then pick = 2                  -- budget: Arcane Elixir
+                elseif s.kind == "food" or s.cheap or tier == "budget" and s.kind == "weapon" then
+                    local want = FOOD[s.options[1]]
+                    for i, o in ipairs(all) do
+                        if (s.kind ~= "food" or FOOD[o.name] == want) and o.hour < all[pick].hour then pick = i end
+                    end
+                end
+            end
+            pick = math.min(pick, #s.options)
+            local r = line(m, s, s.options[pick], s.kind, k, { options = #s.options, pick = pick, all = all, gives = FOOD[s.options[pick]] })
+            r.on = isOn; out[#out + 1] = r
+        end
+    end
+    -- Totals: flasks for your raid nights, and topping up what you carry, now and at usual prices.
+    local t = { flasks = 0, now = 0, usual = 0 }
+    for _, r in ipairs(out) do
+        r.get = r.free and 0 or math.max(0, r.carry - r.have)
+        if r.parts then
+            r.get = math.max(0, 1 - r.have)
+            r.cost, r.costUsual = 0, 0
+            for _, p in ipairs(r.parts) do p.get = math.max(0, p.n * r.get - p.have); r.cost = r.cost + p.get * p.each end
+            r.costUsual = r.get * r.usual
+        else r.cost, r.costUsual = r.get * r.each, r.get * r.usual end
+        if r.on then
+            if r.kind == "flask" then t.flasks = t.flasks + r.cost else t.now, t.usual = t.now + r.cost, t.usual + r.costUsual end
+        end
+    end
+    return out, t, other
+end
+
+-- Changing a line: tick it in or out, switch to the next option, or set how many to carry.
+function ns.KitToggle(kind, key, k) k = k or ns.KitChoice(); local m = mine(k); local pk = (kind == "pvp" and "pvp:" or "") .. key
+    local cur; for _, r in ipairs((ns.KitLines(kind, k))) do if r.key == key then cur = r.on end end
+    m.on[pk] = not cur
+end
+function ns.KitSwitch(kind, key, k) k = k or ns.KitChoice(); local m = mine(k); local pk = (kind == "pvp" and "pvp:" or "") .. key
+    for _, r in ipairs((ns.KitLines(kind, k))) do
+        if r.key == key then
+            local n = key == "blasted" and #ns.BLASTED or r.options or 1
+            local cur = key == "blasted" and (m.pick[pk] or BLASTED_FOR[select(2, ns.KitSpecName(k))[2]]) or r.pick or 1
+            m.pick[pk] = cur % n + 1
+            return
+        end
+    end
+end
+function ns.KitCarry(name, n, k) local m = mine(k or ns.KitChoice()); m.carry[name] = n and math.max(0, math.min(999, math.floor(n))) or nil end
+
+---------------------------------------------------------------------------------------------------
+-- Planning: crafts for what your characters make, and buy steps on My list for the rest (only the shortfall), with the
+-- Blasted Lands parts and a hand-in step.
+
+local function buys() if type(ns.DB.kitBuy) ~= "table" then ns.DB.kitBuy = {} end ns.DB.kitBuy[ns.char or "?"] = ns.DB.kitBuy[ns.char or "?"] or {}; return ns.DB.kitBuy[ns.char or "?"] end
 function ns.KitPlan(k)
-    local made, buy, none = {}, {}, {}
+    k = k or ns.KitChoice()
+    local made, buy, none, B = {}, {}, {}, buys()
     for _, kind in ipairs({ "pve", "pvp" }) do
-        for _, r in ipairs((ns.KitRows(kind, k))) do
-            if r.short > 0 then
-                if r.craft and r.id then ns.AddJob(r.id, r.short); made[#made + 1] = r.short .. " " .. r.name
-                elseif r.id and r.each > 0 then buy[#buy + 1] = r.short .. " " .. r.name
-                else none[#none + 1] = r.name end
+        for _, r in ipairs((ns.KitLines(kind, k))) do
+            if r.on and r.get > 0 then
+                if r.parts then
+                    for _, p in ipairs(r.parts) do
+                        if p.id and p.get > 0 then B[p.id] = math.max(B[p.id] or 0, p.n); buy[#buy + 1] = p.get .. " " .. p.name end
+                    end
+                    if type(ns.DB.kitHandin) ~= "table" then ns.DB.kitHandin = {} end
+                    ns.DB.kitHandin[ns.char or "?"] = r.name
+                elseif r.craft and r.id then ns.AddJob(r.id, r.get); made[#made + 1] = r.get .. " " .. r.name
+                elseif r.id and r.each > 0 then B[r.id] = math.max(B[r.id] or 0, r.carry); buy[#buy + 1] = r.get .. " " .. r.name
+                elseif not r.free then none[#none + 1] = r.name end
             end
         end
     end
     local t = {}
     if #made > 0 then t[#t + 1] = "Added to your crafting list: " .. table.concat(made, ", ") .. "." end
-    if #buy > 0 then t[#t + 1] = "Buy on the auction house: " .. table.concat(buy, ", ") .. "." end
+    if #buy > 0 then t[#t + 1] = "To buy, under Crafting > My list: " .. table.concat(buy, ", ") .. "." end
     if #none > 0 then t[#t + 1] = "No price for: " .. table.concat(none, ", ") .. "." end
-    return #t > 0 and table.concat(t, " ") or "You have the whole kit already."
+    return #t > 0 and table.concat(t, " ") or "You carry the whole kit already."
 end
+-- What each character's kit still wants held: { [character] = { [id] = how many } }. Ones you now hold are dropped.
+function ns.KitWants()
+    local out = {}
+    for who, list in pairs(type(ns.DB.kitBuy) == "table" and ns.DB.kitBuy or {}) do
+        for id, n in pairs(list) do
+            if held(id) >= n then list[id] = nil else out[who] = out[who] or {}; out[who][id] = n end
+        end
+    end
+    return out
+end
+-- The hand-in step, once the parts are in your bags.
+function ns.KitHandin(who)
+    local name = type(ns.DB.kitHandin) == "table" and ns.DB.kitHandin[who]
+    local b = name and blasted(name)
+    if not b then return end
+    local bid = idOf(b[1])
+    if who == ns.char and (bid and num(C_Item.GetItemCount(bid)) > 0 or ns.InBagsByName(b[1]) > 0) then ns.DB.kitHandin[who] = nil; return end
+    local all = true
+    for i = 1, #b[4], 2 do
+        local pid = idOf(b[4][i])
+        local x = pid and ns.AllStock()[pid]
+        local w = x and x.who[who]
+        if not w or w[1] < b[4][i + 1] then all = false end
+    end
+    return b, all
+end
+function ns.ClearKitBuys() ns.DB.kitBuy, ns.DB.kitHandin = {}, {} end

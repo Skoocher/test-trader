@@ -2,7 +2,7 @@
 -- Every step waits for your click. Buying takes two: one to ask for the price, one to agree to it.
 local _, ns = ...
 local num = ns.num
-local PLACE = { bank = "At the bank", mail = "At a mailbox", auction = "At the auction house", vendor = "At a vendor", window = "Anywhere" }
+local PLACE = { bank = "At the bank", mail = "At a mailbox", auction = "At the auction house", vendor = "At a vendor", window = "Anywhere", blasted = "In the Blasted Lands" }
 
 local function cut() return 1 - (MarketTrader_Data.cut or 5) / 100 end
 local function me() return ns.char or "?" end
@@ -175,6 +175,10 @@ local function wants()
         t[j.who] = t[j.who] or {}
         if j.left > 0 then for k = 1, #j.parts, 2 do local id = j.parts[k]; t[j.who][id] = (t[j.who][id] or 0) + j.parts[k + 1] * j.left; ids[id] = true end end
     end
+    for who, list in pairs(ns.KitWants and ns.KitWants() or {}) do           -- what your kits should carry: bought or fetched like ingredients
+        t[who] = t[who] or {}
+        for id, n in pairs(list) do t[who][id] = (t[who][id] or 0) + n; ids[id] = true end
+    end
     return t, ids
 end
 local function people() local t = {}; for who in pairs(ns.DB.hold) do if who ~= "Shared bank" then t[who] = true end end; t[me()] = true; return t end
@@ -283,8 +287,18 @@ function ns.Steps(who)
             out[#out + 1] = { kind = "cooldown", place = "window", id = r.product, n = r.per, label = "Add", title = r.name .. " is ready", why = ns.WorthText(r) }
         end
     end
+    local b, ready
+    if ns.KitHandin then b, ready = ns.KitHandin(who) end
+    if b and ready then out[#out + 1] = { kind = "handin", place = "blasted", label = "Where?", title = ("Hand the parts to Bloodmage %s for %s"):format(b[3], b[1]), why = ("At the north entrance of the Blasted Lands. %s for an hour."):format(b[2]), giver = b[3], buff = b[1], n = 1, id = ns.IdFromName(b[1]) } end
     for _, s in ipairs(out) do s.who, s.where = who, PLACE[s.place] end
     return out
+end
+-- Empties My list: every job, and the kits' shopping. Anything already bought stays yours.
+function ns.ClearJobs()
+    local n = #queue()
+    for k = #queue(), 1, -1 do table.remove(queue(), k) end
+    if ns.ClearKitBuys then ns.ClearKitBuys() end
+    return n
 end
 
 -- Everything for the page: your steps, the other characters' steps, then each job and whether to sell it yet.
@@ -296,6 +310,12 @@ function ns.JobRows()
     table.sort(names)
     for _, who in ipairs(names) do
         for _, s in ipairs(ns.Steps(who)) do out[#out + 1] = { title = s.title, deal = "|cffffd100On " .. who .. "|r, " .. s.where:lower(), why = s.why } end
+    end
+    for who, list in pairs(ns.KitWants and ns.KitWants() or {}) do
+        local t = {}
+        for id, n in pairs(list) do t[#t + 1] = n .. " " .. ns.GoodName(id) end
+        table.sort(t)
+        if #t > 0 then out[#out + 1] = { kit = who, title = ("Kit for %s  |cffaaaaaacarry %s|r"):format(who, table.concat(t, ", ")), deal = "|cff8fd0aeBuying only what's missing|r", why = "From the Kits page. Everything your characters hold counts, except what's on auction." } end
     end
     for _, j in ipairs(queue()) do
         local when = not j.sub and ns.Timing(j.id, j.cost)
@@ -507,6 +527,7 @@ function ns.DoStep(s, say)
     elseif s.kind == "send" then return send(s, say)
     elseif s.kind == "craft" then return craft(s, say)
     elseif s.kind == "cooldown" then return say(ns.AddJob(s.id, s.n))
+    elseif s.kind == "handin" then return say(("Talk to Bloodmage %s at the north entrance of the Blasted Lands and hand in the parts. You get %s."):format(s.giver, s.buff))
     elseif s.kind == "list" then
         for _, r in ipairs(ns.SellList()) do
             if r.id == s.id and not r.bank then r.qty = math.min(s.n, r.have); ns.OpenSide(); ns.Prepare(r); return say("It's ready in the Sell panel. Check it, then click Post.") end

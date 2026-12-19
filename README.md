@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.18.0.
+For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.19.0.
 
 You get two things:
 
@@ -272,6 +272,8 @@ Crafts follow the same rule for how many must sell a day. In the same replay, 18
 2. Open **My list**. The first rows are this character's next steps. Below them are your other characters' steps, then each job.
 3. Press the **Sell from** button to choose who sells the finished goods, such as a bank character.
 
+**Clear list** empties My list, after asking: every job and the kits' shopping. Anything you already bought or made stays yours. **Remove** on a single job or kit takes off just that.
+
 If an ingredient is cheaper to make than to buy, that is added to the list as its own craft.
 
 | Step | What you press | Where |
@@ -321,11 +323,38 @@ Jobs already on your list say **Cheaper to buy right now** until they're started
 
 ## Consumable kits
 
-Open **Kits** (or `/mkt kits`). Pick a class and spec, and a tier: **Best**, **Next best for the gold** or **Budget**. Raids and battlegrounds show side by side (they take turns in a narrow window), each with its cost per raid or evening, an **Effect** column, how many you hold and how many to get.
+Open **Kits** (or `/mkt kits`). Choose a class and spec, a tier and the raid. Raids and battlegrounds show side by side (they take turns in a narrow window).
 
-- Kits only hold things that stack: one flask, one elixir per stat, only one crit elixir, one food and one oil or stone per weapon. Potions share a cooldown, so any number can be carried.
-- **Stock for** sets how many raids or evenings to keep. **Plan it** adds what your characters can make to the crafting list and lists what to buy.
-- The lists come from ConquestCapped's WoW Forever raid consumables guide (checked against live tooltips) and RankedBoost's WoW Forever PvP guide. They're in `Kits.lua` in the addon folder, so you can change them.
+**What goes in a kit.** The lists come from four WoW Forever guides: RankedBoost's class pages, ConquestCapped's raid consumables guide, Icy Veins and Warcraft Tavern. They're in `Kits.lua` in the addon folder, with the sources, so you can change them. Where the guides disagree, both items are offered.
+- **The raid decides the flask.** In Hyjal Summit, the Barrow Deeps and on Mount Hyjal, melee, hunters and tanks use a Natural flask: their 2% only works there. Aggression is used for crit when you're hit capped, Accuracy if you're short of hit, Swiftness for haste, and Precision for tanks. Casters and healers keep their usual flask. In Onyxia's Lair it's Flask of the Titans, Supreme Power or Distilled Wisdom, with Chromatic Resistance as an option.
+- **Elixir pairs:** for Strength users the cheaper pair per hour is used, Mongoose with Giants or Grizzly with Greater Agility. Only one 2% crit counts, so drinking Mongoose and Grizzly together wastes one. The tooltip shows the other pair's cost.
+- **Food:** the guides' food, or the cheapest per hour among foods for the same stat. The tooltip lists every option with its price; **Switch** picks the next. Teas are offered to healers and casters only.
+- **Also covered:** an alcohol slot (Stamina; on for tanks, off for others), Thistle Tea for rogues and ferals (it shares the runes' cooldown, not the potions'), and Mighty Rage Potion for warriors and druids only. In Cat Form only its +60 Strength counts.
+- **Durations** are read from each item's tooltip in game, as hotfixes keep changing them. The guides' figures are used only until then.
+
+**How many.** Flasks last 2 hours and survive death, so they're counted from **Raid nights** × **hours each**. Everything else is how many you want to **Carry**: type it in the box. The starting amounts are:
+
+| Kind | Carry |
+|---|---|
+| Elixirs | 5 |
+| Food | 10 |
+| Alcohol and firewater | 5 |
+| Stones and oils | 4 |
+| Potions and runes | 10 |
+| Thistle Tea | 10 |
+
+**Get** is only what's missing. It counts every character's bags, bank and mailbox, the post and your crafting list, but not auctions. Your amounts are kept per character and spec.
+
+**Use and Skip** choose what's in the kit; the tier sets where it starts:
+- **Best:** everything.
+- **Next best for the gold:** no flask.
+- **Budget:** the main elixir, food and the cheapest stone or oil.
+
+The top shows the flasks for your raid nights, and what topping up the rest costs, now and at usual prices.
+
+**Blasted Lands buffs.** Press **Use** on the Blasted Lands line and **Switch** to choose R.O.I.D.S., Ground Scorpok Assay, Lung Juice Cocktail, Cerebral Cortex Compound or Gizzard Gum. Its parts appear under it with their prices. The buff binds when you get it, you can carry only one, and it's lost on death, so it's one set of parts per character.
+
+**Plan it** adds what your characters can make to the crafting list. Everything else goes on **My list** as Buy steps for only what's missing, with the usual Buy now or Wait advice. Once you have the Blasted Lands parts, My list says which Bloodmage to hand them to.
 
 ## Cooldowns
 

@@ -8,6 +8,8 @@ local ORDER = { "deal", "craft", "disenchant", "vendor", "route", "timing", "tre
 local PAGES = { "Daily", "3 days", "Weekly", "Crafting", "Chances", "Investments", "Sell", "Auctions", "Bank", "Stock", "Shopping", "Kits", "Results", "Export", "Settings" }
 local HOURS, TINT = { "2 hours", "8 hours", "24 hours" }, { "8fd0ae", "7fb8ff", "ffd100", "ffb060", "999999", "c9a0ff", "b4b4ff" }
 local KIT_ROWS, CRAFT_VIEW = 5, "worth"
+local FOOD = { ["Smoked Desert Dumplings"] = "Strength", ["Steaming Stag Steak"] = "Strength", ["Bear Bruscitti"] = "Strength", ["Swiftstrike Steak"] = "Agility", ["Grilled Squid"] = "crit", ["Mightfish Steak"] = "attack power",
+    ["Lobster Stew"] = "spell damage", ["Baked Salmon"] = "spell damage", ["Dirge's Kickin' Chimaerok Chops"] = "Stamina", ["Savory Turtle Stew"] = "Stamina" }
 local STAR = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:0|t "
 local text, button, num = ns.Text, ns.Button, ns.num
 local RECIPES = { { "Recipes I know", "known" }, { "Recipes I can learn", "learn" }, { "Every recipe", "all" } }
@@ -229,19 +231,19 @@ end
 
 local function fitKits(p, w, h, t)
     local x, y = 12, 0
-    for _, o in ipairs({ { p.class, 80 }, { p.spec, 104 }, { p.tier, 150 } }) do
+    for _, o in ipairs({ { p.class, 80 }, { p.spec, 100 }, { p.tier, 148 }, { p.raid, 104 } }) do
         local bw = math.min(o[2] * t, w - 24)
         if x > 12 and x + bw > w - 12 then x, y = 12, y - 24 * t end
         at(o[1], x, y); o[1]:SetSize(bw, 20 * t); x = x + bw + 4
     end
     y = y - 24 * t
-    at(p.raidsLabel, 14, y - 5 * t); p.raids:ClearAllPoints(); p.raids:SetPoint("TOPLEFT", 14 + 56 * t, y); p.raids:SetSize(30 * t, 20 * t)
-    at(p.raidsAfter, 14 + 92 * t, y - 5 * t)
-    if w - 24 >= 290 * t then p.plan:ClearAllPoints(); p.plan:SetPoint("TOPRIGHT", -12, y); y = y - 24 * t
+    at(p.raidsLabel, 14, y - 5 * t); p.raids:ClearAllPoints(); p.raids:SetPoint("TOPLEFT", 14 + 66 * t, y); p.raids:SetSize(28 * t, 20 * t)
+    p.hours:ClearAllPoints(); p.hours:SetPoint("TOPLEFT", 14 + 100 * t, y); p.hours:SetSize(24 * t, 20 * t); at(p.hoursLabel, 14 + 130 * t, y - 5 * t)
+    if w - 24 >= 300 * t then p.plan:ClearAllPoints(); p.plan:SetPoint("TOPRIGHT", -12, y); y = y - 24 * t
     else y = y - 24 * t; p.plan:ClearAllPoints(); p.plan:SetPoint("TOPLEFT", 12, y); y = y - 24 * t end
     p.plan:SetSize(70 * t, 20 * t)
     at(p.note, 14, y - 1, -12)
-    local top, foot = -y + 44 * t, 30 * t
+    local top, foot = -y + 58 * t, 30 * t
     local room = h - top - foot
     if w >= 620 * t then                                                   -- side by side
         local half = (w - 26 - 12) / 2
@@ -470,7 +472,11 @@ local function build()
         elseif r.cool then said = ns.AddJob(r.cool.product, r.cool.per); ns.Refresh() end
     end)
     m.tall, m.moreText, m.amounts, m.tables = 88, "Remove", {}, {}
-    function m.second(r) if r.job then ns.RemoveJob(r.job); said = nil; ns.Refresh() end end
+    function m.second(r)
+        if r.job then ns.RemoveJob(r.job); said = nil
+        elseif r.kit then ns.DB.kitBuy[r.kit] = nil; if type(ns.DB.kitHandin) == "table" then ns.DB.kitHandin[r.kit] = nil end; said = nil end
+        ns.Refresh()
+    end
     function m.typed() end
     m.note:SetMaxLines(3)
     local function show(view) return function() CRAFT_VIEW, m.list, m.cool, page, said, m.asking = view, view == "mine", view == "cools", 1, nil, nil; ns.Refresh() end end
@@ -482,7 +488,13 @@ local function build()
     m.favOnly = tickBox(m, "Favourites only", function(v) ns.DB.ui.favOnly = v; page = 1; ns.Refresh() end)
     -- Asked when buying it ready-made costs less than making it.
     m.ask = CreateFrame("Frame", nil, m); m.ask.text = text(m.ask, "small"); m.ask.text:SetMaxLines(4)
-    local function answer(kind) return function() local x = m.asking; m.asking = nil; if x then said = ns.CraftAnswer(x, kind) end; ns.Refresh() end end
+    local function answer(kind) return function()
+        local x = m.asking; m.asking = nil
+        if x and x.clear then if kind == "buy" then said = ("Cleared %d jobs and the kits' shopping. Anything you already bought stays yours."):format(ns.ClearJobs()) else said = "Nothing was cleared." end
+        elseif x then said = ns.CraftAnswer(x, kind) end
+        ns.Refresh()
+    end end
+    m.clear = button(m, "Clear list", function() m.asking = { clear = true }; said = nil; ns.Refresh() end)
     m.ask.buy, m.ask.craft, m.ask.wait = button(m.ask, "Buy instead", answer("buy")), button(m.ask, "Craft anyway", answer("craft")), button(m.ask, "Wait", answer("wait"))
     m.ask:Hide()
     -- Adding a craft: if buying it costs less, ask first.
@@ -587,9 +599,11 @@ local function build()
         m.which:SetShown(view == "worth" or view == "mine")
         m.favOnly:SetShown(view == "worth"); m.favOnly.label:SetShown(view == "worth")
         for _, o in ipairs({ m.find, m.findLabel }) do o:SetShown(view == "search") end
+        m.clear:SetShown(view == "mine")
         if view == "worth" or view == "mine" then
-            local wide = math.min(150 * t, w - 26)
+            local wide = math.min(150 * t, w - 26 - (view == "mine" and 84 * t or 0))
             at(m.which, 12, y); m.which:SetSize(wide, 20 * t)
+            if view == "mine" then at(m.clear, 16 + wide, y); m.clear:SetSize(76 * t, 20 * t) end
             if view == "worth" then
                 if w - 24 - wide - 8 >= 130 * t then placeTick(m.favOnly, 12 + wide + 8, y + 1, w - 24 - wide - 8, t)
                 else y = y - 24 * t; placeTick(m.favOnly, 12, y + 1, w - 26, t) end
@@ -758,7 +772,7 @@ local function build()
     -- Kits: consumables for your class and spec, raids beside battlegrounds.
     local q = CreateFrame("Frame", nil, win); win.Kits = q
     q.note, q.pages, q.pveTitle, q.pvpTitle = text(q, "small"), text(q, "dim"), text(q, "title"), text(q, "title")
-    q.note:SetMaxLines(3)
+    q.note:SetMaxLines(4)
     q.scroll = ns.ScrollBar(q, function(first) page = first; ns.Refresh() end)
     q.class = button(q, "", function()
         local options = {}
@@ -771,24 +785,55 @@ local function build()
         ns.Menu(q.spec, options, k.spec, function(i) if i then k.spec, page, said = i, 1, nil; ns.Refresh() end end)
     end)
     q.tier = button(q, "", function() ns.Menu(q.tier, { { "Best", "best" }, { "Next best for the gold", "next" }, { "Budget", "budget" } }, ns.KitChoice().tier, function(v) if v then ns.KitChoice().tier, page, said = v, 1, nil; ns.Refresh() end end) end)
-    q.raids = editBox(q, function(words) local n = tonumber(words); if n and n >= 1 and n <= 20 and n == math.floor(n) then ns.KitChoice().raids = n; said = nil; ns.Refresh() end end)
-    q.raidsLabel, q.raidsAfter = text(q, "small"), text(q, "small"); q.raidsLabel:SetText("Stock for"); q.raidsAfter:SetText("raids or evenings")
+    q.raid = button(q, "", function()
+        local options = {}
+        for _, r in ipairs(ns.RAIDS) do options[#options + 1] = { r[2], r[1] } end
+        ns.Menu(q.raid, options, ns.KitChoice().raid, function(v) if v then ns.KitChoice().raid, said = v, nil; ns.Refresh() end end)
+    end)
+    local function count(key, most) return editBox(q, function(words) local n = tonumber(words); if n and n >= 1 and n <= most and n == math.floor(n) then ns.KitChoice()[key] = n; said = nil; ns.Refresh() end end) end
+    q.raids, q.hours = count("raids", 20), count("hours", 8)
+    q.raidsLabel, q.hoursLabel = text(q, "small"), text(q, "small"); q.raidsLabel:SetText("Raid nights"); q.hoursLabel:SetText("hours each")
     q.plan = button(q, "Plan it", function() said = ns.KitPlan(); ns.Refresh() end)
-    local function kitTable(name)
+    local function kitTable(name, kind)
+        local function gone(x) return not x.on and not x.part end
         return ns.Table(q, {
-            { "item", "Item", wide = 110, keep = 99, get = function(x) return (x.short > 0 and "|cffffd100" or "|cff8fd0ae") .. x.name .. "|r" end },
-            { "effect", "Effect", wide = 90, keep = 2, get = function(x) return x.effect and "|cffaaaaaa" .. x.effect .. "|r" or "" end },
+            { "item", "Item", wide = 120, keep = 99, get = function(x)
+                if x.part then return "|cffaaaaaa   " .. x.n .. " " .. x.name .. "|r" end
+                local c = gone(x) and "|cff777777" or x.get > 0 and "|cffffd100" or "|cff8fd0ae"
+                return c .. x.name .. "|r" .. (gone(x) and " |cff777777(left out)|r" or x.kind == "flask" and (" |cffaaaaaa%d for %d %s|r"):format(x.carry, ns.KitChoice().raids, ns.KitChoice().raids == 1 and "night" or "nights") or "")
+            end },
+            { "effect", "Effect", wide = 90, keep = 2, get = function(x) return x.effect and "|cffaaaaaa" .. x.effect .. "|r" or x.stat and "|cffaaaaaa" .. x.stat .. "|r" or "" end },
+            { "lasts", "Lasts", wide = 40, keep = 3, right = true, get = function(x) return x.minutes and (x.minutes >= 60 and x.minutes % 60 == 0 and (x.minutes / 60) .. " h" or x.minutes .. " m") or "" end },
             { "each", "Each", wide = 50, keep = 6, right = true, get = function(x) return x.each > 0 and ns.Money(x.each) or "–" end },
-            { "have", "Have", wide = 36, keep = 8, right = true, get = function(x) return tostring(x.have) end },
-            { "need", "Get", wide = 34, keep = 9, right = true, get = function(x) return x.free and "|cffaaaaaaask|r" or x.short > 0 and "|cffffd100" .. x.short .. "|r" or "|cff8fd0ae0|r" end },
-        }, { name = name,
-            tip = function(x) return x.name, { ("%d for each raid or evening; you keep %d and hold %d."):format(x.n, x.target, x.have), x.effect and "Effect: " .. x.effect or "", x.note or "",
-                x.craft and x.craft .. " can make it." or x.id and "Buy it on the auction house." or "Not in the price list, so it has no price." } end,
-            buttons = { { function(x) return x.craft and "Make" or "Search" end, function(x) return x.short > 0 and x.id ~= nil end,
-                function(x) if x.craft then said = ns.AddJob(x.id, x.short) else said = ns.ShopSearch(x.name) end; ns.Refresh() end } },
+            { "have", "Have", wide = 34, keep = 8, right = true, get = function(x) return tostring(x.have) end },
+            { "n", "Carry", wide = 46, keep = 10, box = true },
+            { "get", "Get", wide = 32, keep = 9, right = true, get = function(x) return x.free and "|cffaaaaaaask|r" or gone(x) and "" or x.get > 0 and "|cffffd100" .. x.get .. "|r" or "|cff8fd0ae0|r" end },
+        }, { name = name, button = 48,
+            box = function(x) return not x.part and not x.fixed and not x.free and x.carry or nil end,
+            typed = function(x, n) ns.KitCarry(x.name, n); ns.RefreshSoon() end,
+            tip = function(x)
+                if x.part then return x.name, { ("%d for the buff; you hold %d, so %d to buy at about %s each."):format(x.n, x.have, x.get, ns.Money(x.each)) } end
+                local t = { x.effect and "Effect: " .. x.effect or x.stat or "", x.minutes and ("Lasts %s%s."):format(x.minutes >= 60 and (x.minutes / 60) .. " hours" or x.minutes .. " minutes", x.read and "" or " (from the guides; the game's own figure replaces it once seen)") or "", x.note or "",
+                    x.kind == "flask" and ("Flasks last 2 hours and survive death, so you need %d for %d raid %s of %d hours."):format(x.carry, ns.KitChoice().raids, ns.KitChoice().raids == 1 and "night" or "nights", ns.KitChoice().hours) or
+                    x.fixed == "one" and "You can carry only one, so it's one at a time." or ("You want to carry %d and hold %d (every character's bags, bank and mailbox, the post and your crafting list, not auctions)."):format(x.carry, x.have),
+                    x.craft and x.craft .. " can make it." or x.id and "Buy it on the auction house." or x.free and "" or "Not in the price list, so it has no price." }
+                if x.pairOther and x.pairOther.cost < math.huge then t[#t + 1] = ("This pair costs about %s an hour. %s %s an hour.%s"):format(ns.Money(x.pairCost), table.concat(x.pairOther.names, " with "), ns.Money(x.pairOther.cost), x.pairOther.chosen and " Press Switch to use that one." or "") end
+                if x.all and #x.all > 1 then
+                    local o = {}
+                    for _, a in ipairs(x.all) do o[#o + 1] = ("%s%s %s%s|r"):format(a.name == x.name and "|cff8fd0ae" or "|cffffffff", a.name, a.each > 0 and ns.Money(a.each) or "no price", FOOD[a.name] and ", " .. FOOD[a.name] or "") end
+                    t[#t + 1] = "Options: " .. table.concat(o, "; ") .. ". Switch picks the next one."
+                elseif (x.options or 1) > 1 then t[#t + 1] = "Switch picks another option." end
+                return x.name, t
+            end,
+            buttons = {
+                { function(x) return x.on and "Skip" or "Use" end, function(x) return not x.part and not x.free end, function(x) ns.KitToggle(kind, x.key); said = nil; ns.Refresh() end },
+                { "Switch", function(x) return not x.part and (x.options or 1) > 1 end, function(x) ns.KitSwitch(kind, x.key); said = nil; ns.Refresh() end },
+                { function(x) return x.craft and "Make" or "Search" end, function(x) return x.get > 0 and x.id ~= nil and (x.on or x.part) and not x.parts end,
+                    function(x) if x.craft then said = ns.AddJob(x.id, x.get) else said = ns.ShopSearch(x.name) end; ns.Refresh() end },
+            },
         })
     end
-    q.pve, q.pvp = kitTable("kitpve"), kitTable("kitpvp")
+    q.pve, q.pvp = kitTable("kitpve2", "pve"), kitTable("kitpvp2", "pvp")
     -- In a narrow window the two kits take turns.
     q.pveTab = button(q, "Raids", function() q.pvpShown, page = false, 1; ns.ApplyUI() end)
     q.pvpTab = button(q, "Battlegrounds", function() q.pvpShown, page = true, 1; ns.ApplyUI() end)
@@ -1119,7 +1164,13 @@ local function drawCraft()
     if p.list then p.which:SetText("Sell from: " .. (ns.DB.seller or "its maker"))
     else for _, o in ipairs(RECIPES) do if o[2] == ns.DB.ui.recipes then p.which:SetText(o[1]) end end end
     p.favOnly:SetChecked(ns.DB.ui.favOnly)
-    if p.asking then p.ask.text:SetText("|cffffb060Cheaper to buy.|r " .. p.asking.text .. " Buy them instead, craft anyway if it's urgent, or wait for a better time (it goes on your watch list).") end
+    if p.asking and p.asking.clear then
+        p.ask.text:SetText("|cffffb060Clear the whole list?|r Every job and the kits' shopping go. Anything you already bought or made stays yours.")
+        p.ask.buy:SetText("Clear list"); p.ask.craft:SetText("Keep it"); p.ask.wait:Hide()
+    elseif p.asking then
+        p.ask.buy:SetText("Buy instead"); p.ask.craft:SetText("Craft anyway"); p.ask.wait:Show()
+        p.ask.text:SetText("|cffffb060Cheaper to buy.|r " .. p.asking.text .. " Buy them instead, craft anyway if it's urgent, or wait for a better time (it goes on your watch list).")
+    end
     if p.list then p.note:SetText(said or #list == 0 and "Nothing here yet. Add something under Worth making or Search." or "Your own steps come first, then your other characters' steps, then each job and whether it's time to sell.")
     elseif p.cool then p.note:SetText(said or #list == 0 and "No cooldowns seen yet. Log in on each crafter and open their profession window once." or "Every character's crafts with a cooldown. Profit is at today's prices, buying every ingredient.")
     elseif view == "search" then
@@ -1141,13 +1192,13 @@ local function drawCraft()
     if p.list or p.cool then
         for i = 1, CRAFT_ROWS do
             local r, x = p.row(i), list[off + i]
-            r:SetShown(x ~= nil); r.craft, r.step, r.job, r.cool = nil, nil, nil, nil
+            r:SetShown(x ~= nil); r.craft, r.step, r.job, r.cool, r.kit = nil, nil, nil, nil, nil
             if x and p.list then
-                r.step, r.job = x.step, x.job
+                r.step, r.job, r.kit = x.step, x.job, x.kit
                 r.title:SetText(x.title); r.deal:SetText(x.deal); r.why:SetText(x.why)
                 local offer = x.step and x.step.kind == "buy" and ns.Offer()
                 r.check:SetText(x.step and (offer and offer.id == x.step.id and offer.stage == "offer" and "Confirm" or x.step.label) or ""); r.check:SetShown(x.step ~= nil)
-                r.more:SetShown(x.job ~= nil); r.box:Hide()
+                r.more:SetShown(x.job ~= nil or x.kit ~= nil); r.box:Hide()
             elseif x then
                 local now = x.ready <= ns.now()
                 r.cool = x
@@ -1160,28 +1211,41 @@ local function drawCraft()
     end
 end
 
+local function kitRows(lines)
+    local out = {}
+    for _, x in ipairs(lines) do
+        out[#out + 1] = x
+        if x.parts and x.on then
+            for _, pt in ipairs(x.parts) do out[#out + 1] = { part = true, key = x.key, id = pt.id, name = pt.name, n = pt.n * math.max(1, x.get), each = pt.each, have = pt.have, get = pt.get or 0, carry = pt.n, on = true } end
+        end
+    end
+    return out
+end
 local function drawKits()
     local p, k = win.Kits, ns.KitChoice()
     local spec = ns.KitSpecName(k)
     p.class:SetText(ns.ClassName(k.class)); p.spec:SetText(ns.SPECS[k.class][k.spec] and ns.SPECS[k.class][k.spec][1] or "?")
     for _, o in ipairs(ns.TIERS) do if o[1] == k.tier then p.tier:SetText(o[2]) end end
-    if not p.raids:HasFocus() then p.raids:SetText(tostring(k.raids or 2)) end
-    local pve, pveCost, d1 = ns.KitRows("pve", k)
-    local pvp, pvpCost, d2 = ns.KitRows("pvp", k)
-    p.pveTitle:SetText(("Raids  |cffaaaaaa%s a raid|r"):format(ns.Money(pveCost))); p.pvpTitle:SetText(("Battlegrounds  |cffaaaaaa%s an evening|r"):format(ns.Money(pvpCost)))
+    p.raid:SetText(ns.RaidName(k))
+    if not p.raids:HasFocus() then p.raids:SetText(tostring(k.raids)) end
+    if not p.hours:HasFocus() then p.hours:SetText(tostring(k.hours)) end
+    local a, ta = ns.KitLines("pve", k)
+    local b, tb = ns.KitLines("pvp", k)
+    local pve, pvp = kitRows(a), kitRows(b)
+    p.pveTitle:SetText(("Raids  |cffaaaaaa%s, %s|r"):format(ns.RaidName(k), ns.Money(ta.now + ta.flasks)))
+    p.pvpTitle:SetText(("Battlegrounds  |cffaaaaaa%s|r"):format(ns.Money(tb.now)))
     p.pveTab:SetShown(p.narrow); p.pvpTab:SetShown(p.narrow)
     if p.narrow then
-        p.pveTitle:SetText(p.pvpShown and ("Battlegrounds  |cffaaaaaa%s an evening|r"):format(ns.Money(pvpCost)) or ("Raids  |cffaaaaaa%s a raid|r"):format(ns.Money(pveCost)))
-        for b, on in pairs({ [p.pveTab] = not p.pvpShown, [p.pvpTab] = p.pvpShown }) do if on then b.face:SetColorTexture(.16, .40, .31, .95) else b.face:SetColorTexture(.24, .25, .27, .95) end end
+        p.pveTitle:SetText(p.pvpShown and ("Battlegrounds  |cffaaaaaa%s|r"):format(ns.Money(tb.now)) or ("Raids  |cffaaaaaa%s, %s|r"):format(ns.RaidName(k), ns.Money(ta.now + ta.flasks)))
+        for btn, on in pairs({ [p.pveTab] = not p.pvpShown, [p.pvpTab] = p.pvpShown }) do if on then btn.face:SetColorTexture(.16, .40, .31, .95) else btn.face:SetColorTexture(.24, .25, .27, .95) end end
     end
     local most = p.narrow and (p.pvpShown and #pvp or #pve) or math.max(#pve, #pvp)
     local off = math.min(math.max(1, page), math.max(1, most - KIT_ROWS + 1)); page = off
     p.scroll.set(off, most, KIT_ROWS)
     p.pages:SetText(most > KIT_ROWS and ("%d to %d of %d. Scroll for more."):format(off, math.min(most, off + KIT_ROWS - 1), most) or "")
-    local short = 0; for _, list in ipairs({ pve, pvp }) do for _, x in ipairs(list) do short = short + x.cost end end
-    local dropped = {}; for _, d in ipairs(d1) do dropped[#dropped + 1] = d end; for _, d in ipairs(d2) do dropped[#dropped + 1] = d end
-    p.note:SetText(said or ("%s, %s. Only things that stack together. %s"):format(spec, k.tier == "best" and "best kit" or k.tier == "next" and "next best for the gold" or "budget kit",
-        short > 0 and ("What you're missing costs about %s. Plan it adds what you can make to your crafting list."):format(ns.Money(short)) or "You hold enough for all of it.") .. (#dropped > 0 and " " .. table.concat(dropped, " ") or ""))
+    local now, usual = ta.now + tb.now, ta.usual + tb.usual
+    p.note:SetText(said or ("%s, %s. Flasks for %d raid %s: %s. Topping up what you carry: %s (%s at usual prices). Only things that stack together; Use and Skip choose what's in it, Carry sets how many you keep on you."):format(spec,
+        k.tier == "best" and "best kit" or k.tier == "next" and "next best for the gold" or "budget kit", k.raids, k.raids == 1 and "night" or "nights", ns.Money(ta.flasks), ns.Money(now), ns.Money(usual)))
     if p.narrow then (p.pvpShown and p.pvp or p.pve).fill(p.pvpShown and pvp or pve, off - 1) else p.pve.fill(pve, off - 1); p.pvp.fill(pvp, off - 1) end
 end
 

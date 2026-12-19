@@ -41,6 +41,7 @@ function ns.ReadLegacy()
     if not next(t) then return end
     L.chef = t["Master Chef"] and t["Master Chef"][1] or 0
     L.barter = t["Bartering"] and t["Bartering"][1] or 0
+    L.gourmand = t["Gourmand"] and t["Gourmand"][1] or 0                    -- food lasts longer: 33% (as shown on the BlizzCon demo)
     L.read = ns.now()
 end
 -- Master Chef rank, and where it came from: "read" or "set".
