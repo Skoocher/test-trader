@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 17 December 2026, for addon version 1.13.0.
+For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.15.0.
 
 You get two things:
 
@@ -110,7 +110,7 @@ Do this on your gaming PC, after the first green tick.
    - open the bank
    - open the mailbox
    - open the auction house and click its **Auctions** tab
-   - open each profession window, such as Tailoring, and wait for the chat message
+   - open each profession window, such as Tailoring, and wait for the chat message. This also reads its cooldowns.
 4. Type `/reload`. This makes the game save what the addon has seen.
 5. On your dashboard, open **My gold > Add your trades** and choose this file:
    `World of Warcraft\_forever_\WTF\Account\(your account)\SavedVariables\MarketTrader.lua`
@@ -134,7 +134,8 @@ Do this on your gaming PC, after the first green tick.
 5. Open **Daily**, **3 days** or **Weekly** in `/mkt` for what to buy and resell in that time, **Chances** for other trades and crafts, and **Auctions** for what has been undercut.
 6. Going to the bank? Open **Bank** first and choose what to take out. It moves to your bags when you open the bank.
 7. Want to craft for profit? Open **Crafting**, set how many and press **Add**. **My list** then gives each character its next step. For anything else you want to make, use **Shopping**.
-8. Empty your mail with this addon on, so your sales are recorded.
+8. Empty your mail with this addon on, so your sales and purchases are recorded.
+9. Open **Investments** now and then. It shows what you're holding to sell, and what is due or overdue.
 
 **After you play**
 1. Type `/reload` or log out.
@@ -161,6 +162,9 @@ With automatic updates off, **New prices** still appears. Run **Update prices.ba
 | `/mkt` | Open or close the main window |
 | `/mkt sell` | Open the Sell panel |
 | `/mkt craft` | Open the crafting list |
+| `/mkt cooldowns` | See every character's cooldowns |
+| `/mkt invest` | See what you hold to sell, and what's due |
+| `/mkt watch` | See your recipe watch list |
 | `/mkt shop` | Open the shopping list |
 | `/mkt daily`, `/mkt 3 days`, `/mkt weekly` | Open the trades for that time |
 | `/mkt bank` | Choose what to take out of the bank |
@@ -205,15 +209,27 @@ Uncommon (green) or lower gear is never listed here. It is only ever suggested f
 
 For every item it looks back over the last four weeks at each hour when the price was about as low as it is now. It then counts how often enough of them sold at the asking price in time. Something is only listed if that happened often, on at least three different days. Odds that rest on little evidence are marked down first.
 
-| Shown | What it means |
+Each suggestion is one line of a table. Hover over a line for the explanation, and click a column heading to sort by it. In a narrow window, **Sell by** and **Profit each** are hidden first.
+
+| Column | What it means |
 |---|---|
-| **Buy at, up to** | What each one costs now, and the most it's worth paying |
+| **Buy at** | What each one costs now. Hover to see the most it's worth paying. A `~` means the price is rough: it comes from the hourly update, not a scan. Press **Check** first. |
 | **Sell at** | The price to list it at. Type this in the Sell panel; it may be above today's cheapest. |
-| **How many** | What one seller can expect to sell in that time: at most 5% of all sales, and about 50g |
-| **Profit each, in all** | After the 5% cut and the deposits you can expect to lose |
-| **Sells well from, to** | Where most sales happened in the last two weeks: 15% sold below the first price and 15% above the second. It also shows how many sell in a day at each. |
-| **Sold in time** | How often that worked from a price this low |
+| **Profit each** | After the 5% cut and the deposits you can expect to lose |
+| **How many** | A box you can type in. It starts at what one seller can expect to sell in that time: at most 5% of all sales, and about 50g. |
+| **Total profit** | For the number in the box. Hover to see the total cost. |
+| **Chance** | How often it sold in time from a price this low |
+| **Sell by** | The date to have sold it by |
 | **Falling** | The price has dropped over the last three days. More risk. |
+
+**How many.** Type any number and the line is worked out again:
+
+- **Cost** climbs through the listings, cheapest first, so the average price goes up as you buy more.
+- **Expected sale.** Only as many as usually sell in time count at the selling price. Any more count at today's price, and the line says how many may not sell in time.
+- **Your gold.** It is capped at your gold less 2g: this character's in game, and all your characters' together on the dashboard. If you type more, it says how many your gold buys.
+- Clear the box to go back to the suggestion. The same box is on **Chances** and **Crafting**.
+
+The dashboard also shows where most sales happened in the last two weeks when you hover over a line.
 
 **Filters.** Set the lowest and highest price of one, the least profit each and the least profit in all. Type prices like `50s` or `2g`. They apply to all three tabs.
 
@@ -267,9 +283,90 @@ The game doesn't let an addon buy, post or cancel by itself, so those always nee
 
 The **Craft** page on the dashboard shows the same list at the top.
 
+## Cooldowns
+
+Crafts with a cooldown, such as **Transmute: Arcanite** (48 hours) or **Mooncloth**, are followed on every character. The addon reads each timer from the game, so nothing is typed in by hand.
+
+1. Open each crafter's profession window once with the addon on. It finds the crafts with a timer and reads them.
+2. After that, each craft you make updates its timer, and any new craft with a cooldown is learned.
+
+- **In game**: **Crafting > Cooldowns** lists every character's cooldowns, ready ones first, with what each is worth at today's prices. **Add** puts a ready one on that crafter's list.
+- **Shared timers**: transmutes share one timer, so they show once, as the one that pays best. Hover to see the others.
+- **At login**, chat tells you which cooldowns are ready on any character. The coin icon gets a small gold square while any are ready, and its tooltip names them.
+- **My list** offers a ready, profitable cooldown as a step, so you don't forget it.
+- **The dashboard** shows them on **Home** and **Investments**, after you add your trades file.
+
+The Salt Shaker is followed too.
+
+## My investments
+
+This tab, in game and on the dashboard, lists goods you bought to resell, or made to sell, that you still hold.
+
+| Column | What it means |
+|---|---|
+| **Paid** | What each cost you, oldest purchases first |
+| **Today** | What one would fetch at today's price, after the cut |
+| **Target** | The price the suggestion aimed for, and which tab suggested it |
+| **Sell by** | When it should have sold |
+| **Status** | **Due**: today's price reaches the target, so list it. **On track**: there is still time. **Overdue**: hover for advice. It says if it usually recovers soon, if selling now still makes a profit, or if it is time to cut your losses. |
+
+The totals show the gold invested, what it is worth today and the profit expected at the targets.
+
+- Purchases are recorded when you empty your mail with the addon on. Goods you bought for yourself aren't counted.
+- Anything sold, sold to a vendor, disenchanted or no longer held on any character is taken off, oldest first.
+- Crafted goods count at what their ingredients cost.
+- **The dashboard** reads this from your trades file and values it at the latest prices.
+
+## Recipe watch list
+
+Watch the recipes you want to make, and you're told when their ingredients are cheap.
+
+**Add a recipe**
+1. Open **Shopping** and find a craft in the search box. It covers anything your characters know or can learn.
+2. Press **Watch**. Press it again, now called **Stop watching**, to take it off.
+3. Open **Watch list** at the top of the Shopping page.
+
+**Each line shows**
+
+| Column | What it means |
+|---|---|
+| **For** | **Profit** (new recipes start here) or **Me**. Press **Switch** to change it. |
+| **Under usual** | How much less one craft's ingredients cost than usual. Green once it's more than 5%. |
+| **Saves each** | Gold saved on one craft against the usual price |
+| **How many** | For **Me**: how many you want to keep. It makes enough to top you up, counting what all your characters hold and what's already on My list. For **Profit**: how many to make. It starts at what usually sells in time, and is capped at your gold less 2g. |
+| **Total saved** | The saving on that many |
+| **Advice** | **Buy now**: it isn't expected to get much cheaper soon. **Could wait**: it is usually cheaper at a time coming soon, prices have been falling, or a Blizzard change has raised the supply. **Not yet**: under 5% off. |
+| **Cheapest** | When the ingredients together are usually cheapest |
+
+Hover over a line for the details: the price of each ingredient now and usually, when each one is usually cheapest, and how often that held over the last few weeks. If there isn't enough history, it says so rather than guessing.
+
+**Buying.** Press **Get ready** and the craft goes onto that crafter's **My list**. It buys the ingredients on whichever character you're playing, and prepares the post to the crafter at the mailbox. Every purchase and every letter still needs your click.
+
+**Being told.** Chat tells you at login, and when you open the auction house, which watched recipes are more than 5% under usual. At the auction house it says each one once for each price update. The dashboard shows them on **Home** and on the **Recipe watch** page, after you add your trades file.
+
+When a watched recipe is picked on the Shopping list, each ingredient bought from the auction house also says when it's usually cheapest.
+
+## Blizzard news
+
+Every hour the tracker reads Blizzard's hotfix posts for WoW Forever on the forums and looks for changes that move prices.
+
+- **More or less supply**, such as more herbs from each node or a better drop rate.
+- **More demand**, such as a new raid opening or a recipe that needs more of something.
+
+**What it does**
+- **The News page** on the dashboard lists each change, the goods it affects, Blizzard's post, and how the prices have moved since. It also has an events calendar: weekly reset, raids and the Darkmoon Faire.
+- **Paused goods.** For 7 days after a change, those goods and the goods made from them get no new Daily, 3 days, Weekly or Chances suggestions, because their old price history no longer applies. The trade tabs say how many are paused.
+- **In game**, chat tells you about each big change once, at login.
+
+It looks for keywords, so it can be wrong or miss things. Check the post if a change looks odd. Turn it off with `"blizzard_news": false` in `config.json`.
+
+**The herb change of 17 December** is already in: most herbs give twice as many from each node, and nine herbs have a 1 to 3% chance of a Black Lotus. Your own herb records from before that date are dropped, once, so they don't pull the averages down.
+
 ## What herbs, veins and beasts are worth
 
-Hover over a herb, an ore vein or a skinnable beast, or over its dot on the minimap. The tooltip shows what gathering it should bring in, after the 5% cut. Herbs, ore veins and beasts each have their own tick in Settings, which covers their minimap dots too.
+Hover over a herb, an ore vein or a skinnable beast, or over its dot on the minimap from Find Herbs or Find Minerals. The tooltip shows what gathering it should bring in, after the 5% cut. Herbs, ore veins and beasts each have their own tick in Settings, which covers their minimap dots too.
+
+Since 1.15.0 the minimap dots work in the WoW Forever client, which writes that tooltip itself. When several dots are under the mouse, each gets one line.
 
 | Shown | What it means |
 |---|---|
@@ -450,7 +547,9 @@ Your trades, gear lists and watched items are saved in one browser. To move them
 - The gear each character is wearing.
 - Your gold, followed goods in your bags and bank, and your auctions, for net worth. Open **Auctions** at the auction house now and then so it can see your listings.
 
-Purchases are credited to whichever strategy was recommending the item when you bought it. Otherwise they count as your own pick.
+- Profession cooldowns on each character.
+
+Purchases are credited to whichever strategy was recommending the item when you bought it. Otherwise they count as your own pick. If you typed an amount on a suggestion, its target price and sell-by date are kept for **My investments**.
 
 ## What to expect
 
@@ -502,6 +601,7 @@ Open `config.json` on GitHub and press the pencil. Prices are in copper: 1 silve
 - `min_chance_profit_copper`: chances worth less than this in total are left out. 5000 is 50 silver.
 - `min_timed_profit_copper`, `max_timed_spend_copper`: the least profit and the most to spend on one item in the Daily, 3 days and Weekly tabs. 3000 and 500000 are 30 silver and 50 gold. Add these lines yourself if you want to change them.
 - `cheap_item_copper`, `min_sales_per_day_cheap`, `min_sales_per_day`: goods under the first price (2000, which is 20s) must sell more than the second number a day (100). Dearer goods must sell at least the third (10). Add these lines yourself too.
+- `blizzard_news`: `true` reads Blizzard's hotfix posts every hour. `false` turns it off. Add this line yourself if you want to change it.
 - `crafting`: `"all"`, or a list such as `["alchemy", "tailoring"]`. A shorter list makes the dashboard quicker.
 - `item_ids`: add this if an item can't be found, for example `"item_ids": {"Death Lotus": 123456},`
 - `house_id`: 110 Alliance, 113 Horde, 116 Blackwater (all PvP).

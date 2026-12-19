@@ -53,6 +53,7 @@ function ns.ReadRecipes()
     sets, texts = {}, nil
     if told[prof] ~= n then told[prof] = n; ns.Say(("%s knows %d %s recipes. Crafts are now matched to them."):format(ns.char, n, prof:gsub("-", " "))) end
     ns.Refresh()
+    pcall(ns.ReadCooldowns)
 end
 
 local function knows(char, prof)

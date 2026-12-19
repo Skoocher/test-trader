@@ -137,7 +137,8 @@ function ns.Rework(prices, levels)
     end
     for id, l in pairs(levels) do
         local d = D.items[id]
-        if d and l[1] and not (D.plain and D.plain[id]) then                        -- uncommon gear is for disenchanting only
+        local paused = D.paused and num(D.paused[id]) > ns.now()                    -- Blizzard changed how many there are: its past says little
+        if d and l[1] and not (D.plain and D.plain[id]) and not paused then          -- uncommon gear is for disenchanting only
             local known = select(11, C_Item.GetItemInfo(id))                   -- the game's own vendor price, if it has loaded
             local pays, usual, sells = known or num(d[10]), d[3], d[6] == "Moving" or d[6] == "High demand"
             local n, cost = upTo(l, num(pays) - 1, math.huge)

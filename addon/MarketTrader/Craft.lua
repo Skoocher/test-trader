@@ -226,6 +226,11 @@ function ns.Steps(who)
             end
         end
     end
+    for _, r in ipairs(ns.CooldownRows()) do                     -- a cooldown that's ready and pays
+        if r.who == who and r.ready <= ns.now() and num(r.worth) > 0 and not r.salt then
+            out[#out + 1] = { kind = "cooldown", place = "window", id = r.product, n = r.per, label = "Add", title = r.name .. " is ready", why = ns.WorthText(r) }
+        end
+    end
     for _, s in ipairs(out) do s.who, s.where = who, PLACE[s.place] end
     return out
 end
@@ -442,6 +447,7 @@ function ns.DoStep(s, say)
     elseif s.kind == "collect" then return collect(s, say)
     elseif s.kind == "send" then return send(s, say)
     elseif s.kind == "craft" then return craft(s, say)
+    elseif s.kind == "cooldown" then return say(ns.AddJob(s.id, s.n))
     elseif s.kind == "list" then
         for _, r in ipairs(ns.SellList()) do
             if r.id == s.id and not r.bank then r.qty = math.min(s.n, r.have); ns.OpenSide(); ns.Prepare(r); return say("It's ready in the Sell panel. Check it, then click Post.") end

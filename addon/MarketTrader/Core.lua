@@ -25,6 +25,26 @@ function ns.Money(c)
     return sign .. (#out > 0 and table.concat(out, " ") or "0c")
 end
 
+-- Blizzard's changes that move the market, once each.
+local WAY = { more = "more supply, so prices usually fall", less = "less supply, so prices usually rise", demand = "more demand, so prices usually rise" }
+function ns.Paused()
+    local n, till = 0, 0
+    for _, t in pairs(MarketTrader_Data.paused or {}) do if t > now() then n, till = n + 1, math.max(till, t) end end
+    return n, till
+end
+function ns.TellNews()
+    local seen, last = num(DB.newsSeen), num(DB.newsSeen)
+    for _, e in ipairs(MarketTrader_Data.news or {}) do
+        if e[1] > seen then
+            last = math.max(last, e[1])
+            ns.Say(("Blizzard news, %s: %s |cffffd100%s.|r%s"):format(date("%d %b", e[1]), e[2], WAY[e[3]] or "a change", e[5] and (" Prices since: %+d%%."):format(e[5]) or ""))
+        end
+    end
+    local n, till = ns.Paused()
+    if last > seen and n > 0 then ns.Say(("%d goods are left out of the trade tabs until %s, while their prices settle."):format(n, date("%a %d %b", till))) end
+    DB.newsSeen = last
+end
+
 -- Which strategy currently recommends this item, so a purchase can be credited to it.
 function ns.Strategy(id)
     for _, c in ipairs(ns.Chances()) do
@@ -124,18 +144,19 @@ function ns.ScanMail()
             id = id or ns.IdFromName(name)
             local paid = num(bid) > 0 and num(bid) or num(buyout)
             if isNew(table.concat({ "B", id, qty, paid }, "|"), expires, used) then
-                local strat = ns.Strategy(id)
+                local i = ns.IntentFor(id)
+                local strat, sell, by = i and i.kind or ns.Strategy(id), i and i.sell or 0, i and i.by or 0
                 local best                               -- the price agreed at the auction house is the most reliable
                 for k, b in ipairs(DB.transit) do
                     if b.id == id and b.char == char and b.qty >= qty and (not best or b.qty == qty and DB.transit[best].qty ~= qty) then best = k end
                 end
                 if best then                             -- a big purchase can arrive in several letters
                     local b = DB.transit[best]
-                    paid, strat = math.floor(b.paid * qty / b.qty + .5), b.strat
+                    paid, strat, sell, by = math.floor(b.paid * qty / b.qty + .5), b.strat, b.sell or sell, b.by or by
                     b.paid, b.qty = b.paid - paid, b.qty - qty
                     if b.qty <= 0 then table.remove(DB.transit, best) end
                 end
-                ns.Log("B", id, name, qty, paid, strat)
+                ns.Log("B", id, name, qty, paid, strat, sell or 0, by or 0)
             end
         elseif not kind and items > 0 then
             local gone = subjectName(subject, AUCTION_EXPIRED_MAIL_SUBJECT)
@@ -237,6 +258,21 @@ end
 function ns.Export()
     local t = {}
     for _, list in ipairs({ DB.hold, DB.known, DB.source }) do for _, line in pairs(list) do t[#t + 1] = line end end
+    for who, list in pairs(DB.cool) do                      -- Q|time|character|spell~ready~product~name^...
+        local c = {}
+        for spell, x in pairs(list) do c[#c + 1] = table.concat({ spell, x.ready, x.product, clean(x.name):gsub("[~%^]", " ") }, "~") end
+        table.sort(c)
+        if #c > 0 then t[#t + 1] = table.concat({ "Q", now(), clean(who), table.concat(c, "^") }, "|") end
+    end
+    local w = {}                                             -- L|time|all|id~crafter~me or profit~keep~how many^...: the watch list
+    for id, x in pairs(DB.watch) do w[#w + 1] = table.concat({ id, tostring(x.who or ""):gsub("[~%^|]", ""), x.purpose or "profit", x.keep or 0, x.n or "" }, "~") end
+    if #w > 0 then table.sort(w); t[#t + 1] = table.concat({ "L", now(), "all", table.concat(w, "^") }, "|") end
+    local ok, I = pcall(ns.Investments)                     -- I|time|all|id~held~paid each~from~target~sell by^...
+    if ok and #I.rows > 0 then
+        local v = {}
+        for _, r in ipairs(I.rows) do v[#v + 1] = table.concat({ r.id, math.floor(r.n + .5), math.floor(r.each + .5), r.kind:gsub("[~%^|]", " "), math.floor(r.sell + .5), r.by }, "~") end
+        t[#t + 1] = table.concat({ "I", now(), "all", table.concat(v, "^") }, "|")
+    end
     table.sort(t)
     return table.concat(DB.log, "\n") .. "\n" .. table.concat(t, "\n")
 end
@@ -328,7 +364,7 @@ function on.ADDON_LOADED(name)
     if name ~= "MarketTrader" then return end
     MarketTraderDB = type(MarketTraderDB) == "table" and MarketTraderDB or {}
     DB = MarketTraderDB
-    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade", "queue", "sent", "spell", "made", "gather" }) do DB[k] = DB[k] or {} end
+    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade", "queue", "sent", "spell", "made", "gather", "cool", "coolSpells", "coolGroup", "amount", "intent", "watch", "watchSaid" }) do DB[k] = DB[k] or {} end
     ns.DB = DB
     ns.SetupUI(); ns.ReadyUI()
 
@@ -370,8 +406,8 @@ end
 function on.PLAYER_LOGIN()
     char = clean(UnitName("player"))
     ns.char = char
-    ns.PlaceIcon(); C_Timer.After(1, function() pcall(ns.AfterReload) end)
-    C_Timer.After(8, function() ns.Snapshot(); ns.Gear(); ns.Tabs(); pcall(ns.Hold); pcall(ns.TellJobs) end)
+    ns.PlaceIcon(); pcall(ns.GatherSince); C_Timer.After(1, function() pcall(ns.AfterReload) end)
+    C_Timer.After(8, function() ns.Snapshot(); ns.Gear(); ns.Tabs(); pcall(ns.Hold); pcall(ns.TellJobs); pcall(ns.TellNews); pcall(ns.TellCooldowns); pcall(ns.TellWatch) end)
     local age = (now() - (ns.PricesFrom())) / HOUR
     if MarketTrader_Data.ts == 0 then ns.Say("no prices yet. Install the addon from your dashboard.")
     elseif age > 6 then ns.Say(("prices are %d hours old. Run \"Update prices\" in the addon folder and /reload, or click Scan at the auction house."):format(age))
@@ -392,6 +428,7 @@ function on.MERCHANT_UPDATE() if ns.atMerchant then pcall(ns.ReadVendor) end end
 function on.MERCHANT_CLOSED() ns.atMerchant = false; ns.Snapshot() end
 function on.AUCTION_HOUSE_SHOW()
     ns.atAuctionHouse, ns.toldUndercut = true, false
+    pcall(ns.TellWatch, true)
     C_Timer.After(.1, function() if ns.atAuctionHouse then ns.AutoSide() end end)
     C_Timer.After(2, function() if ns.atAuctionHouse then pcall(C_AuctionHouse.QueryOwnedAuctions, {}); pcall(ns.Hold); pcall(ns.ArriveAt, "auction") end end)
 end
@@ -410,7 +447,7 @@ function on.BANKFRAME_CLOSED() ns.atBank = false; ns.Snapshot() end
 -- Spell events can carry hidden values during fights, so read them carefully.
 local function spell(fn) return function(unit, _, id) if plain(unit) == "player" then pcall(fn, plain(id)) end end end
 on.UNIT_SPELLCAST_START = spell(function(id) ns.DisenchantStart(id) end)
-on.UNIT_SPELLCAST_SUCCEEDED = spell(function(id) ns.DisenchantDone(id); ns.Crafted(id); ns.Grown(id) end)
+on.UNIT_SPELLCAST_SUCCEEDED = spell(function(id) ns.DisenchantDone(id); ns.Crafted(id); ns.Grown(id); ns.CooldownCast(id) end)
 on.UNIT_SPELLCAST_INTERRUPTED = spell(function(id) ns.DisenchantStop(id); ns.GatherStop() end)
 function on.UNIT_SPELLCAST_SENT(unit, target, _, id) if plain(unit) == "player" then pcall(ns.GatherStart, plain(target), plain(id)) end end
 function on.LOOT_READY() pcall(ns.GatherLoot) end
@@ -454,7 +491,8 @@ function on.COMMODITY_PURCHASE_FAILED() buying = nil; ns.DealDone(false) end
 function on.COMMODITY_PRICE_UNAVAILABLE() buying = nil; ns.DealDone(false) end
 function on.COMMODITY_PURCHASE_SUCCEEDED()
     if buying and buying.paid then
-        DB.transit[#DB.transit + 1] = { id = buying.id, qty = buying.qty, paid = buying.paid, strat = ns.Strategy(buying.id), char = char, at = now() }
+        local i = ns.IntentFor(buying.id)
+        DB.transit[#DB.transit + 1] = { id = buying.id, qty = buying.qty, paid = buying.paid, strat = i and i.kind or ns.Strategy(buying.id), sell = i and i.sell, by = i and i.by, char = char, at = now() }
     end
     buying = nil
     ns.DealDone(true)

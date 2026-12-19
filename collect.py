@@ -1,6 +1,6 @@
 """Runs every hour: read the auction house, compare with last time, score the strategies, refresh the dashboard and addon."""
 import copy, json, os, shutil, sys, time, zlib
-from tracker import addon, analysis, catalog, daily, gather, gear, movement, seed, strategies, timed, workshop
+from tracker import addon, analysis, catalog, daily, gather, gear, news, movement, seed, strategies, timed, workshop
 from tracker.blizzard import ApiError, Blizzard
 from tracker.store import Store, read, write
 
@@ -21,7 +21,7 @@ DEFAULTS = dict(max_other_goods=500, deal_discount_percent=15, min_trade_margin_
                 failed_posts_per_sale=.6, compare_with_house_id=116, compare_with_house_name="Blackwater",
                 always_follow=["Ironweb Spider Silk"], ah_ledger_market="forever.pvp.horde.eu", follow_all_materials=True, starter_history=True, min_chance_profit_copper=5000, crafting="all",
                 min_timed_profit_copper=3000, min_timed_margin_percent=5, max_timed_spend_copper=500000,
-                cheap_item_copper=2000, min_sales_per_day_cheap=100, min_sales_per_day=10)
+                blizzard_news=True, cheap_item_copper=2000, min_sales_per_day_cheap=100, min_sales_per_day=10)
 
 
 def config():
@@ -30,25 +30,38 @@ def config():
     return c
 
 
-def summarise(store, cat, cfg, record, other=None, demo=False, rates=None):
+def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=None):
     now, books = store.state["ts"], movement.book(store.state["listings"])
-    info, hours, histories = {}, {}, {}
+    info, hours, histories, full = {}, {}, {}, {}
     cat["plain"] = catalog.plain_gear(cat)
+    stop = {i: p for i, p in news.paused(told, now, cat["recipes"]).items() if p[1] > now}
     for i in cat["items"]:
-        rows = store.items.get(i, {}).get("h")
+        rows = full[i] = store.items.get(i, {}).get("h")
         if not rows: continue
+        daily_rows, since = store.items[i]["d"], (stop.get(i) or (None,))[0]
+        info[i] = analysis.describe(rows, now, daily_rows, (rates or {}).get(str(i)))
+        after = [r for r in rows if since and r[0] >= since]
+        if after:                                                          # Blizzard changed how many there are: older prices no longer apply
+            if after[-1][0] - after[0][0] >= 3 * 86400: info[i] = analysis.describe(after, now, (), (rates or {}).get(str(i)))
+            else:                                                          # too few days to judge: the usual price is what it has been since
+                seen = sorted(r[1] for r in after if r[1])
+                if seen: info[i]["typical"] = seen[len(seen) // 2]
+            rows = after
         histories[i] = rows
-        info[i] = analysis.describe(rows, now, store.items[i]["d"], (rates or {}).get(str(i)))
         hours[i] = analysis.best_hours(rows, now, cfg["timezone"])
     market = analysis.market_hours(hours)
+    used = {i for r in cat["recipes"] for i, _ in r["reagents"]}                    # ingredients: when each is usually cheapest, for the watch list
+    cheap = {i: c for i in used if i in histories for c in [analysis.cheap_times(histories[i], now, cfg["timezone"])] if c}
+    supply = {i: e["ts"] for e in sorted((told or {}).get("entries", []), key=lambda e: e["ts"]) if e.get("way") == "more" and now - e["ts"] <= news.ADVICE for i in e["ids"]}
     crafts = analysis.crafting(cat, books, info, cfg)
-    chances = strategies.find(cat, info, books, histories, crafts, other, now, cfg)
-    score = strategies.score(record, chances, histories, now, cat, cfg)
+    chances = [c for c in strategies.find(cat, info, books, histories, crafts, other, now, cfg) if not (c["strat"] in ("deal", "trend", "timing", "gap") and c["id"] in stop)]
+    full = {i: h for i, h in full.items() if h}
+    score = strategies.score(record, chances, full, now, cat, cfg)
     pasts = timed.ready(histories, now)
-    calls = timed.find(cat, info, books, pasts, now, cfg)
-    practice = timed.score(record, calls, histories, now, cat, cfg)
-    made = workshop.find(cat, info, books, pasts, cfg)
-    made_score = timed.score(record, made, histories, now, cat, cfg, "crafted")
+    calls = [c for c in timed.find(cat, info, books, pasts, now, cfg) if c["id"] not in stop]
+    practice = timed.score(record, calls, full, now, cat, cfg)
+    made = [c for c in workshop.find(cat, info, books, pasts, cfg) if c["id"] not in stop]
+    made_score = timed.score(record, made, full, now, cat, cfg, "crafted")
     first = min((h["h"][0][0] for h in store.items.values() if h["h"]), default=now)
     return dict(updated=now, house=cfg["house_name"], ledger=cfg["ah_ledger_market"], tz=cfg["timezone"], cut=cfg["auction_house_cut_percent"], demo=demo,
                 first=first, source=cat["source"], missing=cat["missing"], batch=cfg["crafts_per_batch"], other=cfg["compare_with_house_name"] if other else None,
@@ -57,12 +70,15 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None):
                 items=[dict(id=i, name=cat["items"][i]["name"], cat=cat["items"][i]["cat"], vendor=cat["vendor"].get(i), timing=hours[i],
                             fee=round(analysis.fee(i, cat, cfg), 1), band=timed.band(pasts[i]), hold=d["min"] and timed.better_later(pasts[i], d["min"]) or None, **d) for i, d in info.items()],
                 books={i: ladder(books.get(i, ()), 8) for i in info},
+                ladders={i: ladder(books.get(i, ()), 8) for i in {c["id"] for c in calls + made + chances}},          # for the dashboard's "How many" boxes
                 chances=chances, score=score, timed=calls, practice=practice, workshop=made, made_score=made_score, crafts=crafts, depth=analysis.depth(cat, books, chances, crafts), vendor=cat["vendor"],
                 recipes=[[r["product"], r["qty"], r["reagents"]] for r in cat["recipes"]],
                 makes=[[r["product"], r["qty"], r.get("prof", "alchemy"), (r.get("learn") or {}).get("skill") or 0, int(r["transmute"]), r["reagents"]] for r in cat["recipes"]], professions=cfg["professions"], market=market,
                 plain=sorted(i for i in cat["plain"] if i in info), rules=dict(deal=cfg["deal_discount_percent"], margin=cfg["min_trade_margin_percent"], least=cfg["min_chance_profit_copper"], cheap=cfg["cheap_item_copper"], busy=cfg["min_sales_per_day_cheap"], slow=cfg["min_sales_per_day"],
                            fee=cfg["deposit_percent_of_vendor_price"] / 100 * cfg["failed_posts_per_sale"]),
-                pays={i: v for i, v in cat.get("sells", {}).items() if i in info})
+                pays={i: v for i, v in cat.get("sells", {}).items() if i in info},
+                news=news.measure(told, full, now, {i: d.get("sold24") for i, d in info.items()}), news_read=(told or {}).get("read"), news_error=(told or {}).get("error"),
+                paused={i: [p[1], p[2]] for i, p in stop.items() if i in info}, cheap=cheap, supply=supply)
 
 
 def publish(folder, summary):
@@ -142,7 +158,9 @@ def main(folder="site"):
     bulk = began.setdefault("daily", {})
     if cfg["use_umbral_market_for_names_and_recipes"]: daily.run(store, cat, cfg, bulk)
     store.trim()
-    summary = summarise(store, cat, cfg, record, other, rates=bulk.get("rates"))
+    told = news.update(read(os.path.join(data, "news.json"), {}), int(time.time()), {i: (d["name"], d["cat"]) for i, d in cat["items"].items()},
+                       gather.load({i: d["name"] for i, d in cat["items"].items()})["scarce"]) if cfg["blizzard_news"] else {}
+    summary = summarise(store, cat, cfg, record, other, rates=bulk.get("rates"), told=told)
     summary["seed"] = dict(done=len(began.get("done", [])), total=began.get("total", 0), off=began.get("off"))
     past = read(os.path.join(data, "gear-history.json"), {})
     wares = gear.build(cat, raw, past, ts)
@@ -150,7 +168,7 @@ def main(folder="site"):
     if fresh:
         store.save(); write(os.path.join(data, "record.json"), record); write(os.path.join(data, "gear-history.json"), past)
     with open(os.path.join(data, "release.txt"), "w") as f: f.write(str(ts))                     # the clock reads this
-    write(os.path.join(data, "seed.json"), began); write(os.path.join(data, "gear.json"), wares)
+    write(os.path.join(data, "seed.json"), began); write(os.path.join(data, "gear.json"), wares); write(os.path.join(data, "news.json"), told)
     publish(folder, summary)
     print(f"Followed {len(cur):,} of {len(raw):,} listings across {len(summary['items'])} items; {len(summary['chances'])} chances. "
           f"Gear: {len(wares['items'])} for sale, {len(wares['crafts'])} recipes. Recipes: {cat['source']}. Unidentified items: {len(cat['missing'])}.")

@@ -199,7 +199,13 @@ def data_lua(s, ver=""):
     for c in s.get("workshop", []): lines.append(f"{{{c['id']},{c['makes']},{c['units']},{c['cost']},{c['sell']},{c['days']},{c['profit']},{c['hit']},{quote(c['why'])},{quote(c['prof'])},{num(c['skill'])},{int(c['slow'])}}},")
     lines += ["},", "made={" + ",".join(f"[{d}]={{{p['n']},{p['sold']},{p['won']},{num(p['ret'])}}}" for d, p in s.get("made_score", {}).items()) + "},",
               "plain={" + ",".join(f"[{i}]=true" for i in s.get("plain", ())) + "},",
+              "paused={" + ",".join(f"[{i}]={p[0]}" for i, p in sorted((s.get("paused") or {}).items())) + "},",
+              "news={" + ",".join([f"{{{e['ts']},{quote(e['text'][:160])},{quote(e['way'])},{e['n']},{e['change'] if e['change'] is not None else 'false'},{int(e['strong'])}}}"
+                                  for e in (s.get("news") or []) if s["updated"] - e["ts"] < 14 * 86400 and (e["strong"] or e["way"] == "demand")][:8]) + "},",
               "hold={" + ",".join(f"[{i['id']}]={{{','.join(map(str, i['hold']))}}}" for i in s["items"] if i.get("hold")) + "},"]             # worth waiting for: price, days, % of past times
+    flat7 = lambda t: "{" + ",".join(map(str, t)) + "}" if t else "false"          # usually cheapest: best weekday (Monday 0), weeks, weeks it held, by weekday; best hour, days, days it held, by hour
+    lines += ["cheap={" + ",".join(f"[{i}]={{{c.get('wbest', -1)},{c.get('weeks', 0)},{c.get('whits', 0)},{flat7(c.get('week'))},{c.get('hbest', -1)},{c.get('days', 0)},{c.get('hhits', 0)},{flat7(c.get('hour'))}}}" for i, c in sorted((s.get("cheap") or {}).items(), key=lambda x: int(x[0]))) + "},",
+              "supply={" + ",".join(f"[{i}]={t}" for i, t in sorted((s.get("supply") or {}).items(), key=lambda x: int(x[0]))) + "},"]
     lines += ["book={"]                                  # cheapest price levels: price, units, price, units...
     for i, levels in s.get("books", {}).items():
         if levels: lines.append(f"[{i}]={{{','.join(f'{p},{q}' for p, q in levels)}}},")

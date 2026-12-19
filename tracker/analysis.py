@@ -101,6 +101,39 @@ def best_hours(rows, now, tz):
     return out
 
 
+def cheap_times(rows, now, tz):
+    """When it is usually cheapest, by weekday (Monday = 0) and by hour, and how often that held. For the recipe watch list.
+    week: price on each weekday against that week's middle price; whits of weeks: how many weeks the best day was below it.
+    hour: the same through the day, blended with the hours either side; hhits of days."""
+    out, weeks, days = {}, defaultdict(list), defaultdict(list)
+    for r in recent(rows, now, 30 * DAY):
+        if r[QTY] and r[LOW]:
+            d, wd, h = local(r[T], tz)
+            weeks[d.isocalendar()[:2]].append((wd, r[LOW])); days[d].append((h, r[LOW]))
+    each = []
+    for v in (v for v in weeks.values() if len(v) >= 140):
+        mid, by = median(p for _, p in v), defaultdict(list)
+        for wd, p in v: by[wd].append(p)
+        each.append({wd: mean(p) / mid for wd, p in by.items()})
+    ratio = {wd: mean(m[wd] for m in each if wd in m) for wd in range(7) if sum(wd in m for m in each) >= 3}
+    if len(ratio) == 7:
+        best, seen = min(ratio, key=ratio.get), None
+        seen = [m[best] for m in each if best in m]
+        out.update(week=[round(ratio[wd] * 1000) for wd in range(7)], wbest=best, weeks=len(seen), whits=sum(x < 1 for x in seen))
+    each = []
+    for v in (v for v in days.values() if len(v) >= 18):
+        mid = median(p for _, p in v)
+        each.append({h: p / mid for h, p in v})
+    if len(each) >= PATTERN_DAYS:
+        mid = {h: median(m[h] for m in each if h in m) for h in range(24) if sum(h in m for m in each) >= PATTERN_DAYS / 2}
+        if len(mid) == 24:
+            avg = {h: (mid[(h - 1) % 24] + 2 * mid[h] + mid[(h + 1) % 24]) / 4 for h in range(24)}
+            best = min(avg, key=avg.get)
+            seen = [m[best] for m in each if best in m]
+            out.update(hour=[round(avg[h] * 1000) for h in range(24)], hbest=best, days=len(seen), hhits=sum(x < 1 for x in seen))
+    return out
+
+
 def market_hours(hours):
     """How prices move through the day across all goods with enough history. A stand-in for items that are still too new."""
     shapes = [h.pop("shape") for h in hours.values() if "shape" in h]

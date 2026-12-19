@@ -6,7 +6,7 @@ from tracker import addon, analysis, blizzard, catalog, movement, strategies
 from tracker.store import Store
 
 H = 3600
-CFG = {**collect.config(), "starter_history": False, "min_chance_profit_copper": 0, "min_sales_per_day_cheap": 5, "min_sales_per_day": 5}
+CFG = {**collect.config(), "starter_history": False, "min_chance_profit_copper": 0, "min_sales_per_day_cheap": 5, "min_sales_per_day": 5, "blizzard_news": False}
 many = lambda start, n, price, left="VERY_LONG", item=1, qty=1: {str(start + k): [item, price, qty, left] for k in range(n)}
 
 
@@ -133,6 +133,20 @@ class LiveLessons(unittest.TestCase):
             if k == 100: price = 60000                                      # one silly hour on one day
             rows.append([now - k * H, price, price, price, 5, 1, 1, 1, 0, 0])
         b = analysis.best_hours(rows, now, "UTC"); self.assertEqual((b["sell"], b["swing"]), (20, 20.0)); self.assertLess(max(b["curve"]), 1300)
+
+    def test_cheapest_day_and_hour_for_the_watch_list(self):
+        now, rows = 1797379200, []                                          # a Saturday
+        for k in range(28 * 24, -1, -1):
+            t = now - k * H; h, wd = t // H % 24, (t // 86400 + 3) % 7       # 1 January 1970 was a Thursday: Monday is 0
+            price = 1000 * (.9 if wd == 1 else 1) * (.95 if h in (5, 6, 7) else 1)
+            if k == 30: price = 1200                                        # one dear hour on a Tuesday
+            rows.append([t, price, price, price, 5, 1, 1, 1, 0, 0])
+        c = analysis.cheap_times(rows, now, "UTC")
+        self.assertEqual((c["wbest"], c["whits"], c["weeks"], c["hbest"]), (1, c["weeks"], c["weeks"], 6)); self.assertGreaterEqual(c["weeks"], 3)
+        self.assertEqual(len(c["week"]), 7); self.assertLess(c["week"][1], 920); self.assertEqual(len(c["hour"]), 24); self.assertGreaterEqual(c["hhits"], c["days"] - 1)
+        self.assertEqual(analysis.cheap_times(rows[-200:], now, "UTC"), {})                                           # not enough history: says nothing
+        from tests import test_addon; lua = addon.data_lua({**test_addon.SUMMARY, "cheap": {14: c}, "supply": {14: now - 86400}})
+        self.assertIn("cheap={[14]={1,%d,%d,{" % (c["weeks"], c["whits"]), lua); self.assertIn("supply={[14]=%d}," % (now - 86400), lua)
 
     def test_penny_flips_and_wrong_vendor_prices_are_dropped(self):
         base = dict(min=240, low=240, med=300, typical=300, signal="Surplus", sold24=0, change24=0, change72=0, sold_before=None, stock_hours=None)

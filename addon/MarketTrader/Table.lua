@@ -1,0 +1,133 @@
+-- A table for suggestions: one line per row, headings you can click to sort, and the details when you hover over a line.
+local _, ns = ...
+local GAP, BUTTON, BOX = 6, 56, 46
+
+-- cols: { key, label, wide = width at normal text size, keep = lower ones go first when it's narrow, right = numbers, sort = key, get = function(x) }
+--       A column with box = true holds the amount box instead of text.
+-- o: { tip = function(x) -> title, { lines }, box = function(x) -> amount or nil, typed = function(x, n), buttons = { { label, show, click } },
+--      sorted = function() -> sort key, sort = function(key) }
+function ns.Table(parent, cols, o)
+    local T = { rows = {}, head = {}, n = 0 }
+    for _, c in ipairs(cols) do c.key, c.label = c.key or c[1], c.label or c[2] end
+    for _, b in ipairs(o.buttons or {}) do b.label, b.show, b.click = b.label or b[1], b.show or b[2], b.click or b[3] end
+    for k, c in ipairs(cols) do
+        local h = CreateFrame("Button", nil, parent)
+        h.label = ns.Text(h, "small"); h.label:SetPoint("TOPLEFT"); h.label:SetPoint("BOTTOMRIGHT"); h.label:SetJustifyH(c.right and "RIGHT" or "LEFT"); h.label:SetWordWrap(false)
+        if c.sort then h:SetScript("OnClick", function() o.sort(c.sort) end) end
+        T.head[k] = h
+    end
+    T.line = parent:CreateTexture(nil, "ARTWORK"); T.line:SetColorTexture(.5, .5, .5, .35); T.line:SetHeight(1)
+    local boxCol
+    for k, c in ipairs(cols) do if c.box then boxCol = k; c.get = c.get or function() return "" end end end
+    if o.box and not boxCol then T.boxHead = ns.Text(parent, "small"); T.boxHead:SetWordWrap(false); T.boxHead:SetText("|cffd8c98aHow many|r") end
+
+    local function tip(r)
+        if not r.x or not o.tip then return end
+        local title, lines = o.tip(r.x)
+        GameTooltip:SetOwner(r, "ANCHOR_CURSOR"); GameTooltip:SetText(title)
+        for _, l in ipairs(lines or {}) do if l ~= "" then GameTooltip:AddLine(l, 1, 1, 1, true) end end
+        GameTooltip:Show()
+    end
+    local function row(i)
+        local r = T.rows[i]
+        if r then return r end
+        r = CreateFrame("Frame", nil, parent); T.rows[i] = r; r:EnableMouse(true)
+        r.shade = r:CreateTexture(nil, "BACKGROUND"); r.shade:SetAllPoints(); r.shade:SetColorTexture(1, 1, 1, i % 2 == 0 and .04 or 0)
+        r:SetScript("OnEnter", function() r.shade:SetColorTexture(1, 1, 1, .1); tip(r) end)
+        r:SetScript("OnLeave", function() r.shade:SetColorTexture(1, 1, 1, i % 2 == 0 and .04 or 0); GameTooltip:Hide() end)
+        r.cells = {}
+        for k, c in ipairs(cols) do local f = ns.Text(r, "small"); f:SetWordWrap(false); f:SetJustifyH(c.right and "RIGHT" or "LEFT"); r.cells[k] = f end
+        if o.box then
+            r.box = CreateFrame("EditBox", nil, r, "InputBoxTemplate"); r.box:SetAutoFocus(false); r.box:SetFontObject(ns.Font.small); r.box:SetNumeric(true); r.box:SetMaxLetters(6)
+            r.box:SetScript("OnEscapePressed", function(e) e:ClearFocus() end); r.box:SetScript("OnEnterPressed", function(e) e:ClearFocus() end)
+            r.box:SetScript("OnTextChanged", function(_, byHand) if byHand and r.x then o.typed(r.x, tonumber(r.box:GetText() or "")) end end)
+            r.box:SetScript("OnEnter", function() tip(r) end); r.box:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        end
+        r.buttons = {}
+        for k, b in ipairs(o.buttons or {}) do
+            r.buttons[k] = ns.Button(r, "", function() if r.x then b.click(r.x, r) end end)
+            r.buttons[k]:SetScript("OnEnter", function() tip(r) end); r.buttons[k]:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        end
+        return r
+    end
+
+    -- Places it all in the area; returns how many rows fit. Columns that don't fit are left out, lowest keep first.
+    function T.layout(x, y, w, h, t)
+        local high, side = 20 * t, (#(o.buttons or {}) * (BUTTON + 4) + (o.box and not boxCol and BOX + GAP or 0)) * t
+        local room, shown = w - side, {}
+        local order = {}
+        for k, c in ipairs(cols) do order[k] = k end
+        table.sort(order, function(a, b) return (cols[a].keep or 9) > (cols[b].keep or 9) end)
+        local used, least = 0, math.min(cols[1].wide, 70) * t + GAP          -- the first column (the item) always shows, taking what's left
+        shown[1] = true
+        for _, k in ipairs(order) do
+            local need = cols[k].wide * t + GAP
+            if k ~= 1 and used + need + least <= room then shown[k], used = true, used + need end
+        end
+        local left, xs = x, {}
+        T.shown = shown
+        for k, c in ipairs(cols) do
+            if shown[k] then
+                local width = k == 1 and math.max(20, room - used - GAP) or c.wide * t
+                xs[k] = { left, width }; left = left + width + GAP
+            end
+        end
+        if T.boxHead then
+            T.boxHead:ClearAllPoints(); T.boxHead:SetPoint("TOPLEFT", x + w - side, y); T.boxHead:SetSize(BOX * t + GAP * t, 16 * t)
+        end
+        for k, h in ipairs(T.head) do
+            h:SetShown(shown[k] and true or false)
+            if shown[k] then h:ClearAllPoints(); h:SetPoint("TOPLEFT", xs[k][1], y); h:SetSize(xs[k][2], 16 * t) end
+        end
+        T.line:ClearAllPoints(); T.line:SetPoint("TOPLEFT", x, y - 17 * t); T.line:SetWidth(w)
+        local top = y - 20 * t
+        T.n = math.max(1, math.floor((h - 20 * t) / high))
+        for i = 1, T.n do
+            local r = row(i)
+            r:ClearAllPoints(); r:SetPoint("TOPLEFT", x, top - (i - 1) * high); r:SetSize(w, high)
+            for k, f in ipairs(r.cells) do
+                f:SetShown(shown[k] and k ~= boxCol or false)
+                if shown[k] then f:ClearAllPoints(); f:SetPoint("TOPLEFT", xs[k][1] - x, -4 * t); f:SetSize(xs[k][2], 14 * t) end
+            end
+            local at = w
+            for k = #r.buttons, 1, -1 do
+                local b = r.buttons[k]; b:ClearAllPoints(); b:SetSize(BUTTON * t, 18 * t); b:SetPoint("TOPRIGHT", at - w, -1); at = at - (BUTTON + 4) * t
+            end
+            if r.box then
+                r.box:ClearAllPoints(); r.box:SetSize(BOX * t, 16 * t)
+                if boxCol then r.box:SetPoint("TOPLEFT", (xs[boxCol] and xs[boxCol][1] or x) - x + 4 * t, -2); if not xs[boxCol] then r.box:Hide() end else r.box:SetPoint("TOPRIGHT", at - w - 2, -2) end
+            end
+        end
+        for i = T.n + 1, #T.rows do T.rows[i]:Hide() end
+        return T.n
+    end
+
+    function T.fill(list, from)
+        local sorted = o.sorted and o.sorted()
+        for k, h in ipairs(T.head) do
+            local c = cols[k]
+            h.label:SetText(c.sort and c.sort == sorted and "|cffffffff" .. c.label .. "|r" or "|cffd8c98a" .. c.label .. "|r")
+        end
+        for i = 1, T.n do
+            local r, x = T.rows[i], list[from + i]
+            r.x = x; r:SetShown(x ~= nil)
+            if x then
+                for k, c in ipairs(cols) do if T.shown[k] then r.cells[k]:SetText(c.get(x) or "") end end
+                if r.box then
+                    local n = o.box(x)
+                    r.box:SetShown(n ~= nil and (not boxCol or T.shown[boxCol]) or false)
+                    if n and not r.box:HasFocus() then r.box:SetText(tostring(n)) end
+                end
+                for k, b in ipairs(o.buttons or {}) do
+                    local show = not b.show or b.show(x)
+                    r.buttons[k]:SetShown(show and true or false)
+                    if show then r.buttons[k]:SetText(type(b.label) == "function" and b.label(x) or b.label) end
+                end
+            end
+        end
+    end
+    T.tip = o.tip
+    function T.hide() for _, h in ipairs(T.head) do h:Hide() end; T.line:Hide(); if T.boxHead then T.boxHead:Hide() end; for _, r in ipairs(T.rows) do r:Hide() end end
+    function T.show() T.line:Show(); if T.boxHead then T.boxHead:Show() end end
+    return T
+end

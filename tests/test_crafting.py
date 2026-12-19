@@ -158,21 +158,81 @@ class Crafting(unittest.TestCase):
         self.assertIn("buy:156 Herb", self.e("steps()"))
 
     def test_page(self):
-        self.x("NS.Open('main'); click('Crafting'); P = MarketTraderFrame.Crafting; function typed(b, s) b.text = s; b.scripts.OnTextChanged(b, true) end")
-        self.assertEqual(self.e("PLAIN(P.rows[1].title.text)"), "Flask  x12"); self.assertEqual(self.e("PLAIN(P.rows[1].deal.text)"), "List when made. Costs 3s 10c, sells at 49s 99c: +5g"); self.assertIn("Alch knows it.", self.e("P.rows[1].why.text"))
-        self.x("typed(P.rows[1].box, '3'); click('Add')"); self.assertEqual(self.e("MarketTraderDB.queue[1].left"), 3); self.assertIn("3 Flask added for Alch", self.e("P.note.text"))
+        self.x("""NS.Open('main'); click('Crafting'); P = MarketTraderFrame.Crafting; function typed(b, s) b.text = s; b.scripts.OnTextChanged(b, true) end; W = P.table.rows
+            function cells(i) local t = {}; for _, c in ipairs(W[i].cells) do if c:IsShown() then t[#t + 1] = PLAIN(c.text) end end return table.concat(t, ' | ') end""")
+        self.assertEqual(self.e("cells(1)"), "Flask | List when made | 3s 10c | 49s 99c | 41s 67c | +5g | 95%"); self.assertEqual(self.e("W[1].box.text"), "12")
+        self.assertIn("Alch knows it.", self.e("table.concat(select(2, P.table.tip(W[1].x)), ' ')"))
+        self.x("typed(W[1].box, '3')"); self.assertIn("+1g 25s", self.e("cells(1)")); self.x("click('Add')"); self.assertEqual(self.e("MarketTraderDB.queue[1].left"), 3); self.assertIn("3 Flask added for Alch", self.e("P.note.text"))
         self.x("P.mine.scripts.OnClick()"); self.assertEqual(self.e("P.mine.label and P.mine.label.text or P.mine.text"), "My list (1)"); t = [self.e(f"PLAIN(P.rows[{i}].title.text)") for i in range(1, 6)]; self.assertEqual(t[:3], ["Buy 6 Herb", "Buy 3 Vial from a vendor", "Buy 6 Eel"]); self.assertIn("Flask  3 to make", t)
         self.x("fire('AUCTION_HOUSE_SHOW'); click('Buy'); pump()"); self.assertIn("Press Confirm", self.e("P.note.text")); self.x("click('Confirm')"); self.assertEqual(list(self.e("PAID").values()), ["701x6"])
         self.x("click('Remove')"); self.assertEqual(self.e("#MarketTraderDB.queue"), 0); self.assertIn("Nothing here yet", self.e("P.note.text"))
-        self.x("P.worth.scripts.OnClick(); MarketTrader_Data.hold = { [700] = { 6000, 3, 88 } }; NS.Refresh()"); self.assertFalse(self.e("P.rows[1]:IsShown()"))                  # no longer the time to sell, so no longer offered as that
+        self.x("P.worth.scripts.OnClick(); MarketTrader_Data.hold = { [700] = { 6000, 3, 88 } }; NS.Refresh()"); self.assertFalse(self.e("W[1]:IsShown()"))                  # no longer the time to sell, so no longer offered as that
 
+
+    def test_cooldowns(self):
+        self.x("""COOLS = {}; function GetTime() return T - 1797000000 end
+            C_Spell = { GetSpellName = function(id) return ({ [9700] = "Transmute: Flask", [9702] = "Oil" })[id] end, GetSpellCooldown = function(id) return COOLS[id] or { startTime = 0, duration = 0 } end }
+            switch('Alch'); COOLS[9700] = { startTime = GetTime() - 100, duration = 172800 }; NS.ReadCooldowns()""")
+        self.assertEqual(self.e("MarketTraderDB.cool.Alch[9700].ready - T"), 172700); self.assertIsNone(self.e("MarketTraderDB.cool.Alch[9702]"))      # only ones known to have a cooldown
+        self.x("switch('Bankalt')"); r = self.e("NS.CooldownRows()[1]"); self.assertEqual((r.who, r.name, self.e("NS.Until(NS.CooldownRows()[1].ready)")), ("Alch", "Transmute: Flask", "Ready in 1d 23h"))
+        self.assertIn("Worth about +", self.e("PLAIN(NS.WorthText(NS.CooldownRows()[1]))")); self.assertNotIn("cooldown", self.e("steps('Alch')"))
+        self.assertIn("Q|", self.e("NS.Export()")); self.assertIn("|Alch|9700~", self.e("NS.Export()"))
+        # Two days on, it's ready: said at login, marked on the icon, and offered on that character's list.
+        self.x("T = T + 2 * 86400; COOLS = {}; SAID = {}; switch('Alch'); NS.TellCooldowns()"); self.assertTrue(any("ready to craft: Transmute: Flask (+" in x for x in self.e("SAID").values()))
+        self.assertEqual(list(self.e("NS.ReadyNow()").values()), ["Alch: Transmute: Flask"]); self.assertIn("cooldown:", self.e("steps()"))
+        self.x("for _, s in ipairs(NS.Steps('Alch')) do if s.kind == 'cooldown' then NS.DoStep(s, function(m) LAST = m end) end end"); self.assertIn("1 Flask added for Alch", self.e("LAST"))
+        # A recipe that turns out to have one is remembered after the first craft.
+        self.x("COOLS[9702] = { startTime = GetTime(), duration = 3600 }; NS.CooldownCast(9702)"); self.assertEqual(self.e("MarketTraderDB.coolSpells[9702]"), 3600); self.assertEqual(self.e("MarketTraderDB.cool.Alch[9702].ready - T"), 3600)
+        # Crafts that share a timer show once, as the one that pays best.
+        self.x("COOLS[9700] = { startTime = GetTime(), duration = 3600 }; NS.ReadCooldowns()"); rows = [r for r in self.e("NS.CooldownRows()").values() if r.who == "Alch"]
+        self.assertEqual(len(rows), 1); self.assertEqual(rows[0].shared, 2); self.assertIn("Shares its timer with 1 other craft", self.e("NS.WorthText(NS.CooldownRows()[1])"))
+        self.x("NS.Open('main'); click('Crafting'); MarketTraderFrame.Crafting.cools.scripts.OnClick()"); self.assertIn("Ready in 1h 0m on Alch", self.e("PLAIN(MarketTraderFrame.Crafting.rows[1].deal.text)"))
+
+    # Recipes to buy for when their ingredients are cheap: how cheap, whether to wait, and when they're usually cheapest.
+    def test_watch_list(self):
+        self.x("MarketTrader_Data.utc = 0")                                                        # T is a Wednesday at midnight
+        self.assertIn("Watching Flask", self.e("NS.Watch(700, true)")); x = self.e("NS.WatchInfo(700)")
+        self.assertEqual((x.now, x.usual, x.under, x.alert, x.advice, x.who, x.n), (1106, 1106, 0, False, "Not yet", "Alch", 12))     # 2 Herb, 1 Oil and a Vial from the vendor
+        self.x("MarketTrader_Data.items[701][2] = 50; MarketTrader_Data.items[702][2] = 700"); x = self.e("NS.WatchInfo(700)")
+        self.assertEqual((x.now, x.under, x.saves, x.total, x.advice), (806, 27.1, 300, 3600, "Buy now"))
+        self.assertEqual(self.e("NS.WatchLine(NS.WatchInfo(700))"), "Ingredients 27.1% under usual: 8s 6c instead of 11s 6c a craft, saving 3s. 36s saved on 12.")
+        self.assertEqual(self.e("NS.WatchBest(NS.WatchInfo(700))"), "Not enough history yet to say when it's cheapest.")
+        # Both are usually 10% cheaper at 06:00, and on Fridays.
+        self.x("""local h = {}; for k = 1, 24 do h[k] = k == 7 and 900 or 1000 end
+            MarketTrader_Data.cheap = { [701] = { 4, 4, 3, { 1000, 1000, 1000, 1000, 900, 1000, 1000 }, 6, 20, 18, h }, [702] = { 4, 4, 4, { 1000, 1000, 1000, 1000, 900, 1000, 1000 }, 6, 20, 19, h } }""")
+        x = self.e("NS.WatchInfo(700)"); self.assertEqual(x.advice, "Could wait")
+        self.assertIn("Could wait: usually about 19% cheaper Friday around 06:00 (in 2 days).", self.e("NS.WatchAdvice(NS.WatchInfo(700))"))
+        self.assertIn("Usually cheapest Friday around 06:00: about 6s 54c a craft, 19% under now. That held 97% of the time.", self.e("NS.WatchBest(NS.WatchInfo(700))"))
+        self.assertEqual(self.e("NS.CheapText(701)"), "Usually cheapest Friday around 06:00, about 19% under now (in 2 days). That held 75% of the time.")
+        self.x("MarketTrader_Data.items[702][7] = -12; MarketTrader_Data.supply = { [701] = T - 86400 }"); a = self.e("NS.WatchAdvice(NS.WatchInfo(700))")
+        self.assertIn("down 11% over 3 days and may keep falling", a); self.assertIn("Blizzard raised the supply of Herb on 15 Dec", a)       # 11%: the vial never changes
+        # Told at login, and at the auction house once for each price update.
+        self.x("SAID = {}; switch('Alch')"); said = [s for s in self.e("SAID").values() if "Watch list" in s]; self.assertEqual(len(said), 1); self.assertIn("Watch list: Flask for Alch. Ingredients 27.1% under usual", said[0])
+        self.x("SAID = {}; fire('AUCTION_HOUSE_SHOW'); fire('AUCTION_HOUSE_CLOSED'); fire('AUCTION_HOUSE_SHOW')"); self.assertEqual(sum("Watch list" in s for s in self.e("SAID").values()), 1)
+        # For yourself: keep 5, and 2 are already held.
+        self.x("NS.WatchPurpose(700); give('Alch', 0, 700, 2); NS.Hold()"); x = self.e("NS.WatchInfo(700)"); self.assertEqual((x.purpose, x.keep, x.have, x.n), ("me", 5, 2, 3))
+        self.assertIn("|all|700~Alch~me~5~", self.e("NS.Export()"))
+        # On the Shopping page.
+        self.x("""NS.Open('main'); click('Shopping'); P = MarketTraderFrame.Shopping; P.watching.scripts.OnClick(); W = P.table.rows
+            function cells(i) local t = {}; for _, c in ipairs(W[i].cells) do if c:IsShown() then t[#t + 1] = PLAIN(c.text) end end return table.concat(t, ' | ') end""")
+        self.assertEqual(self.e("cells(1)"), "Flask for Alch | Me | 27.1% | 9s | Could wait | Fri 06:00"); self.assertEqual(self.e("W[1].box.text"), "5")
+        self.assertIn("1 of 1 have ingredients more than 5% under usual", self.e("PLAIN(P.note:GetText())"))
+        self.assertIn("Herb x2: 50c each, usually 1s.", self.e("PLAIN(table.concat(select(2, P.table.tip(W[1].x)), ' '))"))
+        self.x("W[1].box.text = '8'; W[1].box.scripts.OnTextChanged(W[1].box, true); NS.Refresh()"); self.assertEqual(self.e("NS.WatchInfo(700).n"), 6)
+        self.x("W[1].buttons[2].scripts.OnClick()"); self.assertIn("6 Flask added for Alch", self.e("PLAIN(P.note:GetText())"))
+        self.assertEqual(self.e("NS.WatchInfo(700).n"), 0)                                         # what's on My list counts as held
+        self.x("W[1].buttons[1].scripts.OnClick()"); self.assertEqual(self.e("NS.WatchInfo(700).purpose"), "profit")
+        # Its shopping list says when each ingredient is usually cheapest; Stop watching takes it off.
+        self.x("P.shop.scripts.OnClick(); NS.DB.shop.id = 700; NS.Refresh()"); self.assertIn("Usually cheapest Friday around 06:00", self.e("(function() for _, r in ipairs(P.rows) do if r:IsShown() and PLAIN(r.title.text):find('Herb') then return PLAIN(r.why.text) end end end)()"))
+        self.x("SlashCmdList.MARKETTRADER('watch')"); self.assertTrue(self.e("P.watch")); self.x("SlashCmdList.MARKETTRADER('shop')"); self.assertFalse(self.e("P.watch"))
+        self.assertEqual(self.e("PLAIN(P.watchOne.text)"), "Stop watching"); self.x("P.watchOne.scripts.OnClick()"); self.assertIsNone(self.e("MarketTraderDB.watch[700]")); self.assertEqual(self.e("PLAIN(P.watchOne.text)"), "Watch")
 
     def test_rough_prices_after_a_scan(self):
-        self.x("MarketTrader_Data.timed = { { 3, 701, 100, 90, 160, 400, 80, 0 } }; MarketTrader_Data.book[701] = { 90, 50, 95, 900 }; MarketTrader_Data.items[701][2] = 90; NS.Open('main'); click('3 days'); R = function() return PLAIN(MarketTraderFrame.Trades.rows[1].deal.text), PLAIN(MarketTraderFrame.Trades.rows[1].why.text) end")
-        deal, why = self.e("R()"); self.assertIn("Buy at", deal); self.assertNotIn("Rough", why)
+        self.x("MarketTrader_Data.timed = { { 3, 701, 100, 90, 160, 400, 80, 0 } }; MarketTrader_Data.book[701] = { 90, 50, 95, 900 }; MarketTrader_Data.items[701][2] = 90; NS.Open('main'); click('3 days'); local P = MarketTraderFrame.Trades; R = function() local r = P.table.rows[1]; return PLAIN(r.cells[2].text), PLAIN(table.concat(select(2, P.table.tip(r.x)), ' ')) end")
+        deal, why = self.e("R()"); self.assertEqual(deal, "94c"); self.assertNotIn("Rough", why)
         self.x("MarketTraderDB.scan = { ts = T, items = { [701] = { 80, 3400 } }, chances = {} }; T = T + 60; MarketTraderDB.scan.ts = T; NS.Refresh()"); deal, why = self.e("R()")
-        self.assertIn("Buy from 80c, sell at 1s 60c: up to +", deal); self.assertIn("Rough price: from 80c, 3400 listed, about 900 sell a day. Press Check. Pay up to 1s.", why)
-        self.x("NS.Live(701, { { 80, 10 }, { 95, 3390 } }); NS.Refresh()"); deal, why = self.e("R()"); self.assertIn("Buy at", deal); self.assertNotIn("Rough", why)                           # checked: the real amounts
+        self.assertTrue(deal.startswith("~")); self.assertIn("Pay no more than 1s each.", why); self.assertIn("Rough price: from 80c, 3400 listed, about 900 sell a day. Press Check.", why)
+        self.x("NS.Live(701, { { 80, 10 }, { 95, 3390 } }); NS.Refresh()"); deal, why = self.e("R()"); self.assertNotIn("~", deal); self.assertNotIn("Rough", why)                           # checked: the real amounts
 
     def test_scan_follows_the_same_sales_rule(self):
         self.x("MarketTrader_Data.rules = { deal = 15, margin = 10, fee = 0, cheap = 2000, busy = 100, slow = 10 }; D = MarketTrader_Data.items; function strats(rate, usual) D[701][3], D[701][4], D[701][11] = usual, rate, rate; local n = 0; for _, c in ipairs(NS.Rework({ [701] = { usual * .5, 500 } }, { [701] = { { usual * .5, 500 } } })) do if c[1] == 'deal' then n = n + 1 end end return n end")

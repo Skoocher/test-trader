@@ -4,7 +4,8 @@ local _, ns = ...
 local num, clean = ns.num, ns.clean
 local CULTIVATE, HARVEST_TREE, HARVEST, PER_RANK = 20552, 1187, "Bountiful Harvest", .2     -- each rank: 20% more chance of a Scarce material
 local LINE = { herbalism = 182, mining = 186, skinning = 393 }
-local OWN, TAPS = 30, 10                                         -- your own gathers count as much as the starting averages after this many
+local OWN, TAPS = 30, 10
+local HOTFIX = 1797555840                                       -- 18 Dec 2026 01:04 UTC: twice as many herbs per node                                         -- your own gathers count as much as the starting averages after this many
 local function cut() return 1 - (MarketTrader_Data.cut or 5) / 100 end
 local function G() return MarketTrader_Data.gather end
 local function call(t, name, ...)
@@ -73,6 +74,15 @@ local function start(name, level)
 end
 
 -- { { id, average }, ... } without any Legacy talent, how many of your own are in it, and swings per vein.
+-- Your own herb counts from before the hotfix would drag the averages down, so they're dropped once.
+function ns.GatherSince()
+    if num(ns.DB.gatherFrom) >= HOTFIX then return end
+    for name, r in pairs(ns.DB.gather) do
+        local node = G() and G().nodes[(name:gsub("@zg$", ""))]
+        if node and node[1] == "herbalism" then ns.DB.gather[name] = nil end
+    end
+    ns.DB.gatherFrom = HOTFIX
+end
 function ns.Yield(name, level)
     local base, node = start(name, level)
     local own = ns.DB.gather[keyOf(name)]
@@ -209,8 +219,31 @@ local function onTip(tip, data)
         end
     end
 end
+-- In Classic Era the game writes the minimap dots' tooltip itself, without tooltip data, so the hook above never sees it.
+-- Read what it wrote while the mouse is over the minimap, and add our lines once each time the game rewrites it.
+local MARK = "Market Trader"
+local function minimapTip(tip)
+    if not ns.DB or not G() or not Minimap or not tip:IsShown() or not (Minimap.IsMouseOver and Minimap:IsMouseOver()) then return end
+    local n, lines, name = tip:NumLines(), {}, tip:GetName()
+    for i = 1, n do
+        local fs = _G[name .. "TextLeft" .. i]
+        local s = fs and fs:GetText()
+        if ns.Plain(s) == MARK then return end                     -- ours are already there
+        lines[#lines + 1] = { leftText = s }
+    end
+    if n == 0 then return end
+    onTip(tip, { type = Enum.TooltipDataType.MinimapMouseover, lines = lines })
+    if tip:NumLines() > n then tip:Show() end                       -- makes the tooltip big enough for the new lines
+end
+ns.MinimapTip = minimapTip
 function ns.WatchTooltips()
-    if TooltipDataProcessor then TooltipDataProcessor.AddTooltipPostCall(TooltipDataProcessor.AllTypes or "ALL", function(tip, data) pcall(onTip, tip, data) end) end
+    if TooltipDataProcessor then TooltipDataProcessor.AddTooltipPostCall(TooltipDataProcessor.AllTypes or "ALL", function(tip, data) if tip == GameTooltip and data and ns.Plain(data.type) == Enum.TooltipDataType.MinimapMouseover then return end pcall(onTip, tip, data) end) end
+    if GameTooltip then
+        local wait = 0
+        hooksecurefunc(GameTooltip, "SetText", function(tip) pcall(minimapTip, tip) end)
+        GameTooltip:HookScript("OnShow", function(tip) pcall(minimapTip, tip) end)
+        GameTooltip:HookScript("OnUpdate", function(tip, e) wait = wait - (e or 0); if wait <= 0 then wait = .2; pcall(minimapTip, tip) end end)
+    end
 end
 
 ---------------------------------------------------------------------------------------------------

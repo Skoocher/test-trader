@@ -127,9 +127,28 @@ function M:StartMoving() self.dragging = true end
 function M:StartSizing(p) self.sizingFrom = p end
 function M:StopMovingOrSizing() self.dragging, self.sizingFrom = nil, nil end
 for _, k in ipairs({ "SetJustifyH", "SetJustifyV", "SetFrameStrata", "SetToplevel", "SetClampedToScreen", "SetMovable", "SetResizable", "SetDontSavePosition", "EnableMouse", "RegisterForDrag", "RegisterForClicks", "SetVertexColor", "SetTexCoord",
-    "SetOrientation", "SetThumbTexture", "SetValueStep", "SetObeyStepOnDrag", "SetHitRectInsets", "SetMultiLine", "SetAutoFocus", "SetMaxLetters", "ClearFocus", "SetOwner", "AddLine" }) do M[k] = function() end end
+    "SetOrientation", "SetThumbTexture", "SetValueStep", "SetObeyStepOnDrag", "SetHitRectInsets", "SetMultiLine", "SetAutoFocus", "SetMaxLetters", "SetNumeric", "ClearFocus", "SetOwner", "AddLine" }) do M[k] = function() end end
 UIParent = new("Frame"); UIParent.vis = true
-GameTooltip = new("Frame", UIParent); GameTooltip.vis = false
+GameTooltip = new("Frame", UIParent, "GameTooltip"); GameTooltip.vis = false
+-- Just enough of a tooltip: lines of text, each in its own GameTooltipTextLeftN, and scripts that can be hooked.
+do
+    local G = GameTooltip
+    G.n, G.hooks = 0, {}
+    local function line(i) local f = _G["GameTooltipTextLeft" .. i]; if not f then f = { GetText = function(s) return s.text end }; _G["GameTooltipTextLeft" .. i] = f end return f end
+    function G:NumLines() return self.n end
+    function G:ClearLines() for i = 1, self.n do line(i).text = nil end self.n = 0 end
+    function G:AddLine(t) self.n = self.n + 1; line(self.n).text = t end
+    function G:AddDoubleLine(a, b) self:AddLine(a .. " | " .. b) end
+    function G:SetText(t) self:ClearLines(); self:AddLine(t); self:Show() end
+    function G:Show() local was = self.vis; self.vis = true; if not was then for _, f in ipairs(self.hooks.OnShow or {}) do f(self) end end end
+    function G:Hide() self.vis = false end
+    function G:IsShown() return self.vis end
+    function G:GetName() return "GameTooltip" end
+    function G:GetOwner() return self.owner end
+    function G:HookScript(e, f) self.hooks[e] = self.hooks[e] or {}; table.insert(self.hooks[e], f) end
+    function G:Tick(e) for _, f in ipairs(self.hooks.OnUpdate or {}) do f(self, e or 1) end end
+    function G:Text() local t = {}; for i = 1, self.n do t[i] = line(i).text end return table.concat(t, "\n") end
+end
 function CreateFrame(kind, name, parent, template)
     local o = new(kind, parent, name); o.template = template
     return o

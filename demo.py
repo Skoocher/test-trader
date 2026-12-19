@@ -101,6 +101,10 @@ def trader(record, store, cat, cfg, rnd):
     known = [r["product"] for r in cat["recipes"] if r["prof"] == "alchemy"]
     lines += [f"K|{end - 3600}|Sample|alchemy|{','.join(map(str, known))}", f"K|{end - 3600}|Sample|leatherworking|15083,15564,15092",
               f"R|{end - 3600}|leatherworking|15076~Drop: Firetail Scorpid. Zone: Silithus^8197~Trainer: Una. Zone: Thunder Bluff^15063~Vendor: Nergal. Zone: Un'Goro Crater. Cost: 1g 60s"]
+    # Cooldowns, and goods still held from earlier buys, as the addon exports them.
+    lines += [f"Q|{end - 3600}|Sample|17187~{end - 7200}~12360~Transmute: Arcanite^17559~{end + 30000}~7078~Transmute: Air to Fire^17560~{end + 30000}~7076~Transmute: Earth to Water",
+              f"L|{end - 3600}|all|13510~Sample~profit~0~^13444~Sample~me~40~^3577~Sample~profit~0~5",
+              f"I|{end - 3600}|all|14227~60~{int(now[14227] * .8)}~3 days~{int(now[14227] * 1.25)}~{end + 86400}^13463~40~{int(now[13463] * 1.3)}~Daily~{int(now[13463] * 1.4)}~{end - 3 * 86400}^8170~140~{int(now[8170] * .7)}~Deal~{int(now[8170] * .9)}~{end + 3 * 86400}"]
     return "\n".join(lines)
 
 

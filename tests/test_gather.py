@@ -46,10 +46,10 @@ class Gather(unittest.TestCase):
 
     def test_herb(self):
         t = self.e("hover('Dreamfoil')").split("\n")
-        # 1.99 x 80s + 10.5% of 40s + 0.5% of 60g, less 5%
-        each = (1.99 * 8000 + .105 * 4000 + .005 * 600000) * .95
+        # 3.98 x 80s + 10.5% of 40s + 2.5% of 60g, less 5% (herbs per node doubled on 17 December)
+        each = (3.98 * 8000 + .105 * 4000 + .025 * 600000) * .95
         self.assertEqual(t[:2], ["Market Trader", f"Worth about | {self.e('ns and 1 or NS').Money(each) if False else self.e(f'NS.Money({int(each + .5)} - {int(each + .5)} % 100)')} a pick"])
-        self.assertIn("  2 Dreamfoil | 1g 51s", t); self.assertIn("  11% Stranglevine | 3s 99c", t); self.assertIn("  0.5% Black Lotus | 28s 50c", t)
+        self.assertIn("  4 Dreamfoil | 3g 2s", t); self.assertIn("  11% Stranglevine | 3s 99c", t); self.assertIn("  2.5% Black Lotus | 1g 42s", t)
         self.assertIn("Bountiful Harvest 5/5 | would add 3s 99c", t); self.assertNotIn("Cultiv", "".join(t)); self.assertEqual(t[-1], "Average from player records")
 
     def test_legacy_talent(self):
@@ -58,7 +58,7 @@ class Gather(unittest.TestCase):
         self.x("NOTREE = true; fire('TRAIT_CONFIG_UPDATED', 77)"); self.assertIn("would add 3s 99c", self.e("hover('Dreamfoil')"))                              # can't be read: assume none
 
     def test_cultivation(self):
-        self.x("RACE = 'Tauren'"); t = self.e("hover('Dreamfoil')"); self.assertIn("Cultivate it first | +1g 83s for the copy", t); self.assertIn("Both | 3g 67s", t)
+        self.x("RACE = 'Tauren'"); t = self.e("hover('Dreamfoil')"); self.assertIn("Cultivate it first | +4g 48s for the copy", t); self.assertIn("Both | 8g 97s", t)
         self.x("COOL = { startTime = 4900, duration = 900 }"); t = self.e("hover('Dreamfoil')"); self.assertIn("Cultivation | ready in 14 min", t); self.assertNotIn("Both", t)
         self.x("COOL = { startTime = 4999, duration = 1.5 }"); self.assertIn("Cultivate it first", self.e("hover('Dreamfoil')"))                                  # only the pause after a spell
         self.x("COOL = nil"); self.assertIn("Cultivate it first", self.e("hover('Dreamfoil')")); self.x("fire('UNIT_SPELLCAST_SUCCEEDED', 'player', 'g', 20552); CLOCK = CLOCK + 300"); self.assertIn("ready in 10 min", self.e("hover('Dreamfoil')"))
@@ -79,18 +79,35 @@ class Gather(unittest.TestCase):
         self.x("PROFS[4] = { 393, 200 }"); self.assertIn("Needs Skinning 275 | you have 200", self.e("mob('Tyrant Devilsaur', 55)")); self.x("PROFS[4] = nil"); self.assertEqual(self.e("mob('Tyrant Devilsaur', 55)"), "")       # not a skinner: keep quiet
 
     def test_minimap_and_everything_else(self):
-        self.assertEqual(self.e("hover('Dreamfoil\\nRich Thorium Vein\\nMailbox', 21)"), "Market Trader\nDreamfoil | 1g 83s a pick\nRich Thorium Vein | 1g 31s (43s 87c x 3 swings)")
+        self.assertEqual(self.e("hover('Dreamfoil\\nRich Thorium Vein\\nMailbox', 21)"), "Market Trader\nDreamfoil | 4g 48s a pick\nRich Thorium Vein | 1g 31s (43s 87c x 3 swings)")
         self.assertEqual(self.e("hover('Dreamfoil', 0)"), ""); self.assertEqual(self.e("hover('Mailbox')"), ""); self.x("MarketTraderDB.ui.herbs = false"); self.assertEqual(self.e("hover('Dreamfoil')"), ""); self.assertIn("Worth", self.e("hover('Rich Thorium Vein')")); self.assertIn("Worth", self.e("mob('Tyrant Devilsaur', 55)"))
         self.assertEqual(self.e("hover('Dreamfoil\\nRich Thorium Vein', 21)").split("\n")[1][:11], "Worth about")                                   # only the vein is left on the minimap
         self.x("MarketTraderDB.ui.veins = false"); self.assertEqual(self.e("hover('Rich Thorium Vein')"), ""); self.x("MarketTraderDB.ui.beasts = false"); self.assertEqual(self.e("mob('Tyrant Devilsaur', 55)"), "")
         self.x("MarketTraderDB.ui = { gather = false }; NS.SetupUI()"); self.assertEqual([self.e(f"MarketTraderDB.ui.{k}") for k in ("herbs", "veins", "beasts", "gather")], [False, False, False, None])          # from 1.12.0
         self.x("MarketTraderDB.ui.herbs = true; MarketTrader_Data.gather = nil"); self.assertEqual(self.e("hover('Dreamfoil')"), "")
 
+    # Classic Era writes the minimap dots' tooltip itself, with no tooltip data for addons.
+    def test_minimap_dots_written_by_the_game(self):
+        self.x("Minimap = CreateFrame('Frame', 'Minimap', UIParent); OVER = true; function Minimap:IsMouseOver() return OVER end; GameTooltip:Hide()")
+        self.x("GameTooltip:SetText('|TInterface\\Minimap\\Tracking\\Herb:0|tDreamfoil')"); t = self.e("GameTooltip:Text()")
+        self.assertEqual(t.split("\n")[1:], ["Market Trader", "Worth about | 4g 48s a pick"][:1] + t.split("\n")[2:]); self.assertIn("a pick", t); self.assertEqual(t.count("Market Trader"), 1)
+        self.x("GameTooltip:Tick(); GameTooltip:Tick(); GameTooltip:Show()"); self.assertEqual(self.e("GameTooltip:Text()").count("Market Trader"), 1)          # never twice
+        self.x("GameTooltip:SetText('Dreamfoil\\nRich Thorium Vein')"); self.assertEqual(self.e("GameTooltip:Text()"), "Dreamfoil\nRich Thorium Vein\nMarket Trader\nDreamfoil | 4g 48s a pick\nRich Thorium Vein | 1g 31s (43s 87c x 3 swings)")
+        # The game changed the words without going through SetText: the next tick puts ours back.
+        self.x("GameTooltip:ClearLines(); GameTooltip:AddLine('Dreamfoil'); GameTooltip:Tick()"); self.assertEqual(self.e("GameTooltip:Text()").count("Market Trader"), 1)
+        self.x("OVER = false; GameTooltip:SetText('Dreamfoil')"); self.assertEqual(self.e("GameTooltip:Text()"), "Dreamfoil")                       # not the minimap
+        self.x("OVER = true; MarketTraderDB.ui.herbs = false; GameTooltip:SetText('Dreamfoil')"); self.assertEqual(self.e("GameTooltip:Text()"), "Dreamfoil")
+        self.x("GameTooltip:SetText('You have mail')"); self.assertEqual(self.e("GameTooltip:Text()"), "You have mail")
+
     def test_learns_from_your_own(self):
         self.x("for _ = 1, 30 do pick('Dreamfoil', 1, 'GameObject-0-1', { 13463, 3 }, { 2, 1 }) end"); r = self.e("MarketTraderDB.gather.Dreamfoil"); self.assertEqual((r.n, r["items"][13463], r["items"][2]), (30, 90, 30))
-        t = self.e("hover('Dreamfoil')"); self.assertIn("  2.5 Dreamfoil", t); self.assertIn("  55% Stranglevine", t); self.assertIn("From 30 of your own and player records", t)                    # halfway between 1.99 and 3
+        t = self.e("hover('Dreamfoil')"); self.assertIn("  3.5 Dreamfoil", t); self.assertIn("  55% Stranglevine", t); self.assertIn("From 30 of your own and player records", t)                    # halfway between 3.98 and 3
         # With the talent, what you found is stored as if you didn't have it, so it isn't counted twice.
         self.x("RANK = 5; fire('TRAIT_CONFIG_UPDATED', 1); pick('Sungrass', 1, 'GameObject-0-2', { 2, 1 })"); self.assertEqual(self.e("MarketTraderDB.gather.Sungrass.items[2]"), .5)
+
+    def test_old_herb_counts_go_once(self):
+        self.x("MarketTraderDB.gatherFrom = nil; MarketTraderDB.gather = { Dreamfoil = { n = 9, veins = 0, items = {} }, ['Dreamfoil@zg'] = { n = 1, veins = 0, items = {} }, ['Rich Thorium Vein'] = { n = 9, veins = 3, items = {} }, Nightshade = { n = 2, veins = 0, items = {} } }; NS.GatherSince()")
+        self.assertEqual(sorted(self.e("MarketTraderDB.gather").keys()), ["Nightshade", "Rich Thorium Vein"]); self.x("MarketTraderDB.gather.Dreamfoil = { n = 1, veins = 0, items = {} }; NS.GatherSince()"); self.assertIsNotNone(self.e("MarketTraderDB.gather.Dreamfoil"))
 
     def test_swings_and_mixups(self):
         self.x("for v = 1, 10 do for _ = 1, 5 do pick('Rich Thorium Vein', 2, 'GameObject-0-' .. v, { 3, 1 }) end end"); r = self.e("MarketTraderDB.gather['Rich Thorium Vein']"); self.assertEqual((r.n, r.veins), (50, 10)); self.assertIn("x 4 swings", self.e("hover('Rich Thorium Vein')"))
@@ -101,8 +118,8 @@ class Gather(unittest.TestCase):
 
     def test_table(self):
         raw = json.load(open(gather.FILE, encoding="utf-8")); self.assertEqual(len(raw["scarce"]), 9); self.assertGreater(len(raw["nodes"]), 50)
-        for n, v in raw["nodes"].items(): self.assertTrue(v["items"] and 1 <= v["swings"] <= 5 and 1 <= v["skill"] <= 305, n); self.assertTrue(all(0 < q <= 2.5 for q in v["items"].values()), n)
-        lua = addon.data_lua({**base.SUMMARY, "gather": gather.load({1234567: "Dreamfoil"})}); self.assertIn("{1234567,1.99}", lua)
+        for n, v in raw["nodes"].items(): self.assertTrue(v["items"] and 1 <= v["swings"] <= 5 and 1 <= v["skill"] <= 305, n); self.assertTrue(all(0 < q <= 4.5 for q in v["items"].values()), n)
+        lua = addon.data_lua({**base.SUMMARY, "gather": gather.load({1234567: "Dreamfoil"})}); self.assertIn("{1234567,3.98}", lua)
 
 
 if __name__ == "__main__": unittest.main()

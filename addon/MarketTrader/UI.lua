@@ -1,12 +1,13 @@
 -- What is inside the windows: the main window (/mkt) and the Sell panel beside the auction house.
 local _, ns = ...
 local win, side, tab, page, sidePage, filter = nil, nil, "Chances", 1, 1, nil
-local ROWS, SELL_ROWS, STOCK_ROWS, SHOP_ROWS, TRADE_ROWS, BANK_ROWS, CRAFT_ROWS = 7, 6, 7, 5, 5, 5, 5                       -- how many fit, worked out from the window's size
+local INVEST_ROWS = 7
+local ROWS, AUCTION_ROWS, SELL_ROWS, STOCK_ROWS, SHOP_ROWS, TRADE_ROWS, BANK_ROWS, CRAFT_ROWS = 7, 7, 6, 7, 5, 5, 5, 5                       -- how many fit, worked out from the window's size
 local LABEL = { vendor = "Vendor flip", deal = "Deal", craft = "Craft", route = "Other house", disenchant = "Disenchant", timing = "Day of week", trend = "Rising", gap = "Price gap" }
 local ORDER = { "deal", "craft", "disenchant", "vendor", "route", "timing", "trend", "gap" }
-local PAGES = { "Daily", "3 days", "Weekly", "Crafting", "Chances", "Sell", "Auctions", "Bank", "Stock", "Shopping", "Results", "Export", "Settings" }
+local PAGES = { "Daily", "3 days", "Weekly", "Crafting", "Chances", "Investments", "Sell", "Auctions", "Bank", "Stock", "Shopping", "Results", "Export", "Settings" }
 local HOURS, TINT = { "2 hours", "8 hours", "24 hours" }, { "8fd0ae", "7fb8ff", "ffd100", "ffb060", "999999" }
-local text, button = ns.Text, ns.Button
+local text, button, num = ns.Text, ns.Button, ns.num
 local RECIPES = { { "Recipes I know", "known" }, { "Recipes I can learn", "learn" }, { "Every recipe", "all" } }
 
 local function at(o, x, y, right) o:ClearAllPoints(); o:SetPoint("TOPLEFT", x, y); if right then o:SetPoint("TOPRIGHT", right, y) end end
@@ -61,12 +62,24 @@ local function listPage(name, check)
 end
 
 -- Places everything on a list page and returns how many rows fit.
-local function fitList(p, width, height, t)
+local fitList
+local function refit(p) if p.fit and (p.table and (not p.useTable or p.useTable()) or false) ~= p.tabled then return fitList(p, unpack(p.fit)) end end
+function fitList(p, width, height, t)
     local wide = width >= 560 * t
     local top, foot = (p.filter and not wide and 56 or 34) * t, 30 * t
     if p.head then top = p.head(width, t) end
     for k, b in ipairs({ p.filter, p.recipes }) do at(b, 12 + (k - 1) * 138 * t, 0); b:SetSize(134 * t, 22 * t) end
     if p.head then elseif p.filter and not wide then at(p.note, 14, -27 * t, -12) else at(p.note, p.filter and 14 + 278 * t or 14, -3, -12) end
+    p.fit = { width, height, t }
+    p.tabled = p.table and (not p.useTable or p.useTable()) or false
+    if p.tabled then
+        for i = 1, #p.rows do p.rows[i]:Hide() end
+        p.table.show()
+        local n = p.table.layout(14, -top, width - 26, height - top - foot, t)
+        for k, b in ipairs({ p.prev, p.next }) do b:ClearAllPoints(); b:SetSize(58 * t, 20 * t); b:SetPoint("BOTTOMLEFT", 22 + (k - 1) * 62 * t, 8) end
+        p.pages:ClearAllPoints(); p.pages:SetPoint("LEFT", p.next, "RIGHT", 8, 0)
+        return n
+    elseif p.table then p.table.hide() end
     local high = (wide and 48 or p.tall or 62) * t
     local n = math.max(1, math.floor((height - top - foot) / high))
     for i = 1, n do
@@ -188,8 +201,8 @@ local function layoutMain(f)
     for _, name in ipairs(PAGES) do if f[name] then at(f[name], 0, -top); f[name]:SetPoint("BOTTOMRIGHT") end end
     at(f.Trades, 0, -top); f.Trades:SetPoint("BOTTOMRIGHT")
     TRADE_ROWS, BANK_ROWS, CRAFT_ROWS = fitList(f.Trades, w, high, t), fitList(f.Bank, w, high, t), fitList(f.Crafting, w, high, t)
-    ROWS = fitList(f.Chances, w, high, t); fitList(f.Auctions, w, high, t)
-    STOCK_ROWS, SHOP_ROWS = fitList(f.Stock, w, high, t), fitList(f.Shopping, w, high, t)
+    ROWS, AUCTION_ROWS = fitList(f.Chances, w, high, t), fitList(f.Auctions, w, high, t)
+    STOCK_ROWS, SHOP_ROWS, INVEST_ROWS = fitList(f.Stock, w, high, t), fitList(f.Shopping, w, high, t), fitList(f.Investments, w, high, t)
     at(f.Results.body, 14, -4, -14)
     local e = f.Export
     at(e.help, 14, -2, -14); at(e.scroll, 14, -36 * t); e.scroll:SetPoint("BOTTOMRIGHT", -32, 14); e.box:SetWidth(w - 50)
@@ -232,6 +245,28 @@ local function build()
         local arrow = b:CreateTexture(nil, "ARTWORK")
         arrow:SetTexture("Interface\\ChatFrame\\ChatFrameExpandArrow"); arrow:SetRotation(-math.pi / 2); arrow:SetPoint("RIGHT", -2, 0); arrow:SetSize(13, 13)
     end
+    local csort
+    c.table = ns.Table(c, {
+        { "item", "Item", wide = 110, keep = 99, get = function(x) return "|cffffd100" .. x.name .. "|r" end },
+        { "kind", "Kind", wide = 62, keep = 6, get = function(x) return "|cff8fd0ae" .. x.kind .. "|r" end },
+        { "limit", "Buy up to", wide = 56, keep = 7, right = true, get = function(x) return x.c[1] == "craft" and "–" or ns.Money(x.limit) end },
+        { "sell", "Sell at", wide = 56, keep = 5, right = true, get = function(x) return ns.Money(x.sell) end },
+        { "n", "How many", wide = 50, keep = 10, box = true },
+        { "profit", "Total profit", wide = 62, keep = 9, right = true, sort = "profit", get = function(x) return (x.profit >= 0 and "|cff8fd0ae+" or "|cffff7060-") .. ns.Money(math.abs(x.profit)) .. "|r" end },
+        { "risk", "Risk", wide = 44, keep = 3, get = function(x) return x.risk end },
+    }, {
+        sorted = function() return csort end, sort = function(k) csort = csort ~= k and k or nil; page = 1; ns.Refresh() end,
+        box = function(x) return x.can and x.units or nil end,
+        typed = function(x, n) ns.SetAmount(x.key, n); ns.Intend(x.id, x.c[1], x.sell, 3); ns.Refresh() end,
+        tip = function(x)
+            local lines = { x.deal, x.why, x.can and x.over and ("|cffffb060Limited to what your gold buys, keeping 2g back: %d.|r"):format(x.units) or "" }
+            if x.can and x.cap and x.units > x.cap then lines[#lines + 1] = ("|cffffb060About %d should sell. The other %d are counted at today's price.|r"):format(x.cap, x.units - x.cap) end
+            return x.name .. ": " .. x.kind, lines
+        end,
+        buttons = { { "Check", function(x) return x.can end, function(x) ns.Intend(x.id, x.c[1], x.sell, 3); c.note:SetText("Checking..."); ns.Check(x.id, x.limit, function(msg) c.note:SetText(msg) end) end } },
+    })
+    function ns.ChanceSort() return csort end
+
     local a = listPage("Auctions", function(p, r)
         local x = r.row
         said = "Checking..."; p.note:SetText(said)
@@ -287,6 +322,40 @@ local function build()
         ns.Refresh()
     end
 
+    local function by(days) return date("%a %d", ns.now() + days * 86400) end
+    local function sortBy(key) return function() local F = ns.DB.trade; return F.sort or "profit" end, function(k) ns.DB.trade.sort = k; page = 1; ns.Refresh() end end
+    local sorted, sorter = sortBy()
+    g.table = ns.Table(g, {
+        { "item", "Item", wide = 110, keep = 99, get = function(x) return "|cffffd100" .. x.name .. "|r" .. (x.falling and " |cffffb060falling|r" or "") end },
+        { "price", "Buy at", wide = 56, keep = 8, right = true, sort = "price", get = function(x) return (ns.Rough(x.id) and "|cffffb060~|r" or "") .. ns.Money(x.price) end },
+        { "sell", "Sell at", wide = 56, keep = 7, right = true, get = function(x) return ns.Money(x.sell) end },
+        { "each", "Profit each", wide = 58, keep = 3, right = true, sort = "each", get = function(x) return ns.Money(x.each) end },
+        { "n", "How many", wide = 50, keep = 10, box = true },
+        { "profit", "Total profit", wide = 62, keep = 9, right = true, sort = "profit", get = function(x) return (x.profit >= 0 and "|cff8fd0ae+" or "|cffff7060-") .. ns.Money(math.abs(x.profit)) .. "|r" end },
+        { "hit", "Chance", wide = 42, keep = 5, right = true, sort = "hit", get = function(x) return x.hit .. "%" end },
+        { "by", "Sell by", wide = 44, keep = 2, get = function(x) return by(x.days) end },
+    }, {
+        sorted = sorted, sort = sorter,
+        box = function(x) return x.units end,
+        typed = function(x, n) ns.SetAmount(x.key, n); ns.Intend(x.id, "timed" .. x.days, x.sell, x.days); said = nil; ns.Refresh() end,
+        tip = function(x)
+            local lines = { ("Buy %d at about %s each, %s in all. Pay no more than %s each."):format(x.units, ns.Money(x.price), ns.Money(x.price * x.units), ns.Money(x.limit)),
+                ("Aim to sell at %s by %s. It sold in time %d%% of the times it was this cheap."):format(ns.Money(x.sell), date("%A", ns.now() + x.days * 86400), x.hit) }
+            if x.cap and x.units > x.cap then lines[#lines + 1] = ("|cffffb060About %d should sell in time. The other %d are counted at today's price, in case they don't.|r"):format(x.cap, x.units - x.cap) end
+            if x.over then lines[#lines + 1] = ("|cffffb060Limited to what your gold buys, keeping 2g back: %d.|r"):format(x.units) end
+            if ns.Rough(x.id) then lines[#lines + 1] = ns.Rough(x.id) end
+            lines[#lines + 1] = ns.BandText(x.id) or ""
+            local bank, held = ns.InBank(x.id), 0
+            for _, h in ipairs(ns.Holders(x.id, true)) do held = held + h[2] end
+            if held > 0 then lines[#lines + 1] = ("You hold %d%s."):format(held, bank > 0 and ", " .. bank .. " in this bank" or "") end
+            return x.name, lines
+        end,
+        buttons = {
+            { "Check", nil, function(x) ns.Intend(x.id, "timed" .. x.days, x.sell, x.days); say(g)("Checking..."); ns.Check(x.id, x.limit, say(g)) end },
+            { function(x) return ns.Pulling(x.id) > 0 and "Leave" or "Take out" end, function(x) return ns.InBank(x.id) > 0 end, function(x) g.second({ row = x }) end },
+        },
+    })
+
     local n = listPage("Bank", function(p, r)
         ns.Pull(r.row.id, ns.Pulling(r.row.id) > 0 and 0 or r.row.suggest > 0 and r.row.suggest or r.row.bank)
         said = nil; r.box:ClearFocus(); ns.Refresh()
@@ -317,14 +386,40 @@ local function build()
             local id = r.craft.id
             said = ns.AddJob(id, tonumber(r.box:GetText()) or r.craft.units); p.amounts[id] = nil
             r.box:ClearFocus(); ns.Refresh()
-        elseif r.step then ns.DoStep(r.step, say(p)) end                              -- straight from the click: buying insists on that
+        elseif r.step then ns.DoStep(r.step, say(p))                                  -- straight from the click: buying insists on that
+        elseif r.cool then said = ns.AddJob(r.cool.product, r.cool.per); ns.Refresh() end
     end)
     m.tall, m.moreText, m.amounts = 88, "Remove", {}
     function m.typed(r, words) if r.craft then m.amounts[r.craft.id] = tonumber(words) end end
     function m.second(r) if r.job then ns.RemoveJob(r.job); said = nil; ns.Refresh() end end
     m.note:SetMaxLines(3)
-    local function show(list) return function() m.list, page, said = list, 1, nil; ns.Refresh() end end
-    m.worth, m.mine = button(m, "Worth making", show(false)), button(m, "My list", show(true))
+    local function show(list, cool) return function() m.list, m.cool, page, said = list, cool, 1, nil; ns.Refresh() end end
+    m.worth, m.mine, m.cools = button(m, "Worth making", show(false, false)), button(m, "My list", show(true, false)), button(m, "Cooldowns", show(false, true))
+    m.useTable = function() return not m.list and not m.cool end
+    local function each(x) return x.units > 0 and x.profit / x.units or 0 end
+    local function amount(x) return m.amounts[x.id] or x.units end
+    local function can(x) return x.state == "known" or x.state == "unread" end
+    m.table = ns.Table(m, {
+        { "item", "Item", wide = 110, keep = 99, get = function(x) return "|cffffd100" .. x.name .. "|r" .. (x.slow and " |cffaaaaaa(cooldown)|r" or "") end },
+        { "when", "When to sell", wide = 74, keep = 9, get = function(x) return x.days == 1 and "|cff8fd0aeList when made|r" or ("|cffffd100Hold %s|r"):format(x.days == 7 and "a week" or x.days .. " days") end },
+        { "cost", "Cost", wide = 52, keep = 6, right = true, get = function(x) return ns.Money(x.cost) end },
+        { "sell", "Sell at", wide = 56, keep = 7, right = true, get = function(x) return ns.Money(x.sell) end },
+        { "each", "Profit each", wide = 58, keep = 3, right = true, get = function(x) return ns.Money(each(x)) end },
+        { "n", "How many", wide = 50, keep = 10, box = true },
+        { "total", "Total profit", wide = 62, keep = 8, right = true, get = function(x) return "|cff8fd0ae+" .. ns.Money(each(x) * amount(x)) .. "|r" end },
+        { "hit", "Sold in time", wide = 52, keep = 4, right = true, get = function(x) return x.hit .. "%" end },
+    }, {
+        box = function(x) return can(x) and amount(x) or nil end,
+        typed = function(x, n) m.amounts[x.id] = n; ns.Refresh() end,
+        tip = function(x)
+            local days = x.days == 1 and "a day" or x.days == 3 and "3 days" or "a week"
+            return x.name, { ("Costs %s each to make, sells at %s, so %s each after the cut."):format(ns.Money(x.cost), ns.Money(x.sell), ns.Money(each(x))),
+                (x.days > 1 and ("Hold for %s, up to %s. "):format(ns.Money(x.sell), days) or "") .. x.why,
+                x.state == "known" and x.who .. " knows it." or x.state == "learn" and x.who .. " can learn it." or x.state == "unread" and ("Open %s's window so the addon can check the recipe."):format(x.who) or "",
+                x.slow and "It has a cooldown." or "" }
+        end,
+        buttons = { { "Add", can, function(x) said = ns.AddJob(x.id, amount(x)); m.amounts[x.id] = nil; ns.Refresh() end } },
+    })
     m.which = button(m, "", function()
         if m.list then
             local options = { { "Whoever made it" } }
@@ -334,11 +429,28 @@ local function build()
         else ns.Menu(m.which, RECIPES, ns.DB.ui.recipes, function(v) ns.DB.ui.recipes = v; page = 1; ns.Refresh() end) end
     end)
     function m.head(w, t)
-        at(m.worth, 12, 0); m.worth:SetSize(100 * t, 20 * t); at(m.mine, 16 + 100 * t, 0); m.mine:SetSize(76 * t, 20 * t)
-        at(m.which, 20 + 176 * t, 0); m.which:SetSize(math.min(150 * t, w - 34 - 176 * t), 20 * t)
-        at(m.note, 14, -25 * t, -12)
-        return 66 * t
+        at(m.worth, 12, 0); m.worth:SetSize(92 * t, 20 * t); at(m.mine, 16 + 92 * t, 0); m.mine:SetSize(64 * t, 20 * t); at(m.cools, 20 + 156 * t, 0); m.cools:SetSize(72 * t, 20 * t)
+        local one = w - 34 - 232 * t >= 120 * t                                             -- the choice beside them, or on the next line
+        if one then at(m.which, 24 + 228 * t, 0); m.which:SetSize(math.min(150 * t, w - 36 - 228 * t), 20 * t)
+        else at(m.which, 12, -24 * t); m.which:SetSize(math.min(170 * t, w - 26), 20 * t) end
+        m.which:SetShown(not m.cool)
+        local y = one and 25 * t or 49 * t
+        at(m.note, 14, -y, -12)
+        return y + 41 * t
     end
+
+    local v = listPage("Investments", function() end)
+    v.table = ns.Table(v, {
+        { "item", "Item", wide = 110, keep = 99, get = function(x) return "|cffffd100" .. x.name .. "|r" end },
+        { "n", "Held", wide = 36, keep = 6, right = true, get = function(x) return tostring(math.floor(x.n + .5)) end },
+        { "kind", "From", wide = 50, keep = 3, get = function(x) return x.kind end },
+        { "paid", "Paid", wide = 54, keep = 7, right = true, get = function(x) return ns.Money(x.each) end },
+        { "now", "Today", wide = 54, keep = 5, right = true, get = function(x) return x.nowEach > 0 and ns.Money(x.nowEach) or "–" end },
+        { "aim", "Target", wide = 54, keep = 4, right = true, get = function(x) return ns.Money(x.sell) end },
+        { "by", "Sell by", wide = 46, keep = 2, get = function(x) return date("%a %d", x.by) end },
+        { "status", "Status", wide = 58, keep = 9, get = function(x) local c = x.good and "|cff8fd0ae" or x.bad and "|cffff7060" or x.status == "Overdue" and "|cffffb060"; return c and c .. x.status .. "|r" or x.status end },
+    }, { tip = function(x) return x.name, { ("%d held, bought or made for %s each, %s in all. From %s."):format(math.floor(x.n + .5), ns.Money(x.each), ns.Money(x.each * x.n), x.kind),
+        ("Aiming to sell at %s by %s."):format(ns.Money(x.sell), date("%A %d %b", x.by)), x.say } end })
 
     local k = listPage("Stock", function() end)
     k.find = editBox(k, function() page = 1; ns.Refresh() end)
@@ -369,14 +481,57 @@ local function build()
         local plan = not o.typed and ns.DB.shop.id and ns.ShopPlan(ns.DB.shop.id, ns.DB.shop.n or 1, ns.DB.shop.full)
         if plan then ns.ShopCheck(plan.rows, say(o)) else say(o)("Pick a craft first.") end
     end)
+    -- Two views: find a craft and its shopping list, or the watch list.
+    local function view(on) return function() o.watch, page, said = on, 1, nil; ns.Refresh() end end
+    o.shop, o.watching = button(o, "Shopping list", view(false)), button(o, "Watch list", view(true))
+    o.watchOne = button(o, "Watch", function()
+        local id = ns.DB.shop.id
+        if id and not o.typed then said = ns.Watch(id, not ns.Watched(id)); ns.Refresh() end
+    end)
+    o.useTable = function() return o.watch end
+    local function pm(c) return (c >= 0 and "|cff8fd0ae" or "|cffff7060") .. (c >= 0 and "" or "-") .. ns.Money(math.abs(c)) .. "|r" end
+    o.table = ns.Table(o, {
+        { "item", "Recipe", wide = 120, keep = 99, get = function(x) return "|cffffd100" .. x.name .. "|r |cffaaaaaafor " .. x.who .. "|r" end },
+        { "for", "For", wide = 40, keep = 4, get = function(x) return x.purpose == "me" and "Me" or "Profit" end },
+        { "under", "Under usual", wide = 58, keep = 9, right = true, sort = "under", get = function(x) return x.now <= 0 and "–" or (x.alert and "|cff8fd0ae" or "") .. x.under .. "%" .. (x.alert and "|r" or "") end },
+        { "saves", "Saves each", wide = 58, keep = 3, right = true, get = function(x) return x.now > 0 and pm(x.saves) or "–" end },
+        { "n", "How many", wide = 50, keep = 10, box = true },
+        { "total", "Total saved", wide = 62, keep = 6, right = true, sort = "total", get = function(x) return x.alert and x.n > 0 and pm(x.total) or "–" end },
+        { "advice", "Advice", wide = 64, keep = 8, get = function(x) return (x.advice == "Buy now" and "|cff8fd0ae" or x.advice == "Could wait" and "|cffffd100" or "|cffaaaaaa") .. x.advice .. "|r" end },
+        { "best", "Cheapest", wide = 64, keep = 5, get = function(x) return ns.WatchShort(x) end },
+    }, {
+        tip = function(x)
+            local t = { ns.WatchLine(x), ns.WatchAdvice(x), ns.WatchBest(x),
+                x.purpose == "me" and ("For you: keep %d, you hold %d, so %d to make."):format(x.keep, x.have, x.n) or ("For profit: %d usually sell in time%s."):format(x.suggest, x.capped and (", but your gold buys enough for %d"):format(x.n) or "") }
+            for _, p in ipairs(x.parts) do if not p.vendor then t[#t + 1] = ("%s x%d: %s each, usually %s. %s"):format(p.name, p.q, ns.Money(p.now), ns.Money(p.usual), p.cheap or "Not enough history yet to say when it's cheapest.") end end
+            t[#t + 1] = "Switch changes it between for you and for profit. Get ready adds it to " .. x.who .. "'s list, which buys the ingredients and posts them."
+            return x.name, t
+        end,
+        box = function(x) return x.purpose == "me" and x.keep or x.n end,
+        typed = function(x, n) ns.WatchAmount(x.id, n); ns.RefreshSoon() end,
+        buttons = {
+            { "Switch", function() return true end, function(x) ns.WatchPurpose(x.id); ns.Refresh() end },
+            { "Get ready", function(x) return x.n > 0 end, function(x) said = ns.WatchReady(x.id); ns.Refresh() end },
+        },
+    })
     function o.head(w, t)
-        at(o.label, 14, -5 * t)
-        o.find:ClearAllPoints(); o.find:SetPoint("TOPLEFT", 14 + 76 * t, 0); o.find:SetSize(w - 14 - 76 * t - 10 - 92 * t - 12, 20 * t)
-        o.live:ClearAllPoints(); o.live:SetPoint("TOPRIGHT", -12, 0); o.live:SetSize(92 * t, 20 * t)
-        at(o.amount, 14, -29 * t); o.make:ClearAllPoints(); o.make:SetPoint("TOPLEFT", 14 + 40 * t, -24 * t); o.make:SetSize(44 * t, 20 * t)
-        placeTick(o.full, 14 + 94 * t, -23 * t, w - 14 - 94 * t - 12, t)
-        at(o.note, 14, -48 * t, -12)
-        return 88 * t
+        local b = 96 * t
+        at(o.shop, 12, 0); o.shop:SetSize(b, 20 * t); at(o.watching, 16 + b, 0); o.watching:SetSize(b, 20 * t)
+        o.watchOne:ClearAllPoints(); o.watchOne:SetPoint("TOPRIGHT", -12, 0); o.watchOne:SetSize(96 * t, 20 * t)
+        for _, x in ipairs({ o.label, o.find, o.live, o.amount, o.make, o.full, o.full.label }) do x:SetShown(not o.watch) end
+        o.watchOne:SetShown(not o.watch and w >= 20 + 3 * b + 16 and true or false)
+        if o.watch then at(o.note, 14, -26 * t, -12); return 66 * t end
+        local y = -26 * t
+        at(o.label, 14, y - 5 * t)
+        o.find:ClearAllPoints(); o.find:SetPoint("TOPLEFT", 14 + 76 * t, y); o.find:SetSize(w - 14 - 76 * t - 10 - 92 * t - 12, 20 * t)
+        o.live:ClearAllPoints(); o.live:SetPoint("TOPRIGHT", -12, y); o.live:SetSize(92 * t, 20 * t)
+        at(o.amount, 14, y - 29 * t); o.make:ClearAllPoints(); o.make:SetPoint("TOPLEFT", 14 + 40 * t, y - 24 * t); o.make:SetSize(44 * t, 20 * t)
+        if w < 20 + 3 * b + 16 then                                    -- narrow: Watch goes beside the amount instead
+            o.watchOne:SetShown(true); o.watchOne:ClearAllPoints(); o.watchOne:SetPoint("TOPRIGHT", -12, y - 24 * t); o.watchOne:SetSize(64 * t, 20 * t)
+            placeTick(o.full, 14 + 94 * t, y - 23 * t, w - 14 - 94 * t - 12 - 70 * t, t)
+        else placeTick(o.full, 14 + 94 * t, y - 23 * t, w - 14 - 94 * t - 12, t) end
+        at(o.note, 14, y - 48 * t, -12)
+        return 114 * t
     end
     local r = CreateFrame("Frame", nil, win); win.Results = r
     r.body = text(r, "body")
@@ -583,6 +738,21 @@ end
 
 local function drawShop()
     local p, S = win.Shopping, ns.DB.shop
+    SHOP_ROWS = refit(p) or SHOP_ROWS
+    local count = ns.WatchCount()
+    p.watching:SetText("Watch list" .. (count > 0 and " (" .. count .. ")" or ""))
+    for b, on in pairs({ [p.shop] = not p.watch, [p.watching] = p.watch }) do if on then b.face:SetColorTexture(.16, .40, .31, .95) else b.face:SetColorTexture(.24, .25, .27, .95) end end
+    p.watchOne:SetText(S.id and ns.Watched(S.id) and "Stop watching" or "Watch"); p.watchOne:SetEnabled(S.id ~= nil and not p.typed)
+    if p.watch then
+        local list = ns.WatchRows()
+        local last = math.max(1, math.ceil(#list / SHOP_ROWS)); page = math.min(math.max(1, page), last)
+        local cheap = 0; for _, x in ipairs(list) do if x.alert then cheap = cheap + 1 end end
+        p.note:SetText(said or #list == 0 and "Nothing watched yet. Find a craft under Shopping list and press Watch." or
+            ("%d of %d have ingredients more than %d%% under usual. Hover over a line for how much, whether to wait, and when they're usually cheapest."):format(cheap, #list, ns.WATCH_LOW))
+        p.table.fill(list, (page - 1) * SHOP_ROWS)
+        p.prev:SetEnabled(page > 1); p.next:SetEnabled(page < last); p.pages:SetText("Page " .. page .. " of " .. last)
+        return
+    end
     local plan = not p.typed and S.id and ns.ShopPlan(S.id, S.n or 1, S.full)
     if not p.make:HasFocus() then p.make:SetText(tostring(S.n or 1)) end
     if plan and not p.find:HasFocus() then p.find:SetText(ns.GoodName(S.id)) end
@@ -618,6 +788,7 @@ local function drawShop()
                 if way > 0 then who[#who + 1] = way .. " in the post" end
                 why[#why + 1] = ("Uses %d you hold (%s)."):format(x.take, table.concat(who, ", "))
             end
+            if x.how == "auction" and ns.Watched(S.id) then why[#why + 1] = ns.CheapText(x.id) end
             r.why:SetText(table.concat(why, " "))
             r.check:SetText("Search"); r.check:SetShown(x.how == "auction" or x.how == "none")
         elseif x then
@@ -644,62 +815,54 @@ local function drawTrades(days)
     local s = real and seen or TESTED[days]
     local span = days == 1 and "a day" or days == 3 and "3 days" or "a week"
     p.note:SetText(said or not MarketTrader_Data.timed and "Run \"Update prices\" to load these." or #list == 0 and (all > 0 and ("Your filters hide all %d. Press Clear to see them."):format(all) or "Nothing good enough for " .. span .. " right now. Look again after the next update.")
-        or ("Buy now, aim to sell within %s. %s %d of %d sold in time and %d made a profit.%s"):format(span, real and "In practice so far," or "Tested on past prices,", s[2], s[1], s[3], #list < all and (" Showing %d of %d."):format(#list, all) or ""))
-    for i = 1, TRADE_ROWS do
-        local r, x = p.row(i), list[(page - 1) * TRADE_ROWS + i]
-        r.row = x; r:SetShown(x ~= nil)
-        if x then
-            r.title:SetText(("%s  |cffaaaaaax%d|r%s"):format(x.name, x.units, x.falling and "  |cffffb060Falling|r" or ""))
-            r.deal:SetText(("Buy %s %s, sell at %s: |cff8fd0ae%s+%s|r"):format(ns.Rough(x.id) and "from" or "at", ns.Money(x.price), ns.Money(x.sell), ns.Rough(x.id) and "up to " or "", ns.Money(x.profit)))
-            local bank, held = ns.InBank(x.id), 0
-            for _, h in ipairs(ns.Holders(x.id, true)) do held = held + h[2] end
-            local rough = ns.Rough(x.id)
-            local why = { rough or ("%s each. Pay up to %s. Sold in time %d%% of the times it was this cheap."):format(ns.Money(x.each), ns.Money(x.limit), x.hit), rough and ("Pay up to %s."):format(ns.Money(x.limit)) or ns.BandText(x.id) or "" }
-            if held > 0 then why[#why + 1] = ("You hold %d%s."):format(held, bank > 0 and ", " .. bank .. " in this bank" or "") end
-            r.why:SetText(table.concat(why, " "))
-            r.more:SetText(ns.Pulling(x.id) > 0 and "Leave" or "Take out"); r.more:SetShown(bank > 0)
-        end
-    end
+        or ("Buy now, sell within %s. Hover over a line for details. %s %d of %d sold in time and %d made a profit.%s%s"):format(span, real and "In practice so far," or "Tested on past prices,", s[2], s[1], s[3], #list < all and (" Showing %d of %d."):format(#list, all) or "",
+            ns.Paused() > 0 and (" |cffffb060%d goods paused for Blizzard news.|r"):format((ns.Paused())) or ""))
+    p.table.fill(list, (page - 1) * TRADE_ROWS)
     p.prev:SetEnabled(page > 1); p.next:SetEnabled(page < last); p.pages:SetText("Page " .. page .. " of " .. last)
 end
 
 local CRAFTED = { [1] = { 88, 66, 84 }, [3] = { 112, 78, 97 }, [7] = { 49, 43, 46 } }
 local function drawCraft()
     local p = win.Crafting
-    local list = p.list and ns.JobRows() or ns.Crafts()
+    CRAFT_ROWS = refit(p) or CRAFT_ROWS
+    local list = p.list and ns.JobRows() or p.cool and ns.CooldownRows() or ns.Crafts()
     local last = math.max(1, math.ceil(#list / CRAFT_ROWS)); page = math.min(math.max(1, page), last)
     local jobs = 0; for _, j in ipairs(ns.DB.queue) do if not j.sub then jobs = jobs + 1 end end
-    p.mine:SetText("My list" .. (jobs > 0 and " (" .. jobs .. ")" or ""))
-    for b, on in pairs({ [p.worth] = not p.list, [p.mine] = p.list }) do if on then b.face:SetColorTexture(.16, .40, .31, .95) else b.face:SetColorTexture(.24, .25, .27, .95) end end
+    local ready = ns.CooldownsReady()
+    p.mine:SetText("My list" .. (jobs > 0 and " (" .. jobs .. ")" or "")); p.cools:SetText("Cooldowns" .. (ready > 0 and " (" .. ready .. ")" or ""))
+    for b, on in pairs({ [p.worth] = not p.list and not p.cool, [p.mine] = p.list, [p.cools] = p.cool }) do if on then b.face:SetColorTexture(.16, .40, .31, .95) else b.face:SetColorTexture(.24, .25, .27, .95) end end
     if p.list then p.which:SetText("Sell from: " .. (ns.DB.seller or "its maker"))
     else for _, o in ipairs(RECIPES) do if o[2] == ns.DB.ui.recipes then p.which:SetText(o[1]) end end end
+    p.which:SetShown(not p.cool)
     if p.list then p.note:SetText(said or #list == 0 and "Nothing here yet. Add something under Worth making." or "Your own steps come first, then your other characters' steps, then each job and whether it's time to sell.")
+    elseif p.cool then p.note:SetText(said or #list == 0 and "No cooldowns seen yet. Log in on each crafter and open their profession window once." or "Every character's crafts with a cooldown. Profit is at today's prices, buying every ingredient.")
     else
         local real, n, sold = MarketTrader_Data.made or {}, 0, 0
         for _, x in pairs(real) do n, sold = n + x[1], sold + x[2] end
         local live = n >= 20
         if not live then n, sold = 0, 0; for _, x in pairs(CRAFTED) do n, sold = n + x[1], sold + x[2] end end
-        p.note:SetText(said or not MarketTrader_Data.crafts and "Run \"Update prices\" to load these." or #list == 0 and (#MarketTrader_Data.crafts > 0 and "Nothing for the recipes you picked. Try another choice above." or "Nothing is worth making to sell right now.")
-            or ("Only things that usually sell in time. %s %d of %d did. Set how many, then press Add."):format(live and "In practice so far," or "Tested on past prices,", sold, n))
+        p.note:SetText(said or not MarketTrader_Data.crafts and "Run \"Update prices\" to load these." or #list == 0 and (#MarketTrader_Data.crafts > 0 and "Nothing for the recipes you picked. Try another choice above." or "Nothing is worth making to sell right now. Look again after the next update.")
+            or ("Only things that usually sell in time. %s %d of %d did. Hover for details, set how many, then press Add."):format(live and "In practice so far," or "Tested on past prices,", sold, n))
+        p.table.fill(list, (page - 1) * CRAFT_ROWS)
     end
-    for i = 1, CRAFT_ROWS do
-        local r, x = p.row(i), list[(page - 1) * CRAFT_ROWS + i]
-        r:SetShown(x ~= nil); r.craft, r.step, r.job = nil, nil, nil
-        if x and p.list then
-            r.step, r.job = x.step, x.job
-            r.title:SetText(x.title); r.deal:SetText(x.deal); r.why:SetText(x.why)
-            local offer = x.step and x.step.kind == "buy" and ns.Offer()
-            r.check:SetText(x.step and (offer and offer.id == x.step.id and offer.stage == "offer" and "Confirm" or x.step.label) or ""); r.check:SetShown(x.step ~= nil)
-            r.more:SetShown(x.job ~= nil); r.box:Hide()
-        elseif x then
-            r.craft = x
-            local days = x.days == 1 and "a day" or x.days == 3 and "3 days" or "a week"
-            r.title:SetText(("%s  |cffaaaaaax%d|r"):format(x.name, x.units))
-            r.deal:SetText(("|cff%s%s|r Costs %s, sells at %s: |cff8fd0ae+%s|r"):format(x.days == 1 and "8fd0ae" or "ffd100", x.days == 1 and "List when made." or "Make and hold.", ns.Money(x.cost), ns.Money(x.sell), ns.Money(x.profit)))
-            r.why:SetText((x.days > 1 and ("Hold for %s, up to %s. "):format(ns.Money(x.sell), days) or "") .. x.why .. " " .. (x.state == "known" and x.who .. " knows it." or x.state == "learn" and x.who .. " can learn it." or x.state == "unread" and ("Open %s's %s window to check the recipe."):format(x.who, profession(x.prof)) or "Nobody can make it yet.")
-                .. (x.slow and " Has a cooldown." or ""))
-            r.check:SetText("Add"); r.check:SetShown(x.state == "known" or x.state == "unread"); r.more:Hide(); r.box:SetShown(x.state == "known" or x.state == "unread")
-            if not r.box:HasFocus() then r.box:SetText(tostring(p.amounts[x.id] or x.units)) end
+    if p.list or p.cool then
+        for i = 1, CRAFT_ROWS do
+            local r, x = p.row(i), list[(page - 1) * CRAFT_ROWS + i]
+            r:SetShown(x ~= nil); r.craft, r.step, r.job, r.cool = nil, nil, nil, nil
+            if x and p.list then
+                r.step, r.job = x.step, x.job
+                r.title:SetText(x.title); r.deal:SetText(x.deal); r.why:SetText(x.why)
+                local offer = x.step and x.step.kind == "buy" and ns.Offer()
+                r.check:SetText(x.step and (offer and offer.id == x.step.id and offer.stage == "offer" and "Confirm" or x.step.label) or ""); r.check:SetShown(x.step ~= nil)
+                r.more:SetShown(x.job ~= nil); r.box:Hide()
+            elseif x then
+                local now = x.ready <= ns.now()
+                r.cool = x
+                r.title:SetText(x.name)
+                r.deal:SetText(("%s on %s%s"):format(now and "|cff8fd0aeReady now|r" or ns.Until(x.ready), x.who, now and "" or date(" (%a %H:%M)", x.ready)))
+                r.why:SetText(ns.WorthText(x))
+                r.check:SetText("Add"); r.check:SetShown(now and x.who == ns.char and num(x.worth) > 0 and not x.salt or false); r.more:Hide(); r.box:Hide()
+            end
         end
     end
     p.prev:SetEnabled(page > 1); p.next:SetEnabled(page < last); p.pages:SetText("Page " .. page .. " of " .. last)
@@ -756,48 +919,47 @@ function ns.Refresh()
         local hiding = #list == 0 and #ns.Chances() > 0
         c.note:SetText(hiding and "Nothing here fits your gold or professions right now. You can change that in Settings." or #list == 0 and "Nothing stands out right now."
             or ns.DB.ui.fit and "Sized to your gold: at most a quarter in each. Check prices before you buy." or "Check prices before you buy. Profit is after fees.")
-        for i = 1, ROWS do
-            local r = c.row(i)
-            local x = list[(page - 1) * ROWS + i]
-            r:SetShown(x ~= nil)
-            if x then
-                local d = ns.Item(x[2])
-                r.id, r.limit = x[2], x[3]
-                r.title:SetText((d and d.name or "Item " .. x[2]) .. "  |cff8fd0ae" .. LABEL[x[1]] .. "|r")
-                r.deal:SetText((x[1] == "craft" and "Craft %d, cost %s, sell %s" or x[1] == "disenchant" and "Craft %d, cost %s, dust etc. %s" or x[1] == "vendor" and "Buy %d up to %s, vendor %s" or "Buy %d up to %s, sell %s"):format(x[5], ns.Money(x[3]), ns.Money(x[4])))
-                local why = x[7]
-                if x[1] == "vendor" then                 -- trust the game's own vendor price, not the list's
-                    local pays = select(11, C_Item.GetItemInfo(x[2]))
-                    if pays and pays ~= x[4] then
-                        r.limit = pays - 1
-                        why = "Careful: a vendor really pays " .. ns.Money(pays) .. ", so pay less than that."
-                    elseif pays then why = "Vendor price confirmed."
-                    else why = "Vendor price not confirmed yet. Reopen this window in a moment." end
-                end
-                if x[11] then
-                    local state, who, has = ns.RecipeState(x[11], x[2], x[12])
-                    local from = ns.SourceOf(x[2]) or x[13] or ""
-                    local start = state == "known" and who .. " knows this. " or state == "learn" and who .. " can learn it" .. (from ~= "" and ": " .. from .. ". " or ". ")
-                        or state == "skill" and ("Needs skill %d, %s has %d. "):format(x[12], who, has) or state == "unread" and ("Open %s's %s window to check the recipe. "):format(who, profession(x[11])) or ""
-                    start = start:gsub("%.%. $", ". ")
-                    -- The row already shows cost and price, so the general sentence only stays when there is nothing better to say.
-                    why = start ~= "" and x[1] == "craft" and start:gsub("%s+$", "") or start .. why:gsub("^[%a ]+: ", "")
-                end
-                local can = x[1] ~= "craft" and x[1] ~= "disenchant" and x[1] ~= "route"
-                local rough = can and ns.Rough(x[2])
-                r.why:SetText((rough or why) .. (rough and " Profit up to " or " Profit about ") .. ns.Money(x[6]) .. ". Risk: " .. x[8]:lower() .. ".")
-                r.check:SetShown(can)
+        local rows = {}
+        for _, x in ipairs(list) do
+            local d = ns.Item(x[2])
+            local why = x[7]
+            local limit = x[3]
+            if x[1] == "vendor" then                 -- trust the game's own vendor price, not the list's
+                local pays = select(11, C_Item.GetItemInfo(x[2]))
+                if pays and pays ~= x[4] then limit = pays - 1; why = "Careful: a vendor really pays " .. ns.Money(pays) .. ", so pay less than that."
+                elseif pays then why = "Vendor price confirmed."
+                else why = "Vendor price not confirmed yet. Reopen this window in a moment." end
             end
+            if x[11] then
+                local state, who, has = ns.RecipeState(x[11], x[2], x[12])
+                local from = ns.SourceOf(x[2]) or x[13] or ""
+                local start = state == "known" and who .. " knows this. " or state == "learn" and who .. " can learn it" .. (from ~= "" and ": " .. from .. ". " or ". ")
+                    or state == "skill" and ("Needs skill %d, %s has %d. "):format(x[12], who, has) or state == "unread" and ("Open %s's %s window to check the recipe. "):format(who, profession(x[11])) or ""
+                start = start:gsub("%.%. $", ". ")
+                why = start ~= "" and x[1] == "craft" and start:gsub("%s+$", "") or start .. why:gsub("^[%a ]+: ", "")
+            end
+            local can = x[1] ~= "craft" and x[1] ~= "disenchant" and x[1] ~= "route"
+            local rough = can and ns.Rough(x[2])
+            local row = { c = x, id = x[2], name = d and d.name or "Item " .. x[2], kind = LABEL[x[1]], limit = limit, sell = x[4], cap = x[5], units = x[5], profit = x[6], risk = x[8], can = can, vendor = x[1] == "vendor", key = "c:" .. x[1] .. ":" .. x[2],
+                deal = (x[1] == "craft" and "Craft %d, cost %s, sell %s" or x[1] == "disenchant" and "Craft %d, cost %s, dust etc. %s" or x[1] == "vendor" and "Buy %d up to %s, vendor %s" or "Buy %d up to %s, sell %s"):format(x[5], ns.Money(x[3]), ns.Money(x[4])),
+                why = (rough or why) .. (rough and " Profit up to " or " Profit about ") .. ns.Money(x[6]) .. ". Risk: " .. x[8]:lower() .. "." }
+            if can then
+                local n, over = ns.Amount(row.key, row)
+                if n ~= row.units or ns.DB.amount[row.key] then local e = ns.Expect(row, n); row.units, row.profit, row.over = n, e.profit, over end
+            end
+            rows[#rows + 1] = row
         end
+        if ns.ChanceSort() == "profit" then table.sort(rows, function(a, b) if a.profit ~= b.profit then return a.profit > b.profit end return a.id < b.id end) end
+        c.table.fill(rows, (page - 1) * ROWS)
         c.prev:SetEnabled(page > 1); c.next:SetEnabled(page < last); c.pages:SetText("Page " .. page .. " of " .. last)
     elseif tab == "Auctions" then
         local a, list, under = win.Auctions, ns.Auctions()
-        local last = math.max(1, math.ceil(#list / ROWS)); page = math.min(math.max(1, page), last)
+        local last = math.max(1, math.ceil(#list / AUCTION_ROWS)); page = math.min(math.max(1, page), last)
         a.note:SetText(said or #list == 0 and "No auctions seen in the last day. Open the auction house on each character to record them."
             or under == 0 and "None of your auctions are undercut." or under .. " undercut, shown first. Cancelling loses the deposit, and the goods come back by mail.")
-        for i = 1, ROWS do
+        for i = 1, AUCTION_ROWS do
             local r = a.row(i)
-            local x = list[(page - 1) * ROWS + i]
+            local x = list[(page - 1) * AUCTION_ROWS + i]
             r.row = x; r:SetShown(x ~= nil)
             if x then
                 r.title:SetText(x.name .. "  |cffaaaaaax" .. x.qty .. "|r")
@@ -813,6 +975,14 @@ function ns.Refresh()
     elseif tab == "Crafting" then pcall(ns.HoldSoon); drawCraft()
     elseif tab == "Stock" then pcall(ns.HoldSoon); drawStock()
     elseif tab == "Shopping" then pcall(ns.HoldSoon); drawShop()
+    elseif tab == "Investments" then
+        local p, I = win.Investments, ns.Investments()
+        local last = math.max(1, math.ceil(#I.rows / INVEST_ROWS)); page = math.min(math.max(1, page), last)
+        p.note:SetText(#I.rows == 0 and "Nothing yet. Goods you buy from Daily, 3 days, Weekly or Chances, or make from the Crafting tab, show here until they sell. Empty your mail with the addon on so purchases are recorded."
+            or ("Invested %s in %d. Worth %s at today's prices, %s at their targets: |cff%s%s%s|r expected. Hover over a line for advice."):format(ns.Money(I.invested), #I.rows, ns.Money(I.now), ns.Money(I.expected),
+                I.expected >= I.invested and "8fd0ae" or "ff7060", I.expected >= I.invested and "+" or "-", ns.Money(math.abs(I.expected - I.invested))))
+        p.table.fill(I.rows, (page - 1) * INVEST_ROWS)
+        p.prev:SetEnabled(page > 1); p.next:SetEnabled(page < last); p.pages:SetText("Page " .. page .. " of " .. last)
     elseif tab == "Results" then
         local lines = {}
         for _, p in ipairs({ { "Last 24 hours", 86400 }, { "Last 7 days", 604800 }, { "Last 30 days", 2592000 } }) do
@@ -846,8 +1016,11 @@ SlashCmdList.MARKETTRADER = function(msg)
     msg = tostring(msg or ""):lower()
     if msg:find("sell") then ns.OpenSide()
     elseif msg:find("setting") then ns.OpenSettings()
-    elseif msg:find("shop") or msg:find("stock") then tab, page, said = msg:find("shop") and "Shopping" or "Stock", 1, nil; ns.Open("main")
-    elseif msg:find("craft") then tab, page, said = "Crafting", 1, nil; ns.Open("main"); win.Crafting.list = #ns.DB.queue > 0; ns.Refresh()
+    elseif msg:find("shop") or msg:find("stock") then tab, page, said = msg:find("shop") and "Shopping" or "Stock", 1, nil; ns.Open("main"); if win.Shopping then win.Shopping.watch = false; ns.Refresh() end
+    elseif msg:find("cool") then tab, page, said = "Crafting", 1, nil; ns.Open("main"); win.Crafting.list, win.Crafting.cool = false, true; ns.Refresh()
+    elseif msg:find("craft") then tab, page, said = "Crafting", 1, nil; ns.Open("main"); win.Crafting.list, win.Crafting.cool = #ns.DB.queue > 0, false; ns.Refresh()
+    elseif msg:find("invest") then tab, page, said = "Investments", 1, nil; ns.Open("main")
+    elseif msg:find("watch") then tab, page, said = "Shopping", 1, nil; ns.Open("main"); win.Shopping.watch = true; ns.Refresh()
     elseif msg:find("bank") or msg:find("daily") or msg:find("day") or msg:find("week") then
         tab, page, said = msg:find("bank") and "Bank" or msg:find("week") and "Weekly" or msg:find("3") and "3 days" or "Daily", 1, nil; ns.Open("main")
     elseif msg:find("reset") then ns.ResetUI(); ns.Open("main")

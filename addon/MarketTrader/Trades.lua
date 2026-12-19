@@ -36,6 +36,64 @@ local function buy(id, limit, most)
     return got, cost
 end
 
+-- Gold you can use: what this character carries, less 2g kept back.
+local KEEP = 20000
+function ns.Spendable() return math.max(0, (GetMoney and num(GetMoney()) or 0) - KEEP) end
+-- What n cost, cheapest first. Past the last listing, the dearest price is assumed.
+function ns.CostOf(id, n)
+    local got, cost, top = 0, 0, 0
+    for _, l in ipairs((ns.Book(id))) do
+        if got >= n then break end
+        local k = math.min(l[2], n - got)
+        got, cost, top = got + k, cost + k * l[1], l[1]
+    end
+    if got < n then cost = cost + (n - got) * (top > 0 and top or num(ns.Item(id) and ns.Item(id).min)) end
+    return cost
+end
+-- The most you can buy with gold.
+function ns.MostFor(id, gold)
+    local got, left = 0, gold
+    if not (ns.Book(id))[1] then local d = ns.Item(id); return d and d.min > 0 and math.floor(gold / d.min) or 0 end
+    for _, l in ipairs((ns.Book(id))) do
+        local k = math.min(l[2], math.floor(left / l[1]))
+        got, left = got + k, left - k * l[1]
+        if k < l[2] then return got end
+    end
+    return got
+end
+-- Buying n of a suggestion: { n, cost, price = each, intime, extra, value, profit }. Up to x.cap should sell in time at x.sell;
+-- any more are counted at what they'd fetch today, since they may not sell in time.
+function ns.Expect(x, n)
+    n = math.max(0, math.floor(num(n)))
+    local d = ns.Item(x.id)
+    local after = x.vendor and x.sell or x.sell * cut() - (d and d.pays or 0) * num(MarketTrader_Data.rules and MarketTrader_Data.rules.fee)
+    local cost = n > 0 and ns.CostOf(x.id, n) or 0
+    local intime = math.min(n, x.cap or n)
+    local extra = n - intime
+    local value = intime * after + extra * num(d and d.min) * cut()
+    return { n = n, cost = cost, price = n > 0 and cost / n or 0, intime = intime, extra = extra, value = value, profit = value - cost }
+end
+-- Your amount for a row: what you typed, kept within your gold, or the suggestion.
+function ns.Amount(key, x)
+    local most = ns.MostFor(x.id, ns.Spendable())
+    local typed = ns.DB.amount[key]
+    if typed then return math.min(typed, most), typed > most end
+    return math.min(x.units, most), false
+end
+function ns.SetAmount(key, n) ns.DB.amount[key] = n and math.max(0, math.floor(n)) or nil end
+
+-- Remembers what you meant to do with something, so a purchase can be followed as an investment.
+function ns.Intend(id, kind, sell, days)
+    ns.DB.intent[id] = { kind = kind, sell = math.floor(num(sell) + .5), by = ns.now() + math.floor((days or 3) * 86400), at = ns.now() }
+end
+function ns.IntentFor(id)
+    local i = ns.DB.intent[id]
+    if i and ns.now() - i.at < 2 * 86400 then return i end
+    local best
+    for _, c in ipairs(MarketTrader_Data.timed or {}) do if c[2] == id and (not best or c[1] < best[1]) then best = c end end
+    if best then return { kind = "timed" .. best[1], sell = best[5], by = ns.now() + best[1] * 86400 } end
+end
+
 -- filters: { low, high = price of one, each, total = least profit, sort }. Returns the list and how many there were before your filters.
 function ns.Timed(days, f)
     local out, all = {}, 0
@@ -44,7 +102,7 @@ function ns.Timed(days, f)
     for _, c in ipairs(MarketTrader_Data.timed or {}) do
         if c[1] == days then
             local id, d, most = c[2], ns.Item(c[2]), c[6]
-            local first = (ns.Book(id))[1]
+            local first, cap = (ns.Book(id))[1], c[6]
             if ns.DB.ui.fit and first then most = math.min(most, math.floor(gold / 4 / first[1])) end
             local n, cost = 0, 0
             if most > 0 then n, cost = buy(id, c[3], most) end
@@ -52,7 +110,13 @@ function ns.Timed(days, f)
             local each = n > 0 and after - cost / n or 0
             if each > 0 then
                 all = all + 1
-                local r = { id = id, name = ns.GoodName(id), days = days, limit = c[3], price = cost / n, sell = c[5], units = n, each = each, profit = each * n, hit = c[7], falling = c[8] == 1 }
+                local r = { id = id, name = ns.GoodName(id), days = days, limit = c[3], price = cost / n, sell = c[5], units = n, each = each, profit = each * n, hit = c[7], falling = c[8] == 1, cap = cap, key = days .. ":" .. id }
+                local amount, over = ns.Amount(r.key, r)
+                if amount ~= n or ns.DB.amount[r.key] then
+                    local e = ns.Expect(r, amount)
+                    r.units, r.price, r.profit, r.over, r.intime = amount, e.price, e.profit, over, e.intime
+                    r.each = amount > 0 and e.profit / amount or 0
+                end
                 if (not f.low or r.price >= f.low) and (not f.high or r.price <= f.high) and (not f.each or each >= f.each) and (not f.total or r.profit >= f.total) then out[#out + 1] = r end
             end
         end

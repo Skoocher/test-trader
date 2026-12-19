@@ -57,14 +57,16 @@ class Windows(unittest.TestCase):
             for i = 1, 14 do local id = 13463 + i; MarketTrader_Data.band[id] = { 1200000, 1500000, 12345, 1234 }; MarketTrader_Data.book[id] = { 900000, 900 }; for _, d in ipairs({ 1, 3, 7 }) do MarketTrader_Data.timed[#MarketTrader_Data.timed + 1] = { d, id, 1300000, 900000, 1499999, 120, 88, 1 } end end
             MONEY = 10 ^ 12; local t = {}; for i = 1, 14 do t[i] = (13463 + i) .. ':12345:A rather long name of goods' end; MarketTraderDB.hold = { Tester = 'H|1|Tester|' .. t[1] .. '|' .. table.concat(t, ',') .. '|||' }; MarketTraderDB.pull = { Tester = { [13464] = 9000 } }; MarketTraderDB.trade.low = 120000
             MarketTrader_Data.crafts = {}; for i = 1, 14 do MarketTrader_Data.crafts[i] = { 13463 + i, 1, 120, 900000, 1499999, 7, 9999999, 88, 'Make it now but hold it: it is 12% under its usual price. It usually reaches a better price within a week (88% of the times it was this low). Ingredients are 12% cheaper than usual.', 'alchemy', 300, 1 } end
-            NS.AddJob(13465, 20); NS.AddJob(13466, 500); MarketTraderDB.queue[1].made = 40""")
+            NS.AddJob(13465, 20); NS.AddJob(13466, 500); MarketTraderDB.queue[1].made = 40; for i = 1, 9 do NS.Watch(13463 + i, true) end; NS.WatchPurpose(13465); MarketTraderDB.queue[1].cost = 700000; for i = 1, 9 do NS.Log('B', 13463 + i, 'A rather long name of goods', 20, 9000000, i % 2 == 0 and 'timed3' or 'deal', 1600000, T + (i - 5) * 86400) end; MarketTraderDB.cool = { Tester = { [1] = { name = "Transmute: Elemental Earth to Water", ready = T - 5, product = 13465 }, [2] = { name = "Mooncloth", ready = T + 200000, product = 13466 } }, Bankalt = { [3] = { name = "Transmute: Arcanite", ready = T + 900, product = 13467 } } }""")
         self.lua.execute("NS.Prepare(NS.SellList()[1]); fire('COMMODITY_SEARCH_RESULTS_UPDATED', NS.sale.id)"); self.assertEqual(self.ev("NS.sale.stage"), "ready")
         bad = []
         self.lua.execute("T = MarketTrader_Data.ts + 7200; NS.FreshButtons()"); self.assertTrue(self.ev("MarketTraderFrame.fresh:IsShown() and MarketTraderSideFrame.fresh:IsShown()"))      # the widest title bar
         for text, (w, h), scale in itertools.product((80, 100, 125, 150), ((340, 390), (500, 420), (640, 540), (1000, 700)), (60, 100)):
             self.lua.execute(f"local u = MarketTraderDB.ui; u.text, u.main.w, u.main.h, u.main.scale, u.sell.w, u.sell.h = {text}, {w}, {h}, {scale}, {min(w, 600)}, {h}; NS.ApplyUI()")
-            for page in ("Daily", "3 days", "Weekly", "Crafting", "Crafting list", "Bank", "Chances", "Auctions", "Stock", "Shopping", "Results", "Export", "Settings"):
-                if page.startswith("Crafting"): self.lua.execute(f"MarketTraderFrame.Crafting.list = {'true' if page.endswith('list') else 'false'}"); page = "Crafting"
+            for page in ("Daily", "3 days", "Weekly", "Crafting", "Crafting list", "Crafting cooldowns", "Bank", "Chances", "Investments", "Auctions", "Stock", "Watch list", "Shopping", "Results", "Export", "Settings"):
+                self.lua.execute(f"MarketTraderFrame.Shopping.watch = {'true' if page == 'Watch list' else 'false'}")
+                if page == "Watch list": page = "Shopping"
+                if page.startswith("Crafting"): self.lua.execute(f"MarketTraderFrame.Crafting.list, MarketTraderFrame.Crafting.cool = {'true' if page.endswith('list') else 'false'}, {'true' if page.endswith('cooldowns') else 'false'}"); page = "Crafting"
                 self.lua.execute(f"pcall(click, '{page}')")
                 self.assertTrue(self.ev(f"MarketTraderFrame.{'Trades' if page in ('Daily', '3 days', 'Weekly') else page}:IsVisible()"))
                 p = self.ev("problems(MarketTraderFrame)")
@@ -72,13 +74,13 @@ class Windows(unittest.TestCase):
             p = self.ev("problems(MarketTraderSideFrame)")
             if p: bad.append((text, w, h, "sell", p))
         self.assertEqual(bad, [], "\n".join(map(str, bad[:12])))
-        self.lua.execute("click('Weekly')"); self.assertTrue(self.ev("MarketTraderFrame.Trades.rows[1]:IsVisible() and MarketTraderFrame.Trades.rows[1].more:IsVisible()"))   # the check above had something to look at
+        self.lua.execute("click('Weekly')"); self.assertTrue(self.ev("MarketTraderFrame.Trades.table.rows[1]:IsVisible() and MarketTraderFrame.Trades.table.rows[1].buttons[2]:IsVisible()"))   # the check above had something to look at
         self.lua.execute("click('Settings')")
         self.lua.execute("MarketTraderFrame.Settings.reset:ClearAllPoints(); MarketTraderFrame.Settings.reset:SetPoint('TOPLEFT', 4, -10)")
         self.assertIn("overlap", self.ev("problems(MarketTraderFrame)"))                            # the check itself works
 
     def test_bigger_window_shows_more_rows(self):
-        count = "(function() local n = 0; for _, r in ipairs(MarketTraderFrame.Chances.rows) do if r:IsVisible() then n = n + 1 end end return n end)()"
+        count = "(function() local n = 0; for _, r in ipairs(MarketTraderFrame.Chances.table.rows) do if r:IsVisible() then n = n + 1 end end return n end)()"
         self.lua.execute("NS.Open('main')"); a = self.ev(count)
         self.lua.execute("MarketTraderFrame.grip.scripts.OnMouseDown(); MarketTraderFrame:SetSize(700, 740); tick(MarketTraderFrame, 2)"); b = self.ev(count)
         self.lua.execute("MarketTraderFrame.grip.scripts.OnMouseUp()")
@@ -145,7 +147,8 @@ class Windows(unittest.TestCase):
 
     def test_strategy_drop_down(self):
         self.lua.execute("NS.Open('main'); click('All strategies'); click('Disenchant (15)')")
-        self.assertEqual(self.ev("(function() for _, r in ipairs(MarketTraderFrame.Chances.rows) do if r:IsVisible() and not r.title.text:find('Disenchant') then return r.title.text end end end)()"), None)
+        self.assertEqual(self.ev("(function() for _, r in ipairs(MarketTraderFrame.Chances.table.rows) do if r:IsVisible() and r.x.kind ~= 'Disenchant' then return r.x.kind end end end)()"), None)
+        self.assertGreater(self.ev("(function() local n = 0; for _, r in ipairs(MarketTraderFrame.Chances.table.rows) do if r:IsVisible() then n = n + 1 end end return n end)()"), 0)
         self.assertIn("Disenchant", self.ev("MarketTraderFrame.Chances.filter.text"))
         self.lua.execute("click('Disenchant')"); self.assertTrue(self.ev("(pcall(find, 'Deal (15)'))")); self.assertFalse(self.ev("(pcall(find, 'Rising'))"))       # only what exists now
         self.lua.execute("click('Disenchant')"); self.assertFalse(self.ev("(pcall(find, 'Deal (15)'))"))                                                         # clicking again closes it
