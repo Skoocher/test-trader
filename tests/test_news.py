@@ -50,3 +50,21 @@ class News(unittest.TestCase):
 
 
 if __name__ == "__main__": unittest.main()
+
+
+class Recipes(unittest.TestCase):
+    """Seen on 12 December: fewer ingredients for a flask is less demand for them, not more."""
+    def test_fewer_ingredients_is_less_demand(self):
+        c = news.classify
+        self.assertEqual(c("Flask of the Titans now requires 20 Gromsblood (was 30) and 6 Stonescale Oil (was 10)."), ("need", True))
+        self.assertEqual(c("Flask of the Titans now requires 30 Gromsblood (was 20)."), ("demand", True))
+        self.assertEqual(c("Flask of the Titans now requires 19 Gromsblood (was 20)."), ("need", False))            # a small change isn't a big one
+        self.assertEqual(c("Flask of the Titans now requires 20 Gromsblood (was 30) and 12 Stonescale Oil (was 10)."), ("change", False))
+        self.assertEqual(c("Flask of the Titans now requires Black Lotus."), ("change", False))                     # no old amount: don't guess
+        self.assertEqual(c("Arcanite Bar now also requires an Arcane Crystal."), ("demand", False))
+
+    def test_old_entries_are_read_again(self):
+        old = {"read": NOW, "entries": [{"key": "k", "ts": NOW - 86400, "date": "2026-12-12", "section": "Professions", "text": "Flask of the Titans now requires 20 Gromsblood (was 30).",
+                                         "way": "demand", "strong": False, "ids": [7, 4], "url": "u"}]}
+        s = news.update(old, NOW + 60, NAMES, [], get=lambda u: 1 / 0)
+        self.assertEqual((s["entries"][0]["way"], s["entries"][0]["strong"]), ("need", True))

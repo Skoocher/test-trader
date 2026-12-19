@@ -64,7 +64,7 @@ C_Container = { UseContainerItem = function() end, GetContainerNumFreeSlots = fu
 function click_tick(words, on) for _, o in ipairs(ALL) do if o.kind == "CheckButton" and o.label.text:find(words, 1, true) and o:IsVisible() then o:SetChecked(on); o.scripts.OnClick(); return end end error("no tick box: " .. words) end
 function log() return table.concat(MarketTraderDB.log, "\n") end
 """
-SUMMARY = dict(updated=1797379200, house="EU PvP Horde", tz="Europe/London", cut=5, demo=False, vendor={8925: 500},
+SUMMARY = dict(updated=1797379200, house="EU PvP Horde", tz="Europe/London", cut=5, demo=False, vendor={8925: 500}, lots={14227: [[7300, [15, 20, 22], [90, 100, 110], [150, 200, 250]]]},
                names={8925: "Crystal Vial", 13463: "Dreamfoil", 99: 'Odd "|" name'},
                items=[dict(id=13463, name="Dreamfoil", min=1000, typical=1500, sold24=80, qty=200, signal="Moving"),
                       dict(id=99, name='Odd "|" name', min=None, typical=None, sold24=0, qty=0, signal="Surplus")],
@@ -141,7 +141,7 @@ class Addon(unittest.TestCase):
         self.silk()
         r = self.lua.eval("NS.SellList()[1]")
         self.assertEqual((r.have, r.qty, r.paid, r.state, self.lua.eval("#NS.SellList()")), (400, 100, 4000, 1, 1))
-        self.assertEqual(r.why, "Around its usual price. Paid 40s, about 29s 34c profit each. Keeps 300 back.")
+        self.assertEqual(r.why, "Around its usual price. 100 for 8 hours (deposit 40s). Paid 40s, about 29s 34c profit each. Keeps 300 back.")
         self.prepare()
         self.assertEqual(self.posts(), [])                                              # preparing never posts
         self.lua.execute("NS.Post('100', '73s')")
@@ -323,8 +323,12 @@ class Addon(unittest.TestCase):
         self.silk()
         for sold, qty, want in ((2400, 100, 1), (900, 100, 2), (200, 100, 3), (0, 100, 2)):
             self.lua.execute("MarketTrader_Data.items[14227][4] = %d" % sold); self.assertEqual(self.lua.eval("(NS.Period(NS.Item(14227), %d))" % qty), want)
-        self.lua.execute("MarketTrader_Data.items[14227][4] = 200"); self.prepare(); self.lua.execute("NS.Post('100', '73s')")
-        self.assertEqual(self.posts(), ["14227x100@7300/3"])
+        self.lua.execute("MarketTrader_Data.items[14227][4] = 200"); self.prepare()
+        self.assertIn("List 100 for 8 hours, deposit 40s: that many of yours would have sold within 8 hours 9 times in 10 when the price was like this. 300 more to list after that.", self.lua.eval("NS.sale.note"))
+        self.lua.execute("NS.Post(tostring(NS.sale.qty), '73s')"); self.assertEqual(self.posts(), ["14227x100@7300/2"])           # the batch table says 100 sell within 8 hours 9 times in 10
+        # Without a batch table it's a rough guess from sales: a quarter of what sells in 2 hours, so 4 of 200 a day.
+        self.lua.execute("MarketTrader_Data.lots = nil; POSTS = {}; fire('AUCTION_HOUSE_AUCTION_CREATED', 1); MarketTraderDB.owned = {}"); self.prepare(); self.assertIn("a rough guess from how many sell a day", self.lua.eval("NS.sale.note"))
+        self.lua.execute("NS.Post(tostring(NS.sale.qty), '73s')"); self.assertEqual(self.posts()[-1], "14227x4@7300/1")
 
     def test_bank_goods_and_mailbox_reminder(self):
         self.silk(); self.lua.execute("""BAGS = {}; C_Item.GetItemCount = function(id, bank) return id == 14227 and bank and 400 or 0 end""")
@@ -571,8 +575,8 @@ class Addon(unittest.TestCase):
 
     def test_bank_page_picks_amounts(self):
         self.lua.execute(self.BAGS + "; NS.Open('main'); click('Bank'); P = MarketTraderFrame.Bank; function typed(box, s) box.text = s; box.scripts.OnTextChanged(box, true) end")
-        self.assertEqual(self.lua.eval("PLAIN(P.rows[1].title.text)"), "Weed  x52"); self.assertIn("List now", self.lua.eval("P.rows[1].deal.text")); self.assertIn("Take out 52.", self.lua.eval("P.rows[1].why.text"))
-        self.lua.execute("click('Use suggestions')"); self.assertEqual(dict(self.lua.eval("MarketTraderDB.pull.Tester").items()), {601: 52}); self.assertEqual(self.lua.eval("P.rows[1].box.text"), "52")
+        self.assertEqual(self.lua.eval("PLAIN(P.rows[1].title.text)"), "Weed  x52"); self.assertIn("List now", self.lua.eval("P.rows[1].deal.text")); self.assertIn("Take out 3.", self.lua.eval("P.rows[1].why.text"))      # only the next batch (a quarter of what sells in 2 hours: 18), less the 15 in your bags
+        self.lua.execute("click('Use suggestions')"); self.assertEqual(dict(self.lua.eval("MarketTraderDB.pull.Tester").items()), {601: 3}); self.assertEqual(self.lua.eval("P.rows[1].box.text"), "3")
         self.lua.execute("typed(P.rows[1].box, '9')"); self.assertEqual(self.lua.eval("NS.Pulling(601)"), 9); self.lua.execute("typed(P.rows[1].box, '999')"); self.assertEqual(self.lua.eval("NS.Pulling(601)"), 52)
         self.lua.execute("typed(P.rows[1].box, '9')"); self.assertIn("1 chosen. They need 1 of your 2 free bag slots. They come out when you open the bank.", self.lua.eval("P.note.text")); self.lua.execute("P.rows[1].check.scripts.OnClick()"); self.assertEqual(self.lua.eval("NS.Pulling(601)"), 0)
 
@@ -642,6 +646,51 @@ class Addon(unittest.TestCase):
         self.lua.execute("NS.Open('main'); click('Investments')"); self.assertIn("Invested 20g in 1. Worth 45g 12s at today's prices, 42g 75s at their targets: +22g 75s expected.", self.lua.eval("PLAIN(MarketTraderFrame.Investments.note:GetText())"))
         self.assertEqual(self.lua.eval("PLAIN(MarketTraderFrame.Investments.table.rows[1].cells[8].text)"), "Due")
         self.assertIn("\nI|%d|all|14227~50~4000~3 days~9000~1897638200" % self.lua.eval("T"), self.lua.eval("NS.Export()"))
+
+    # The auction house only when it beats a vendor for the whole lot, after the cut and the deposits likely lost.
+    def test_vendor_or_auction_house(self):
+        self.silk(); self.lua.execute("C_Item.GetItemInfo = function() return 'x', nil, 1, 1, 1, '', '', 20, '', 0, 7000 end")      # a vendor pays 70s each
+        r = self.lua.eval("NS.SellList()[1]"); self.assertEqual((r.state, r.qty), (6, 400)); self.assertIn("A vendor pays 280g for 400, more than the 277g 20s the auction house would bring after the cut and deposits.", r.why)
+        self.assertEqual(self.lua.eval("NS.STATE[6]"), "Sell to a vendor")
+        self.lua.execute("C_Item.GetItemInfo = function() return 'x', nil, 1, 1, 1, '', '', 20, '', 0, 6800 end")                     # a close call: 1s 31c more each
+        r = self.lua.eval("NS.SellList()[1]"); self.assertEqual(r.state, 1); self.assertIn("Vendor: safer. The auction house brings only 5g 20s 20c more for 400", r.why)
+        self.prepare(); self.assertIn("Vendor: safer.", self.lua.eval("NS.sale.note"))
+
+    # Filled in when you arrive and after each post; never posted for you.
+    def test_sell_panel_fills_itself_in(self):
+        self.silk(); self.lua.execute("fire('AUCTION_HOUSE_SHOW'); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227)")
+        self.assertEqual((self.lua.eval("NS.sale.id"), self.lua.eval("NS.sale.qty"), self.lua.eval("NS.sale.duration")), (14227, 100, 2)); self.assertEqual(self.posts(), [])
+        self.lua.execute("NS.Post('100', '73s'); BAGS[1].stackCount = 100; fire('AUCTION_HOUSE_AUCTION_CREATED', 1)"); self.assertEqual(self.posts(), ["14227x100@7300/2"])
+        self.assertIn("Listed 100 Ironweb Spider Silk at 73s.", self.lua.eval("MarketTraderSideFrame.note.text"))          # nothing else ready: it waits
+
+    # Told when a batch has sold early, while the price is still good: chat, a sound and a mark on the icon.
+    def test_batch_sold(self):
+        self.silk(); self.lua.execute("""ERR_AUCTION_SOLD_S = 'A buyer has been found for your auction of %s.'; SOUNDS = {}; PlaySound = function(s) SOUNDS[#SOUNDS + 1] = s end
+            fire('AUCTION_HOUSE_SHOW'); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227); NS.Post('100', '73s'); BAGS[1].stackCount = 100; fire('AUCTION_HOUSE_AUCTION_CREATED', 1); fire('AUCTION_HOUSE_CLOSED'); SAID = {}""")
+        self.lua.execute("T = T + 3600; for _ = 1, 3 do fire('CHAT_MSG_SYSTEM', 'A buyer has been found for your auction of Ironweb Spider Silk.') end")
+        self.assertEqual(len(self.lua.eval("SAID")), 0)                                     # about 60 of 100: not yet
+        self.lua.execute("fire('CHAT_MSG_SYSTEM', 'A buyer has been found for your auction of Ironweb Spider Silk.'); fire('CHAT_MSG_SYSTEM', 'A buyer has been found for your auction of Ironweb Spider Silk.')")
+        said = list(self.lua.eval("SAID").values()); self.assertEqual(len(said), 1)
+        self.assertIn("Ironweb Spider Silk: about 80 of your 100 sold in 1 hours. List the next 100 for 8 hours. You have 300 left.", said[0])
+        self.assertEqual(self.lua.eval("#SOUNDS"), 1); self.assertEqual(self.lua.eval("#NS.soldWaiting"), 1)
+        self.lua.execute("MarketTraderIcon.scripts.OnClick(MarketTraderIcon, 'LeftButton')"); self.assertEqual(self.lua.eval("#NS.soldWaiting"), 0)      # seen
+        # The price has dropped since: hold. At the auction house it knows exactly what's left.
+        self.lua.execute("""SAID = {}; NS.ListedBatch(14227, 'Ironweb Spider Silk', 100, 7300, 2); MarketTrader_Data.items[14227][2] = 6000
+            OWNED = { { auctionID = 11, itemKey = { itemID = 14227 }, quantity = 5, buyoutAmount = 7300, status = 0 } }; fire('OWNED_AUCTIONS_UPDATED')""")
+        said = " ".join(self.lua.eval("SAID").values()); self.assertIn("Ironweb Spider Silk: 95 of your 100 sold in", said); self.assertIn("but the price has dropped to 60s. Hold for now.", said)
+        self.lua.execute("MarketTraderDB.ui.soldChat = false; SAID = {}; NS.ListedBatch(14227, 'Ironweb Spider Silk', 100, 6000, 2); fire('OWNED_AUCTIONS_UPDATED')"); self.assertNotIn("sold in", " ".join(self.lua.eval("SAID").values()))
+
+    # At the first mailbox, once sale letters are read: what sold while you were away. And letters about to be deleted.
+    def test_away_and_old_letters(self):
+        self.silk(); self.lua.execute("""SAID = {}; MAIL = { { kind = 'seller', name = 'Ironweb Spider Silk', money = 693500, deposit = 0, cut = 36500, count = 100, expires = T + 2592000 },
+            { subject = 'Auction expired: Dreamfoil', items = { 13463, 5 }, expires = T + 2 * 86400 } }; fire('MAIL_SHOW'); fire('MAIL_INBOX_UPDATE'); fire('MAIL_SHOW')""")
+        said = " ".join(self.lua.eval("SAID").values())
+        self.assertIn("Sold while you were away: 100 Ironweb Spider Silk, for 73g in all.", said); self.assertIn("1 letter with goods will be deleted in 2 days.", said)
+        self.assertEqual(said.count("Sold while you were away"), 1)
+
+    def test_how_sure_a_batch_should_be(self):
+        self.silk(); self.lua.execute("MarketTraderDB.ui.sure = 95"); self.assertEqual(self.lua.eval("NS.SellList()[1].qty"), 90)
+        self.lua.execute("MarketTraderDB.ui.sure = 80"); self.assertEqual(self.lua.eval("NS.SellList()[1].qty"), 110)
 
     def test_wrong_vendor_price_is_flagged(self):
         self.lua.execute("SlashCmdList.MARKETTRADER(); OUT = ''; for _, r in ipairs(MarketTraderFrame.Chances.table.rows) do if r.x then OUT = OUT .. r.x.why .. '/' end end")

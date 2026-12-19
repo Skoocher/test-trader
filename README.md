@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.15.0.
+For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.17.0.
 
 You get two things:
 
@@ -165,6 +165,7 @@ With automatic updates off, **New prices** still appears. Run **Update prices.ba
 | `/mkt cooldowns` | See every character's cooldowns |
 | `/mkt invest` | See what you hold to sell, and what's due |
 | `/mkt watch` | See your recipe watch list |
+| `/mkt mail` | Open the Mail panel |
 | `/mkt shop` | Open the shopping list |
 | `/mkt daily`, `/mkt 3 days`, `/mkt weekly` | Open the trades for that time |
 | `/mkt bank` | Choose what to take out of the bank |
@@ -210,6 +211,13 @@ Uncommon (green) or lower gear is never listed here. It is only ever suggested f
 For every item it looks back over the last four weeks at each hour when the price was about as low as it is now. It then counts how often enough of them sold at the asking price in time. Something is only listed if that happened often, on at least three different days. Odds that rest on little evidence are marked down first.
 
 Each suggestion is one line of a table. Hover over a line for the explanation, and click a column heading to sort by it. In a narrow window, **Sell by** and **Profit each** are hidden first.
+
+**Every table in the addon** works the same way:
+- **Resize a column** by dragging the right edge of its heading. Each table remembers its widths, and **Reset to defaults** in Settings puts them back.
+- **Spare room is shared.** In a wide window, the columns you haven't sized get up to half as much room again, and the item column takes the rest.
+- **Long text wraps** onto a second line instead of being cut off. The full text is also in the tooltip when you hover over the line.
+
+**Profit allows for expired listings.** A listing that expires loses its deposit. Each suggestion's profit takes off the deposits likely to be lost before each one sells, worked out from the price history at the batch size and listing length the Sell panel will suggest. It always allows for at least one batch in five expiring. Hover over a line to see the allowance. Anything that wouldn't make a profit after that, or that a vendor would pay more for, isn't suggested.
 
 | Column | What it means |
 |---|---|
@@ -362,6 +370,8 @@ It looks for keywords, so it can be wrong or miss things. Check the post if a ch
 
 **The herb change of 17 December** is already in: most herbs give twice as many from each node, and nine herbs have a 1 to 3% chance of a Black Lotus. Your own herb records from before that date are dropped, once, so they don't pull the averages down.
 
+**Recipe changes.** "Now requires 20 Gromsblood (was 30)" means fewer are needed, so it counts as less demand for the ingredient, and prices usually fall. More than before counts as more demand. A change without the old amount is just marked as a change. News already stored is read again with these rules on every update.
+
 ## What herbs, veins and beasts are worth
 
 Hover over a herb, an ore vein or a skinnable beast, or over its dot on the minimap from Find Herbs or Find Minerals. The tooltip shows what gathering it should bring in, after the 5% cut. Herbs, ore veins and beasts each have their own tick in Settings, which covers their minimap dots too.
@@ -383,10 +393,30 @@ Since 1.15.0 the minimap dots work in the WoW Forever client, which writes that 
 
 The starting averages for herbs, veins and the better beasts come from what players recorded in Forever. Those players may have had Bountiful Harvest, so Scarce chances can be a little high. Swings per vein and the remaining beasts come from Classic. Nobody has published what a cultivated copy gives, so it is counted as a normal pick.
 
+## The Mail panel
+
+It opens beside the game's mailbox, the same way the Sell panel opens beside the auction house. The game's own mailbox works as normal next to it. To open it by hand instead, untick **Open the Mail panel with the mailbox** in Settings, and type `/mkt mail` when you want it.
+
+**Take.** Only what is worth taking out now:
+- ingredients for crafts on this character's list
+- made goods to sell, the next batch only, once it's time to sell
+- anything else in the post that is good to sell now, again only the next batch, and never something a vendor would pay more for
+
+Each line has a **Take** button, and **Take all of these** takes the lot. Attachments come out whole, so it may take a little more than it asks for.
+
+**Send.** Letters for crafts you've already decided on, such as the ingredients for 20 elixirs going to your alchemist, with exactly what the craft needs. Made goods go to your trading character. Press **Send...** and a box asks, e.g. "Send 40 Dreamfoil, 20 Crystal Vial to Alch for 20 Elixir of the Mongoose?". Nothing goes until you press **Send** there; **Not now** leaves it.
+
+**Kept here.** Everything else stays in the post, such as goods bought as investments, until it's time to sell them. Letters are deleted after 30 days. When anything has under 5 days left, its line turns orange and gets a **Take** button, with a reminder to put it in the bank or send it to your trading character.
+
+**Settings** (the button at the top of the Mail panel):
+- **Trading character**: the one that lists and stores goods for sale. Made goods are sent there. It's the same as the seller on the Crafting tab.
+- **A crafter for each profession**: crafts of that kind go to this character when they know the recipe. Otherwise it's whoever knows it.
+- **Keep investments in the mailbox**: on by default. Turn it off to have them offered under Take instead.
+
 ## Taking goods out of the bank
 
 1. Open **Bank** in `/mkt`, anywhere. It lists what this character's bank and the shared bank hold, with the goods to sell now first.
-2. Press **Take**, type an amount, or press **Use suggestions**. You can also press **Take out** on the trade tabs, or click a bank item in the Sell panel.
+2. Press **Take**, type an amount, or press **Use suggestions**. Suggestions are only the next batch of each thing that's ready to sell, less what is already in your bags or listed. Goods better sold to a vendor, or not ready to sell, aren't suggested. You can also press **Take out** on the trade tabs, or click a bank item in the Sell panel.
 3. Open your bank. What you chose moves to your bags by itself.
 
 It tells you how many bag slots you need and warns you if you don't have enough. If your bags fill up, it takes what fits and keeps the rest chosen. Herb, ore and other special bags don't count as free space. Untick **Take them out as soon as I open the bank** to press **Take out now** yourself instead.
@@ -398,7 +428,7 @@ It can only show a bank you have opened with the addon on.
 The panel opens beside the auction house by itself. You can also type `/mkt sell`. To open it by hand instead, untick **Open the Sell panel with the auction house** in Settings.
 
 1. It lists what is in your bags, with the things to list now at the top.
-2. Click an item. It checks the live price and fills in the price, the amount and how long to list for. Nothing is listed yet.
+2. **It fills itself in.** When you arrive at the auction house, the first thing ready to list is prepared: the live price, the batch and the listing length. After each post, the next one is prepared. Click any other item to prepare that instead. Nothing is listed yet.
 3. Change anything you like, then click **Post**. One click makes one listing.
 
 What the labels mean:
@@ -407,14 +437,25 @@ What the labels mean:
 - **Hold**: the price is 10% or more under its usual level, or below what you paid. It warns you if the price is still falling, because holding can then cost you more.
 - **In your bank**: a good time to sell, so take it out. Goods in the bank stay hidden until then.
 - **Listed**: your batch is already up.
+- **Sell to a vendor**: a vendor pays more for the lot than the auction house would after the 5% cut and the deposits you'd likely lose. It shows both totals. When the auction house brings only a little more (under about 5%), the line says **Vendor: safer**, since a vendor sale is instant and can't expire.
 
 You can still click and post anything, whatever its label. Your mailbox and bank also remind you in chat what is good to list, at most once an hour.
 
 How it fills in the listing:
-- **Amount:** 100 at a time, minus what you already have listed. Use the slider or type a number: the far left is 1, the far right is everything in your bags. Post a different amount when none are listed and it remembers that for the item.
+- **Amount and time, cautiously.** It suggests a batch and a listing length together, e.g. "List 300 for 8 hours, deposit 75s". The batch is what would have sold within that time 9 times in 10, whenever your price was among the cheapest, counting a quarter of those sales as yours. Shorter listings come first: a longer one has to sell clearly more for each hour it is up. It never suggests a listing whose lost deposit would cost more than the sale makes. Settings can make it 4 in 5 or 19 in 20.
+- If the tracker doesn't have enough history for an item, it makes a rough guess: a quarter of what sells across the market in that time. It says so.
+- What is already listed is taken off the batch. Use the slider or type a number to change it: the far left is 1, the far right is everything in your bags. Post a different amount when none are listed and it remembers that for the item.
 - **Price:** 1 copper below the listings that matter. See **How the price is chosen** below.
 - **Floor:** it never suggests less than your break-even, counting the cut and the deposits you can expect to lose.
-- **Time:** the shortest of 2, 8 or 24 hours that should still sell the batch, because longer listings cost a bigger deposit.
+- **Time:** chosen with the amount, above. Longer listings cost a bigger deposit: 5%, 20% or 60% of what a vendor pays for 2, 8 or 24 hours.
+
+**When a batch has sold.** The game says "A buyer has been found" each time one of your auctions sells, wherever you are. It doesn't say how many, so the addon estimates that from how many each buyer has usually taken. At the auction house it counts exactly. When about 80% of a batch has gone, well before it would expire:
+- if the price is still good, it tells you to list the next batch, how many you have left and for how long
+- if the price has dropped by more than 3%, it says **Hold** instead
+
+You're told with a chat line, a sound and a blue mark on the coin icon. Hover over the icon to read it again; clicking the icon clears the mark. Each can be turned off in Settings.
+
+**At the mailbox.** The first time you open it each session, once the sale letters are read, it says what sold while you were away and what's worth listing next. Letters with goods are deleted after 30 days, so it warns you when any have under 5 days left. Crafted goods sent to your seller are collected only a batch at a time, once it's time to sell them. Each attachment is a whole stack, so it may take a little more.
 
 The labels are only as fresh as your last scan or price update, so click **Scan** before a selling session. The live check happens when you click an item. It lists goods that stack. Use the game's own Sell tab for gear.
 
@@ -454,6 +495,7 @@ Open **Shopping** in `/mkt`.
 - **Icon**: a gold coin that starts beside the minimap. Click it to open or close the window, or right-click for the Sell panel. Drag it anywhere on the screen and it stays there. Hover over it for the age of your prices and how many auctions are undercut. A green marker means new prices are ready.
 - **Move**: drag a window anywhere. Let go near the left or right of the screen, or beside the auction house window, and it snaps into place. The Sell panel starts beside the auction house. To undo a snap, drag the window away.
 - **Resize**: drag the bottom corner. A taller window shows more rows, and a narrow one stacks the text.
+- **Scroll**: long lists scroll with the mouse wheel, three rows at a time, or by dragging the bar on their right. The line at the bottom says which rows you're seeing.
 - **Collapse**: press **-** to shrink a window to a small tab at the edge. Click the tab to open it again, or drag it up, down or to the other side. The number on **MT** is how many auctions are undercut; on **Sell** it is how many goods are good to list now. A collapsed window stays collapsed next time you play.
 - **Close**: press **x** or Escape.
 
@@ -463,6 +505,8 @@ Open **Settings** in `/mkt`, or type `/mkt settings`, to change:
 - locking windows in place, snapping, and opening the Sell panel with the auction house
 - fitting chances to the gold you are carrying: no more than a quarter of it goes into one thing, and anything you can't afford one of is hidden
 - hiding the windows in combat, item tooltips, chat messages and the chime
+- how sure a batch should be to sell before it expires: 80%, 85%, 90% or 95%
+- the chat line, sound and icon mark when a batch has sold
 - showing the icon, and locking it in place
 - what herbs, ore veins and beasts are worth when you hover over them, each with its own tick
 

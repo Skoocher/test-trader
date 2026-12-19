@@ -56,6 +56,7 @@ local function tip()
     if ns.NewPrices() then GameTooltip:AddLine("New prices are ready: open the window and press New prices", .56, .82, .68) end
     local ready = ns.ReadyNow()
     if #ready > 0 then GameTooltip:AddLine("Cooldowns ready: " .. table.concat(ready, ", "), 1, .82, 0, true) end
+    for _, t in ipairs(ns.soldWaiting or {}) do GameTooltip:AddLine(t, .5, .72, 1, true) end
     GameTooltip:AddLine("Click to open or close. Right-click for the Sell panel." .. (ns.DB.ui.iconLock and "" or " Drag to move."), .6, .6, .6)
     GameTooltip:Show()
 end
@@ -68,9 +69,11 @@ local function make()
     icon:SetHighlightTexture("Interface\\Buttons\\WHITE8X8"); icon:GetHighlightTexture():SetVertexColor(1, 1, 1, .2)
     icon.dot = icon:CreateTexture(nil, "OVERLAY"); icon.dot:SetColorTexture(.30, .90, .55, 1); icon.dot:SetSize(9, 9); icon.dot:SetPoint("TOPRIGHT", 2, 2)
     icon.cd = icon:CreateTexture(nil, "OVERLAY"); icon.cd:SetColorTexture(1, .82, 0, 1); icon.cd:SetSize(9, 9); icon.cd:SetPoint("BOTTOMRIGHT", 2, -2)
+    icon.sold = icon:CreateTexture(nil, "OVERLAY"); icon.sold:SetColorTexture(.5, .72, 1, 1); icon.sold:SetSize(9, 9); icon.sold:SetPoint("BOTTOMLEFT", -2, -2)
     icon:RegisterForClicks("LeftButtonUp", "RightButtonUp"); icon:RegisterForDrag("LeftButton")
     icon:SetScript("OnClick", function(_, button)
         GameTooltip:Hide()
+        ns.soldWaiting = {}; icon.sold:Hide()                                  -- seen: the batch-sold mark goes
         if button ~= "RightButton" then MarketTrader_Toggle() elseif ns.IsOpen("sell") then ns.Close("sell") else ns.OpenSide() end
     end)
     icon:SetScript("OnEnter", tip); icon:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -89,7 +92,7 @@ function ns.PlaceIcon()
     if type(s) == "table" and tonumber(s.x) and tonumber(s.y) then icon:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", s.x, s.y)
     elseif Minimap then icon:SetPoint("TOPRIGHT", Minimap, "BOTTOMLEFT", 8, 8)
     else icon:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -220, -20) end
-    icon:SetShown(ns.DB.ui.icon and true or false); icon.dot:SetShown(ns.NewPrices()); icon.cd:SetShown(#ns.ReadyNow() > 0)
+    icon:SetShown(ns.DB.ui.icon and true or false); icon.dot:SetShown(ns.NewPrices()); icon.cd:SetShown(#ns.ReadyNow() > 0); icon.sold:SetShown(#(ns.soldWaiting or {}) > 0)
 end
 
 -- Checks the time now and then, so the marker and the button appear by themselves.
@@ -101,5 +104,5 @@ clock:SetScript("OnUpdate", function(_, t)
     passed = 0
     local new = ns.NewPrices()
     if new ~= last then last = new; icon.dot:SetShown(new); ns.FreshButtons() end
-    icon.cd:SetShown(#ns.ReadyNow() > 0)
+    icon.cd:SetShown(#ns.ReadyNow() > 0); icon.sold:SetShown(#(ns.soldWaiting or {}) > 0)
 end)

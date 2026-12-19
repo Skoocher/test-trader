@@ -73,11 +73,39 @@ class Windows(unittest.TestCase):
                 if p: bad.append((text, w, h, scale, page, p))
             p = self.ev("problems(MarketTraderSideFrame)")
             if p: bad.append((text, w, h, "sell", p))
+            self.lua.execute(f"MAIL = {{}}; for i = 1, 14 do MAIL[i] = {{ subject = 'x', items = {{ 13463 + i, 5 }}, expires = T + i * 86400 }} end; local u = MarketTraderDB.ui; u.mail.w, u.mail.h = {min(w, 600)}, {h}; NS.OpenMail(); NS.Refresh()")
+            if text == 100 and w == 340: self.assertIn("kept in the post", self.ev("PLAIN(MarketTraderMailFrame.note.text)")); self.assertTrue(self.ev("MarketTraderMailFrame.rows[2]:IsShown()"))
+            for v in ("mail", "settings"):
+                self.lua.execute(f"MarketTraderMailFrame.{'mailView' if v == 'mail' else 'setView'}.scripts.OnClick()")
+                p = self.ev("problems(MarketTraderMailFrame)")
+                if p: bad.append((text, w, h, "mail " + v, p))
+            self.lua.execute("NS.MailAsk({ kind = 'send', to = 'Samplebank', goods = { { 13464, 20 }, { 13465, 40 } } })"); p = self.ev("problems(MarketTraderMailFrame)")
+            if p: bad.append((text, w, h, "mail ask", p))
+            self.lua.execute("NS.MailConfirm(false); NS.Close('mail')")
         self.assertEqual(bad, [], "\n".join(map(str, bad[:12])))
         self.lua.execute("click('Weekly')"); self.assertTrue(self.ev("MarketTraderFrame.Trades.table.rows[1]:IsVisible() and MarketTraderFrame.Trades.table.rows[1].buttons[2]:IsVisible()"))   # the check above had something to look at
         self.lua.execute("click('Settings')")
         self.lua.execute("MarketTraderFrame.Settings.reset:ClearAllPoints(); MarketTraderFrame.Settings.reset:SetPoint('TOPLEFT', 4, -10)")
         self.assertIn("overlap", self.ev("problems(MarketTraderFrame)"))                            # the check itself works
+
+    # Drag a heading's edge to resize; the width is kept. Spare room is shared rather than all going to the item column.
+    def test_columns_resize_and_share_the_room(self):
+        self.lua.execute("set('main', { point = 'CENTER', x = 0, y = 0, w = 1100, h = 600, scale = 100 }); NS.Open('main'); click('Chances'); H = MarketTraderFrame.Chances.table.head")
+        risk = self.ev("H[6]:GetWidth()"); self.assertGreater(risk, 52)                                  # wider than its 52 when there's room
+        self.lua.execute("CURSOR_X = 100; function GetCursorPosition() return CURSOR_X, 0 end; H[2].grip.scripts.OnMouseDown(H[2].grip); CURSOR_X = 160; H[2].grip.scripts.OnMouseUp(H[2].grip)")
+        kind = self.ev("MarketTraderDB.cols.chances.kind"); self.assertGreater(kind, 100); self.assertAlmostEqual(self.ev("H[2]:GetWidth()"), kind, delta=1)
+        self.lua.execute("NS.ResetUI()"); self.assertIsNone(self.ev("(MarketTraderDB.cols or {}).chances and MarketTraderDB.cols.chances.kind"))
+
+    # Long lists scroll: the mouse wheel moves three rows, the bar follows, and the count says where you are.
+    def test_lists_scroll(self):
+        self.lua.execute("NS.Open('main'); click('Stock'); P = MarketTraderFrame.Stock")
+        self.assertTrue(self.ev("P.scroll:IsShown()")); self.assertIn("1 to", self.ev("PLAIN(P.pages.text)"))
+        first = self.ev("P.rows[1].title.text")
+        self.lua.execute("P.scripts.OnMouseWheel(P, -1)"); self.assertEqual(self.ev("P.scroll:GetValue()"), 4); self.assertIn("4 to", self.ev("PLAIN(P.pages.text)"))
+        self.lua.execute("P.scroll:SetValue(2)"); self.assertIn("2 to", self.ev("PLAIN(P.pages.text)"))
+        self.lua.execute("for _ = 1, 50 do P.scripts.OnMouseWheel(P, -1) end")
+        self.assertEqual(self.ev("P.scroll:GetValue()"), self.ev("select(2, P.scroll:GetMinMaxValues())"))        # stops at the end
+        self.lua.execute("click('Chances')"); self.assertEqual(self.ev("MarketTraderFrame.Chances.scroll:GetValue()"), 1)                      # a new page starts at the top
 
     def test_bigger_window_shows_more_rows(self):
         count = "(function() local n = 0; for _, r in ipairs(MarketTraderFrame.Chances.table.rows) do if r:IsVisible() then n = n + 1 end end return n end)()"
@@ -162,7 +190,7 @@ class Windows(unittest.TestCase):
         self.lua.execute("tick(MarketTraderFrame, 20)"); self.assertAlmostEqual(self.ev("MarketTraderFrame:GetAlpha()"), .3)
         self.lua.execute("MOUSE = MarketTraderFrame; tick(MarketTraderFrame, 20)"); self.assertEqual(self.ev("MarketTraderFrame:GetAlpha()"), 1)
         self.lua.execute("tick_(1, true); local x = MarketTraderFrame:GetLeft(); drag(MarketTraderFrame, 0, 500); MOVED = x ~= MarketTraderFrame:GetLeft()"); self.assertFalse(self.ev("MOVED"))
-        self.lua.execute("tick_(1, false); tick_(3, false); tick_(7, false); tick_(8, false); SAID = {}; NS.Say('hi'); LINES = 0; TIP({ AddDoubleLine = function() LINES = LINES + 1 end }, { id = 13463 })")
+        self.lua.execute("tick_(1, false); tick_(3, false); tick_(8, false); tick_(9, false); SAID = {}; NS.Say('hi'); LINES = 0; TIP({ AddDoubleLine = function() LINES = LINES + 1 end }, { id = 13463 })")
         self.assertEqual((self.ev("#SAID"), self.ev("LINES")), (0, 0)); self.at_ah(); self.assertFalse(self.ev("NS.IsOpen('sell')"))
         self.lua.execute("click('Reset to defaults')"); u = self.ev("MarketTraderDB.ui"); self.assertEqual((u.main.scale, u.text, u.back, u.tips), (100, 100, 90, True))
         self.assertIsNotNone(self.ev("MarketTraderDB.owned.Samplebank"))                               # your data isn't touched

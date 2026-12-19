@@ -26,7 +26,7 @@ function ns.Money(c)
 end
 
 -- Blizzard's changes that move the market, once each.
-local WAY = { more = "more supply, so prices usually fall", less = "less supply, so prices usually rise", demand = "more demand, so prices usually rise" }
+local WAY = { more = "more supply, so prices usually fall", less = "less supply, so prices usually rise", demand = "more demand, so prices usually rise", need = "less demand, so prices usually fall" }
 function ns.Paused()
     local n, till = 0, 0
     for _, t in pairs(MarketTrader_Data.paused or {}) do if t > now() then n, till = n + 1, math.max(till, t) end end
@@ -364,9 +364,9 @@ function on.ADDON_LOADED(name)
     if name ~= "MarketTrader" then return end
     MarketTraderDB = type(MarketTraderDB) == "table" and MarketTraderDB or {}
     DB = MarketTraderDB
-    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade", "queue", "sent", "spell", "made", "gather", "cool", "coolSpells", "coolGroup", "amount", "intent", "watch", "watchSaid" }) do DB[k] = DB[k] or {} end
+    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade", "queue", "sent", "spell", "made", "gather", "cool", "coolSpells", "coolGroup", "amount", "intent", "watch", "watchSaid", "lots" }) do DB[k] = DB[k] or {} end
     ns.DB = DB
-    ns.SetupUI(); ns.ReadyUI()
+    ns.SetupUI(); ns.ReadyUI(); ns.ReadyMail()
 
     hook(C_AuctionHouse, "StartCommoditiesPurchase", function(id, qty) buying = { id = id, qty = qty } end)
     hook(C_AuctionHouse, "PostCommodity", notePost("commodity"))
@@ -405,7 +405,7 @@ function on.ADDON_LOADED(name)
 end
 function on.PLAYER_LOGIN()
     char = clean(UnitName("player"))
-    ns.char = char
+    ns.char, ns.loginAt, ns.toldAway = char, now(), nil
     ns.PlaceIcon(); pcall(ns.GatherSince); C_Timer.After(1, function() pcall(ns.AfterReload) end)
     C_Timer.After(8, function() ns.Snapshot(); ns.Gear(); ns.Tabs(); pcall(ns.Hold); pcall(ns.TellJobs); pcall(ns.TellNews); pcall(ns.TellCooldowns); pcall(ns.TellWatch) end)
     local age = (now() - (ns.PricesFrom())) / HOUR
@@ -419,10 +419,14 @@ function on.PLAYER_LOGIN()
     if h and h[1] < h[2] then ns.Say(("older prices are still loading on your dashboard: %d of %d items so far. Run \"Update prices\" again later for better advice."):format(h[1], h[2])) end
 end
 function on.PLAYER_LOGOUT() ns.Snapshot(); pcall(ns.Gear) end
-function on.MAIL_INBOX_UPDATE() ns.ScanMail(); pcall(ns.ScanMailGoods); if ns.Watching() then ns.RefreshSoon() end end
+function on.MAIL_INBOX_UPDATE()
+    ns.ScanMail(); pcall(ns.ScanMailGoods)
+    if ns.atMail and not ns.toldAway then ns.toldAway = true; pcall(ns.TellAway, ns.loginAt) end      -- once the sale letters are read
+    if ns.Watching() then ns.RefreshSoon() end
+end
 function on.MAIL_SEND_SUCCESS() ns.MailSent(true) end
 function on.MAIL_FAILED() ns.MailSent(false) end
-function on.MAIL_CLOSED() ns.atMail = false; ns.Snapshot() end
+function on.MAIL_CLOSED() ns.atMail = false; ns.Snapshot(); pcall(ns.CloseMail) end
 function on.MERCHANT_SHOW() ns.atMerchant = true; pcall(ns.ReadVendor); ns.Refresh() end
 function on.MERCHANT_UPDATE() if ns.atMerchant then pcall(ns.ReadVendor) end end
 function on.MERCHANT_CLOSED() ns.atMerchant = false; ns.Snapshot() end
@@ -430,14 +434,21 @@ function on.AUCTION_HOUSE_SHOW()
     ns.atAuctionHouse, ns.toldUndercut = true, false
     pcall(ns.TellWatch, true)
     C_Timer.After(.1, function() if ns.atAuctionHouse then ns.AutoSide() end end)
-    C_Timer.After(2, function() if ns.atAuctionHouse then pcall(C_AuctionHouse.QueryOwnedAuctions, {}); pcall(ns.Hold); pcall(ns.ArriveAt, "auction") end end)
+    C_Timer.After(2, function() if ns.atAuctionHouse then pcall(C_AuctionHouse.QueryOwnedAuctions, {}); pcall(ns.Hold); pcall(ns.ArriveAt, "auction"); pcall(ns.PrepareNext) end end)
 end
 function on.AUCTION_HOUSE_CLOSED() ns.atAuctionHouse = false; ns.DealClosed(); checking, cancelling, ns.ids, ns.sale = nil, nil, nil, nil; ns.ScanClosed(); ns.Snapshot(); ns.CloseSide() end
 function on.PLAYER_REGEN_DISABLED() ns.Combat(true) end
 function on.PLAYER_REGEN_ENABLED() ns.Combat(false) end
 function on.DISPLAY_SIZE_CHANGED() if DB then ns.ApplyUI() end end
 function on.UI_SCALE_CHANGED() if DB then ns.ApplyUI() end end
-function on.MAIL_SHOW() ns.atMail = true; ns.Remind(); C_Timer.After(2, function() if ns.atMail then pcall(ns.Hold); pcall(ns.ArriveAt, "mail"); ns.Refresh() end end) end
+function on.MAIL_SHOW()
+    ns.atMail = true; ns.Remind(); pcall(ns.AutoMail)
+    C_Timer.After(2, function()
+        if not ns.atMail then return end
+        pcall(ns.Hold); pcall(ns.ArriveAt, "mail"); pcall(ns.MailExpiry)
+        ns.Refresh()
+    end)
+end
 function on.BANKFRAME_OPENED()
     ns.atBank = true
     C_Timer.After(.5, function() pcall(ns.ScanBank); pcall(ns.Hold); pcall(ns.ArriveAt, "bank"); ns.BankOpened(); ns.Refresh() end)
@@ -474,7 +485,18 @@ local function readSoon()                                -- the window fills in 
     C_Timer.After(.6, function() reading = false; pcall(ns.ReadRecipes) end)
 end
 on.TRADE_SKILL_SHOW, on.TRADE_SKILL_LIST_UPDATE, on.NEW_RECIPE_LEARNED = readSoon, readSoon, readSoon
-function on.OWNED_AUCTIONS_UPDATED() ns.ReadOwned(); pcall(ns.Hold); ns.TellUndercut(); if ns.Refresh then ns.Refresh() end end
+function on.OWNED_AUCTIONS_UPDATED()
+    ns.ReadOwned(); pcall(ns.Hold); ns.TellUndercut()
+    local left = {}                                          -- what is still up, for the batches you listed
+    for _, o in ipairs(C_AuctionHouse.GetOwnedAuctions() or {}) do
+        local id = plain(o.itemKey and o.itemKey.itemID)
+        if id and o.status ~= (Enum.AuctionStatus and Enum.AuctionStatus.Sold or 1) then left[id] = (left[id] or 0) + num(o.quantity) end
+    end
+    for id, b in pairs(DB.lots) do if b.who == char and not left[id] then left[id] = 0 end end
+    pcall(ns.OwnedNow, left)
+    if ns.Refresh then ns.Refresh() end
+end
+function on.CHAT_MSG_SYSTEM(msg) pcall(ns.SoldMessage, msg) end
 function on.AUCTION_CANCELED(id)
     if cancelling and (num(id) == 0 or num(id) == cancelling.id) then
         for _, t in pairs(ns.ids or {}) do for k = #t, 1, -1 do if t[k][1] == cancelling.id then table.remove(t, k) end end end

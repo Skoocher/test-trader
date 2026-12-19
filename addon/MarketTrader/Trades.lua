@@ -66,7 +66,7 @@ end
 function ns.Expect(x, n)
     n = math.max(0, math.floor(num(n)))
     local d = ns.Item(x.id)
-    local after = x.vendor and x.sell or x.sell * cut() - (d and d.pays or 0) * num(MarketTrader_Data.rules and MarketTrader_Data.rules.fee)
+    local after = x.vendor and x.sell or x.sell * cut() - (x.allow or (d and d.pays or 0) * num(MarketTrader_Data.rules and MarketTrader_Data.rules.fee))
     local cost = n > 0 and ns.CostOf(x.id, n) or 0
     local intime = math.min(n, x.cap or n)
     local extra = n - intime
@@ -106,11 +106,12 @@ function ns.Timed(days, f)
             if ns.DB.ui.fit and first then most = math.min(most, math.floor(gold / 4 / first[1])) end
             local n, cost = 0, 0
             if most > 0 then n, cost = buy(id, c[3], most) end
-            local after = c[5] * cut() - (d and d.pays or 0) * num(MarketTrader_Data.rules and MarketTrader_Data.rules.fee)
+            local allow = c[9] or (d and d.pays or 0) * num(MarketTrader_Data.rules and MarketTrader_Data.rules.fee)     -- deposits likely lost on listings that expire first
+            local after = c[5] * cut() - allow
             local each = n > 0 and after - cost / n or 0
             if each > 0 then
                 all = all + 1
-                local r = { id = id, name = ns.GoodName(id), days = days, limit = c[3], price = cost / n, sell = c[5], units = n, each = each, profit = each * n, hit = c[7], falling = c[8] == 1, cap = cap, key = days .. ":" .. id }
+                local r = { id = id, name = ns.GoodName(id), days = days, limit = c[3], price = cost / n, sell = c[5], units = n, each = each, profit = each * n, hit = c[7], falling = c[8] == 1, cap = cap, key = days .. ":" .. id, allow = allow }
                 local amount, over = ns.Amount(r.key, r)
                 if amount ~= n or ns.DB.amount[r.key] then
                     local e = ns.Expect(r, amount)
@@ -202,9 +203,14 @@ function ns.BankList()
                 if plan.wait then r.state, r.why = 4, plan.why end
                 local later = r.state == 1 and ns.Later(id, plan.base)
                 if later then r.state, r.why = 3, later end
-                local most = math.max(ns.Batch(id), math.floor(num(d.rate) * .1))
+                -- Only the next batch to list: the cautious one, or the size you chose before, less what is in your bags or already up.
+                local lp, lwhy = ns.ListPlan(id, plan.price, n + own[1], ns.PaidEach(id, n + own[1]) or ns.MadeCost(id))
+                local most = ns.DB.batch[id] or lp and lp.batch or 0
                 if plan.most then most = math.min(most, plan.most) end
                 r.suggest = math.max(0, math.min(n, most - own[1] - own[4]))
+                if r.state == 1 and not lp then r.state, r.why, r.suggest = 4, lwhy, 0 end
+                local vc = ns.VendorCheck(id, n, plan.price, lp)
+                if vc.vendor then r.state, r.why, r.suggest = 6, vc.why, 0 elseif vc.safer then r.why = vc.why .. " " .. r.why end
             end
             out[#out + 1] = r
         end

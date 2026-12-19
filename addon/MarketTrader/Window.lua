@@ -1,10 +1,11 @@
 -- The windows themselves: size, transparency, text size, snapping to an edge, and collapsing to a small tab.
 local _, ns = ...
 local SNAP = 30
-local DEFAULT = { text = 100, back = 90, away = 100, lock = false, snap = true, fit = true, mine = true, recipes = "known", combat = false, tips = true, herbs = true, veins = true, beasts = true, icon = true, iconLock = false, chat = true, chime = true, below = false }
+local DEFAULT = { mailDock = true, text = 100, back = 90, away = 100, lock = false, snap = true, fit = true, mine = true, recipes = "known", combat = false, tips = true, herbs = true, veins = true, beasts = true, icon = true, iconLock = false, chat = true, chime = true, below = false, sure = 90, soldChat = true, soldSound = true, soldIcon = true }
 local SHAPE = { main = { w = 640, h = 540, minW = 340, minH = 390, x = 0, label = "MT", title = "Market Trader" },
-                sell = { w = 350, h = 640, minW = 340, minH = 450, x = 300, label = "Sell", title = "Sell panel", dock = "AH" } }
-local ORDER, W, Font, hidden = { "main", "sell" }, {}, {}, false
+                sell = { w = 350, h = 640, minW = 340, minH = 450, x = 300, label = "Sell", title = "Sell panel", dock = "AH" },
+                mail = { w = 360, h = 560, minW = 340, minH = 400, x = 300, label = "Mail", title = "Mail panel", dock = "MAIL" } }
+local ORDER, W, Font, hidden = { "main", "sell", "mail" }, {}, {}, false
 ns.Font, ns.Shape = Font, SHAPE
 
 -- Settings are shared by all characters and saved with the addon's other data.
@@ -64,11 +65,17 @@ local function auctionHouse()
     local f = AuctionHouseFrame
     return ns.atAuctionHouse and f and f:IsShown() and f or nil
 end
+-- The game window a panel sits beside: the auction house for the Sell panel, the mailbox for the Mail panel.
+local function host(kind)
+    if kind == "AH" then return auctionHouse() end
+    if kind == "MAIL" then local f = MailFrame; return ns.atMail and f and f:IsShown() and f or nil end
+end
+local function docked(s) return s.dock == "AH" or s.dock == "MAIL" end
 local function within(v, lo, hi) return math.max(lo, math.min(v, math.max(lo, hi))) end
 
 local function place(w)
     local f, s, d, t = w.frame, set(w), SHAPE[w.key], ns.TextScale()
-    local k, high, wide, ah = s.scale / 100, UIParent:GetHeight(), UIParent:GetWidth(), s.dock == "AH" and auctionHouse()
+    local k, high, wide, ah = s.scale / 100, UIParent:GetHeight(), UIParent:GetWidth(), docked(s) and host(s.dock)
     local minW, minH = d.minW * math.max(1, t), d.minH * math.max(1, t)
     f:SetScale(k)
     f:SetResizeBounds(minW, minH, math.max(minW, wide / k), math.max(minH, high / k))
@@ -80,7 +87,7 @@ local function place(w)
     elseif s.dock == "LEFT" and y then f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 0, y)
     elseif s.dock == "RIGHT" and y then f:SetPoint("TOPRIGHT", UIParent, "BOTTOMRIGHT", 0, y)
     elseif s.x and y then f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", within(s.x, 0, wide - f:GetWidth() * k) / k, y)
-    elseif w.key == "sell" and ns.IsOpen("main") then f:SetPoint("TOPLEFT", W.main.frame, "TOPRIGHT", 4, 0)
+    elseif w.key ~= "main" and ns.IsOpen("main") then f:SetPoint("TOPLEFT", W.main.frame, "TOPRIGHT", 4, 0)
     else f:SetPoint("CENTER", UIParent, "CENTER", d.x / k, 0) end
     -- The grip sits on the free side, so a window on the right grows to the left.
     w.leftGrip = s.dock == "RIGHT" or (ah and s.side == "LEFT") or false
@@ -98,12 +105,13 @@ local function dropped(w)
     local r, b = l + f:GetWidth() * k, t - f:GetHeight() * k
     s.x, s.y, s.dock, s.side, s.tab = l, t, nil, nil, nil
     if ns.DB.ui.snap then
-        local ah = auctionHouse()
+        local kind = SHAPE[w.key].dock
+        local ah = host(kind)
         if ah and ah:GetLeft() then
             local a = ah:GetEffectiveScale() / UIParent:GetEffectiveScale()
             if b < ah:GetTop() * a and t > ah:GetBottom() * a then
-                if math.abs(l - ah:GetRight() * a) < SNAP then s.dock, s.side = "AH", "RIGHT"
-                elseif math.abs(r - ah:GetLeft() * a) < SNAP then s.dock, s.side = "AH", "LEFT" end
+                if math.abs(l - ah:GetRight() * a) < SNAP then s.dock, s.side = kind, "RIGHT"
+                elseif math.abs(r - ah:GetLeft() * a) < SNAP then s.dock, s.side = kind, "LEFT" end
             end
         end
         if not s.dock then s.dock = l < SNAP and "LEFT" or UIParent:GetWidth() - r < SNAP and "RIGHT" or nil end
@@ -116,7 +124,7 @@ local function sized(w)
     local f, s = w.frame, set(w)
     w.sizing = false; f:StopMovingOrSizing()
     s.w, s.h = f:GetWidth(), f:GetHeight()
-    if s.dock ~= "AH" then s.x, s.y = (f:GetLeft() or 0) * s.scale / 100, (f:GetTop() or 0) * s.scale / 100 end
+    if not docked(s) then s.x, s.y = (f:GetLeft() or 0) * s.scale / 100, (f:GetTop() or 0) * s.scale / 100 end
     place(w); w.layout(f); ns.Refresh()
 end
 
@@ -252,17 +260,17 @@ function ns.Tabs()
     local used, t = {}, ns.TextScale()
     for _, key in ipairs(ORDER) do
         local w, s, d = W[key], set(W[key]), SHAPE[key]
-        local want = s.collapsed and not hidden and (key == "main" or ns.atAuctionHouse or w.byHand)
+        local want = s.collapsed and not hidden and (key == "main" or d.dock == "AH" and ns.atAuctionHouse or d.dock == "MAIL" and ns.atMail or w.byHand)
         if want then
             if not Font.title then fonts() end
             if not w.tab then makeTab(w) end
-            local b, n, ah = w.tab, w.count and w.count() or 0, s.dock == "AH" and not s.tab and auctionHouse()
+            local b, n, ah = w.tab, w.count and w.count() or 0, docked(s) and not s.tab and host(s.dock)
             b:SetText(d.label .. (n > 0 and " |cffffd100" .. n .. "|r" or ""))
             b:SetSize(math.floor((n > 0 and 52 or 38) * t), math.floor(8 + 12 * t)); b:ClearAllPoints()
             local side = s.tab and s.tab.side or (s.dock == "LEFT" or s.dock == "RIGHT") and s.dock or (s.x or UIParent:GetWidth()) < UIParent:GetWidth() / 2 and "LEFT" or "RIGHT"
             local y = within(s.tab and s.tab.y or s.y or UIParent:GetHeight() * .7, 60, UIParent:GetHeight())
             if ah then
-                side = s.side == "LEFT" and "AHLEFT" or "AHRIGHT"; y = -40
+                side = s.dock .. (s.side == "LEFT" and "LEFT" or "RIGHT"); y = -40
                 if used[side] then y = used[side] - b:GetHeight() - 4 end
                 b:SetPoint(s.side == "LEFT" and "TOPRIGHT" or "TOPLEFT", ah, s.side == "LEFT" and "TOPLEFT" or "TOPRIGHT", 0, y)
             else
@@ -294,7 +302,7 @@ end
 function ns.Collapse(key)
     local w = W[key]
     if w.frame then w.frame:Hide() end
-    set(w).collapsed = true; w.byHand = not ns.atAuctionHouse
+    set(w).collapsed = true; w.byHand = not host(SHAPE[key].dock)
     ns.Tabs()
 end
 function ns.IsOpen(key) local f = W[key] and W[key].frame; return f and f:IsShown() or false end
@@ -312,8 +320,8 @@ function ns.ApplyUI()
 end
 function ns.ApplyBack() for _, key in ipairs(ORDER) do if W[key].frame then dress(W[key]) end end end
 function ns.ResetUI()
-    local open = { main = ns.IsCollapsed("main"), sell = ns.IsCollapsed("sell") }
-    ns.DB.ui, ns.DB.dock = nil, nil
+    local open = { main = ns.IsCollapsed("main"), sell = ns.IsCollapsed("sell"), mail = ns.IsCollapsed("mail") }
+    ns.DB.ui, ns.DB.dock, ns.DB.cols = nil, nil, nil                   -- column widths go back to their defaults too
     ns.SetupUI()
     for key, was in pairs(open) do ns.DB.ui[key].collapsed = was or nil end
     ns.ApplyUI()

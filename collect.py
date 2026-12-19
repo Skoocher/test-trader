@@ -1,6 +1,6 @@
 """Runs every hour: read the auction house, compare with last time, score the strategies, refresh the dashboard and addon."""
 import copy, json, os, shutil, sys, time, zlib
-from tracker import addon, analysis, catalog, daily, gather, gear, news, movement, seed, strategies, timed, workshop
+from tracker import addon, analysis, catalog, daily, gather, gear, listing, news, movement, seed, strategies, timed, workshop
 from tracker.blizzard import ApiError, Blizzard
 from tracker.store import Store, read, write
 
@@ -54,13 +54,15 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=
     cheap = {i: c for i in used if i in histories for c in [analysis.cheap_times(histories[i], now, cfg["timezone"])] if c}
     supply = {i: e["ts"] for e in sorted((told or {}).get("entries", []), key=lambda e: e["ts"]) if e.get("way") == "more" and now - e["ts"] <= news.ADVICE for i in e["ids"]}
     crafts = analysis.crafting(cat, books, info, cfg)
-    chances = [c for c in strategies.find(cat, info, books, histories, crafts, other, now, cfg) if not (c["strat"] in ("deal", "trend", "timing", "gap") and c["id"] in stop)]
+    chances = [c for c in strategies.find(cat, info, books, histories, crafts, other, now, cfg) if not (c["strat"] in ("deal", "trend", "timing", "gap") and c["id"] in stop)
+               and not (c["strat"] in ("deal", "trend", "timing", "gap", "route") and strategies.net(c["sell"], c["id"], cat, cfg) <= cat.get("sells", {}).get(c["id"], 0))]   # a vendor pays more
     full = {i: h for i, h in full.items() if h}
     score = strategies.score(record, chances, full, now, cat, cfg)
     pasts = timed.ready(histories, now)
     calls = [c for c in timed.find(cat, info, books, pasts, now, cfg) if c["id"] not in stop]
     practice = timed.score(record, calls, full, now, cat, cfg)
     made = [c for c in workshop.find(cat, info, books, pasts, cfg) if c["id"] not in stop]
+    lots = {i: t for i, p in pasts.items() if i in info and (info[i].get("sold24") or 0) >= 5 for t in [listing.table_for(p)] if t}     # batch sizes for the Sell panel
     made_score = timed.score(record, made, full, now, cat, cfg, "crafted")
     first = min((h["h"][0][0] for h in store.items.values() if h["h"]), default=now)
     return dict(updated=now, house=cfg["house_name"], ledger=cfg["ah_ledger_market"], tz=cfg["timezone"], cut=cfg["auction_house_cut_percent"], demo=demo,
@@ -78,11 +80,11 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=
                            fee=cfg["deposit_percent_of_vendor_price"] / 100 * cfg["failed_posts_per_sale"]),
                 pays={i: v for i, v in cat.get("sells", {}).items() if i in info},
                 news=news.measure(told, full, now, {i: d.get("sold24") for i, d in info.items()}), news_read=(told or {}).get("read"), news_error=(told or {}).get("error"),
-                paused={i: [p[1], p[2]] for i, p in stop.items() if i in info}, cheap=cheap, supply=supply)
+                paused={i: [p[1], p[2]] for i, p in stop.items() if i in info}, cheap=cheap, supply=supply, lots=lots)
 
 
 def publish(folder, summary):
-    write(os.path.join(folder, "data", "summary.json"), {k: v for k, v in summary.items() if k not in ("books", "makes", "gather", "plain")})
+    write(os.path.join(folder, "data", "summary.json"), {k: v for k, v in summary.items() if k not in ("books", "makes", "gather", "plain", "lots")})
     shutil.copy(os.path.join(ROOT, "web", "index.html"), os.path.join(folder, "index.html"))
     owner, _, repo = os.environ.get("GITHUB_REPOSITORY", "").partition("/")
     url = "" if not repo else f"https://{owner.lower()}.github.io/" + ("" if repo.lower() == owner.lower() + ".github.io" else repo + "/")

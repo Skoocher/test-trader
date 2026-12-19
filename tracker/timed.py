@@ -76,6 +76,7 @@ def chance(past, price, sell, days, units=None, floor=0):
 
 
 def find(cat, info, books, pasts, now, cfg):
+    from . import listing
     out = []
     for i, past in pasts.items():
         d, levels = info[i], books.get(i)
@@ -92,17 +93,20 @@ def find(cat, info, books, pasts, now, cfg):
                 if levels[0][0] > limit: continue
                 found = chance(past, levels[0][0], sell, days)
                 if not found: continue
-                units = min(found[3], max(1, int(past.day * days * .05)), max(1, int(cfg["max_timed_spend_copper"] // levels[0][0])))
+                lot = listing.after(past, sell, i, cat, cfg)                     # in cautious batches, how many really sell in time
+                if not lot or lot["after"] <= cat.get("sells", {}).get(i, 0): continue    # can't be listed safely, or a vendor pays more
+                units = min(found[3], max(1, int(past.day * days * .05)), max(1, int(cfg["max_timed_spend_copper"] // levels[0][0])), max(1, int(lot["per_day"] * days)))
                 units, cost = up_to(levels, limit, units)
                 if not units or cost > max(cfg["max_timed_spend_copper"], levels[0][0]): continue
                 found = chance(past, levels[0][0], sell, days, units)
                 odds, each = found[0], cost / units
-                gain = after - each
+                if listing.deposit(cat.get("sells", {}).get(i, 0), lot["hours"], cfg) > sell * (1 - cfg["auction_house_cut_percent"] / 100) - each: continue   # an expiry would cost more than a sale makes
+                after = lot["after"]; gain = after - each
                 if odds < LIKELY or gain * units < cfg["min_timed_profit_copper"]: continue
                 worth = odds * gain - (1 - odds) * each * .15            # a miss has cost about 15% on average
                 if worth > 0 and (not best or worth * units > best[0]):
                     best = (worth * units, dict(days=days, id=i, buy=round(limit), cost=max(1, round(each)), sell=sell, units=units, each=round(gain),
-                            profit=round(gain * units), hit=round(100 * found[1] / found[2]), cases=found[2], falling=falling))
+                            profit=round(gain * units), hit=round(100 * found[1] / found[2]), cases=found[2], falling=falling, allow=lot["allow"], hours=lot["hours"], batch=lot["batch"]))
             if best: out.append(best[1])
     return sorted(out, key=lambda x: (x["days"], -x["profit"]))
 

@@ -148,6 +148,31 @@ class LiveLessons(unittest.TestCase):
         from tests import test_addon; lua = addon.data_lua({**test_addon.SUMMARY, "cheap": {14: c}, "supply": {14: now - 86400}})
         self.assertIn("cheap={[14]={1,%d,%d,{" % (c["weeks"], c["whits"]), lua); self.assertIn("supply={[14]=%d}," % (now - 86400), lua)
 
+    def test_batches_and_what_expired_listings_cost(self):
+        from tracker import listing, timed
+        now, cfg = 1797379200, {"deposit_percent_of_vendor_price": 20, "auction_house_cut_percent": 5}
+        def past(burst):
+            rows = []
+            for k in range(28 * 24, -1, -1):
+                t = now - k * H; h = t // H % 24
+                sold = (240 if h == 20 else 0) if burst else 10                 # the same 240 a day: steadily, or all in one evening hour
+                rows.append([t, 1000, 1000, 1000, 500, 5, sold, 0, 0, 0])
+            return timed.Past(rows, now)
+        steady, bursty = past(False), past(True)
+        self.assertEqual(listing.lots(steady, 1000), {2: [5, 5, 5], 8: [20, 20, 20], 24: [60, 60, 60]})     # a quarter of the sales
+        self.assertEqual(listing.lots(bursty, 1000)[2], [0, 0, 0]); self.assertEqual(listing.lots(bursty, 1000)[24], [60, 60, 60])
+        cat = {"sells": {1: 400}}
+        a, b = listing.after(steady, 1000, 1, cat, cfg), listing.after(bursty, 1000, 1, cat, cfg)
+        self.assertEqual((a["hours"], a["batch"], a["allow"]), (2, 5, 4)); self.assertEqual((b["hours"], b["batch"]), (24, 60))     # 2-hour lots sell steadily; bursts need a day
+        self.assertIsNone(listing.after(steady, 1000, 1, cat, cfg, cost=990))                 # losing even a 2-hour deposit (20c) costs more than a sale makes
+        # Half the time someone lists far below you: those hours don't count, and a day's batch often doesn't sell.
+        rows = [[now - k * H, 1000 if (k // 24) % 2 else 500, 1000, 1000, 500, 5, 10 if (k // 24) % 2 else 0, 0, 0, 0] for k in range(28 * 24, -1, -1)]
+        c = listing.after(timed.Past(rows, now), 1000, 1, cat, cfg); self.assertEqual(c["hours"], 2); self.assertGreaterEqual(c["allow"], 0)
+        import random; r = random.Random(7)                                     # uneven sales: a few batches don't sell in time, but the floor allows for more
+        rows = [[now - k * H, 1000, 1000, 1000, 500, 5, r.choice((0, 0, 4, 10, 30)), 0, 0, 0] for k in range(28 * 24, -1, -1)]
+        c = listing.after(timed.Past(rows, now), 1000, 1, cat, cfg); self.assertEqual((c["hours"], c["allow"]), (24, .2 * listing.deposit(400, 24, cfg)))
+        t = listing.table_for(steady); self.assertEqual(len(t), 1); self.assertEqual(t[0][0], 1000); self.assertEqual(t[0][2], [20, 20, 20])
+
     def test_penny_flips_and_wrong_vendor_prices_are_dropped(self):
         base = dict(min=240, low=240, med=300, typical=300, signal="Surplus", sold24=0, change24=0, change72=0, sold_before=None, stock_hours=None)
         cat = dict(items={1: dict(name="Hide", cat="")}, vendor={}, sells={1: 250}, recipes=[])

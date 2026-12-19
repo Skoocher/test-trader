@@ -24,7 +24,7 @@ MARKET = {"Herb", "Ore, bars and stone", "Gems", "Leather and hides", "Cloth", "
 MORE = r"(increased|more often|twice|doubled|\d+% more|now (also )?(drop|contain|be found|sold|grant|give|yield)|can now|chance to (also )?(contain|drop|grant)|added|no longer (bind|require|soulbound)|reduced (the )?(cost|price|cooldown|requirement))"
 LESS = r"(no longer (drop|be found|sold|contain|available)|removed|reduced|decreased|lowered|less often|fewer)"
 SUPPLY = r"(drop|harvest|gather|nodes?|give|grant|yield|loot|contain|chance|vendor|sold|found|recipe|cooldown|craft|reward|bind|soulbound)"
-DEMAND = r"(now requires|now also requires|raids? (are |is )?(now )?(open|available|unlock))"
+DEMAND = r"(now also requires|raids? (are |is )?(now )?(open|available|unlock))"
 STRONG = r"(\d+ ?%|twice|doubled|halved|now (also )?(drop|contain|be found|sold)|no longer (drop|be found|sold|available)|chance to (also )?(contain|drop|grant)|removed)"
 
 
@@ -89,10 +89,19 @@ class Matcher:
 
 
 def classify(text, context=""):
-    """Which way it should push prices: 'more' (more supply), 'less', 'demand' or 'change', and whether it's strong."""
+    """Which way it should push prices: 'more' (more supply), 'less' (less supply), 'demand' (more demand), 'need' (less demand)
+    or 'change', and whether it's strong."""
     low = (context + " " + text).lower()
     if re.match(r"\s*(fixed|corrected|resolved)\b", text.lower()) and not re.search(SUPPLY, text.lower()): return None, False
     way, own = "change", text.lower()
+    # "Now requires 20 Gromsblood (was 30)": fewer needed is less demand, more needed is more. Without the old amount, it's just a change.
+    if re.search(r"\brequires?\b", own) and not re.search(r"now also requires", own):
+        pairs = [(int(a), int(b)) for a, b in re.findall(r"(\d+)\s[^()\d]*?\(\s*(?:was|from)\s+(\d+)\s*\)", own)]
+        if not pairs: return "change", False
+        if all(a < b for a, b in pairs): way = "need"
+        elif all(a > b for a, b in pairs): way = "demand"
+        else: return "change", False
+        return way, any(abs(a / b - 1) >= .2 for a, b in pairs if b)
     more = re.search(MORE, low) and re.search(SUPPLY, low)
     less = re.search(LESS, own) and re.search(SUPPLY, own) and not re.search(r"reduced (the )?(cost|price|cooldown|requirement)", own)
     up = re.search(r"(increased|twice|doubled|\d+ ?% more|more often|chance to (also )?(contain|drop|grant))", own)
@@ -119,6 +128,9 @@ def fetch(url):
 def update(state, now, names, scarce=(), get=fetch, topics=TOPICS):
     """Reads the topics if an hour has passed and adds what is new. Never raises: a failed read keeps what was there."""
     state = dict(state or {}); state.setdefault("entries", []); first = not state.get("read")
+    for e in state["entries"]:                                   # read again with today's rules, so earlier mistakes are put right
+        way, strong = classify(e["text"], e.get("section", ""))
+        if way: e["way"], e["strong"] = way, strong
     if now - state.get("read", 0) < EVERY: return state
     match = Matcher(names); match.cat["scarce"] = set(map(int, scarce))
     known = {e["key"] for e in state["entries"]}

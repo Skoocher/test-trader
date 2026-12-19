@@ -192,20 +192,22 @@ def data_lua(s, ver=""):
         if r: extra = ",{" + ",".join(f"[{p['id']}]={num(p['cost'])}" for p in r["parts"]) + "}" + (f",{r['main']}" if c["strat"] == "disenchant" else ",0") + f",{quote(c.get('prof', 'alchemy'))}" + f",{num((r.get('learn') or {}).get('skill'))},{quote(where(r.get('learn')))}"
         lines.append(f"{{{quote(c['strat'])},{c['id']},{c['buy']},{c['sell']},{c['units']},{c['profit']},{quote(c['why'])},{quote(c['risk'])}{extra}}},")
     lines += ["},", "timed={"]                                 # days, item, most to pay, about what each costs, asking price, how many, sold in time out of 100 past times, falling
-    for c in s.get("timed", []): lines.append(f"{{{c['days']},{c['id']},{c['buy']},{c['cost']},{c['sell']},{c['units']},{c['hit']},{int(c['falling'])}}},")
+    for c in s.get("timed", []): lines.append(f"{{{c['days']},{c['id']},{c['buy']},{c['cost']},{c['sell']},{c['units']},{c['hit']},{int(c['falling'])},{num(round(c.get('allow') or 0))}}},")
     lines += ["},", "practice={" + ",".join(f"[{d}]={{{p['n']},{p['sold']},{p['won']},{num(p['ret'])}}}" for d, p in s.get("practice", {}).items()) + "},",
               "band={" + ",".join(f"[{i['id']}]={{{','.join(f'{v:g}' for v in i['band'])}}}" for i in s["items"] if i.get("band")) + "},"]   # sells well from, to, how many a day, how many a day at the top
     lines += ["crafts={"]                                      # item, made per craft, how many, cost each, asking price, days, profit, sold in time %, why, profession, skill, has a cooldown
-    for c in s.get("workshop", []): lines.append(f"{{{c['id']},{c['makes']},{c['units']},{c['cost']},{c['sell']},{c['days']},{c['profit']},{c['hit']},{quote(c['why'])},{quote(c['prof'])},{num(c['skill'])},{int(c['slow'])}}},")
+    for c in s.get("workshop", []): lines.append(f"{{{c['id']},{c['makes']},{c['units']},{c['cost']},{c['sell']},{c['days']},{c['profit']},{c['hit']},{quote(c['why'])},{quote(c['prof'])},{num(c['skill'])},{int(c['slow'])},{num(round(c.get('allow') or 0))}}},")
     lines += ["},", "made={" + ",".join(f"[{d}]={{{p['n']},{p['sold']},{p['won']},{num(p['ret'])}}}" for d, p in s.get("made_score", {}).items()) + "},",
               "plain={" + ",".join(f"[{i}]=true" for i in s.get("plain", ())) + "},",
               "paused={" + ",".join(f"[{i}]={p[0]}" for i, p in sorted((s.get("paused") or {}).items())) + "},",
               "news={" + ",".join([f"{{{e['ts']},{quote(e['text'][:160])},{quote(e['way'])},{e['n']},{e['change'] if e['change'] is not None else 'false'},{int(e['strong'])}}}"
-                                  for e in (s.get("news") or []) if s["updated"] - e["ts"] < 14 * 86400 and (e["strong"] or e["way"] == "demand")][:8]) + "},",
+                                  for e in (s.get("news") or []) if s["updated"] - e["ts"] < 14 * 86400 and (e["strong"] or e["way"] in ("demand", "need"))][:8]) + "},",
               "hold={" + ",".join(f"[{i['id']}]={{{','.join(map(str, i['hold']))}}}" for i in s["items"] if i.get("hold")) + "},"]             # worth waiting for: price, days, % of past times
     flat7 = lambda t: "{" + ",".join(map(str, t)) + "}" if t else "false"          # usually cheapest: best weekday (Monday 0), weeks, weeks it held, by weekday; best hour, days, days it held, by hour
     lines += ["cheap={" + ",".join(f"[{i}]={{{c.get('wbest', -1)},{c.get('weeks', 0)},{c.get('whits', 0)},{flat7(c.get('week'))},{c.get('hbest', -1)},{c.get('days', 0)},{c.get('hhits', 0)},{flat7(c.get('hour'))}}}" for i, c in sorted((s.get("cheap") or {}).items(), key=lambda x: int(x[0]))) + "},",
               "supply={" + ",".join(f"[{i}]={t}" for i, t in sorted((s.get("supply") or {}).items(), key=lambda x: int(x[0]))) + "},"]
+    three = lambda t: "{" + ",".join(map(str, t)) + "}"                            # batch sizes: price, then for 2, 8 and 24 hours how many sold 19 in 20, 9 in 10 and 4 in 5 times
+    lines += ["lots={" + ",".join(f"[{i}]={{" + ",".join(f"{{{p},{three(a)},{three(b)},{three(c)}}}" for p, a, b, c in t) + "}" for i, t in sorted((s.get("lots") or {}).items(), key=lambda x: int(x[0]))) + "},"]
     lines += ["book={"]                                  # cheapest price levels: price, units, price, units...
     for i, levels in s.get("books", {}).items():
         if levels: lines.append(f"[{i}]={{{','.join(f'{p},{q}' for p, q in levels)}}},")

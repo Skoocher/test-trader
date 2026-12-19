@@ -2,8 +2,8 @@
 local _, ns = ...
 local num = ns.num
 local DEFAULT_BATCH, FAILED_PER_SALE = 100, .6
-local NOW, BANK, WAIT, HOLD, LISTED = 1, 2, 3, 4, 5
-ns.STATE = { "List now", "In your bank", "Wait", "Hold", "Listed" }
+local NOW, BANK, WAIT, HOLD, LISTED, VENDOR = 1, 2, 3, 4, 5, 6
+ns.STATE = { "List now", "In your bank", "Wait", "Hold", "Listed", "Sell to a vendor" }
 
 local function cut() return 1 - (MarketTrader_Data.cut or 5) / 100 end
 
@@ -180,8 +180,10 @@ function ns.SellList()
         local plan = d and d.signal ~= "Vendor" and ns.PlanPrice(id)
         local paid, price = ns.PaidEach(id, qty) or ns.MadeCost(id), plan and plan.price or d and d.min or 0
         if not ((d and d.signal ~= "Vendor" and price > 0) or paid) then return end
-        local r = { id = id, name = d and d.name or names[id] or ("Item " .. id), have = qty, listed = listed, paid = paid, price = price, bank = bank,
-            qty = math.min(qty, math.max(0, ns.Batch(id) - listed)) }
+        -- How many: the cautious batch (or one you chose before), less what is already up.
+        local lp, lwhy = ns.ListPlan(id, price, qty, paid)
+        local r = { id = id, name = d and d.name or names[id] or ("Item " .. id), have = qty, listed = listed, paid = paid, price = price, bank = bank, plan = lp,
+            qty = math.min(qty, math.max(0, (ns.DB.batch[id] or lp and lp.batch or DEFAULT_BATCH) - listed)) }
         r.each = price > 0 and price * cut() - (paid or 0) or 0
         r.state, r.why = ns.Advice(d, plan and plan.base or price)
         if plan and plan.wait then r.state, r.why = HOLD, plan.why
@@ -191,13 +193,18 @@ function ns.SellList()
         if plan and plan.most and not plan.wait then r.qty = math.min(r.qty, math.max(0, plan.most - listed)) end
         if paid and price > 0 and price < ns.BreakEven(paid) then r.state = HOLD; r.why = ("Below what you paid (%s). "):format(ns.Money(paid)) .. (r.why:find("falling") and "Still falling." or "Wait if you can.")
         elseif r.qty == 0 then r.state = LISTED; r.why = ("%d already listed. Holding %d back."):format(listed, qty)
+        elseif r.state == NOW and not lp and price > 0 then r.state = HOLD; r.why = lwhy
         elseif r.state == NOW then
+            if lp then r.why = r.why .. " " .. ("%d for %d hours (deposit %s)."):format(r.qty, lp.hours, ns.Money(ns.DepositEach(id, lp.duration) * r.qty)) end
             if paid and price > 0 then r.why = r.why .. (" Paid %s, about %s profit each."):format(ns.Money(paid), ns.Money(r.each)) end
             if qty > r.qty then r.why = r.why .. (" Keeps %d back."):format(qty - r.qty) end
         end
         local stored = not bank and d and num(C_Item.GetItemCount(id, true, false, true)) - num(C_Item.GetItemCount(id)) or 0
         if stored > 0 then r.why = r.why .. (" %d more in your bank."):format(stored) end
         if mine and plan and plan.base < mine then r.why = ("Undercut: yours %s, others %s. "):format(ns.Money(mine), ns.Money(plan.base)) .. r.why end
+        local vc = price > 0 and ns.VendorCheck(id, qty, price, lp)                   -- would a vendor pay more for the lot?
+        if vc and vc.vendor then r.state, r.why, r.qty = VENDOR, vc.why, qty
+        elseif vc and vc.safer then r.why = vc.why .. " " .. r.why end
         if bank then
             if r.state ~= NOW then return end          -- no need to fetch it yet
             r.state = BANK
@@ -260,17 +267,25 @@ function ns.Reprice()
     if floor and s.price < floor then
         note = ("The price is %s, below your break-even of %s. Set to break-even; it may be better to wait."):format(ns.Money(s.price), ns.Money(floor)); s.price = floor
     end
-    if vendor > 0 and s.price * cut() <= vendor then note = ("A vendor pays %s each, which beats this. Sell it there instead."):format(ns.Money(vendor)) end
     local later = plan and not plan.wait and ns.Later(s.id, plan.base)
     if later then state, why = NOW, nil; note = note .. " " .. later .. " You can also type that price, list it and leave it." end
     local period
-    s.duration, period = ns.Period(d, s.qty)
+    local lp, lwhy = ns.ListPlan(s.id, s.price, s.have, s.paid)                       -- the cautious batch and listing length
+    if lp then
+        s.duration, period = lp.duration, lp.why
+        if s.qty == s.asked and not ns.DB.batch[s.id] then s.qty = math.max(1, math.min(lp.qty, lp.batch - num(s.listed))); s.asked = s.qty end
+    else
+        s.duration, period = ns.Period(d, s.qty)
+        period = (lwhy and lwhy .. " " or "") .. period
+    end
+    local vc = ns.VendorCheck(s.id, s.have, s.price, lp)
+    if vc.vendor then note = vc.why .. " " .. note elseif vc.safer then note = note .. " " .. vc.why end
     if plan and not plan.wait and (state == WAIT or state == HOLD) then note = note .. " " .. ns.STATE[state] .. ": " .. why end
     note = note .. " " .. period
-    if d and d.rate and d.rate > 0 and s.qty > d.rate / 2 and not (plan and plan.most) then note = note .. (" Only about %d sell in a day, so consider fewer."):format(math.max(1, math.floor(d.rate + .5))) end
+    if not lp and d and d.rate and d.rate > 0 and s.qty > d.rate / 2 and not (plan and plan.most) then note = note .. (" Only about %d sell in a day, so consider fewer."):format(math.max(1, math.floor(d.rate + .5))) end
     s.price = math.ceil(s.price / step()) * step()
     s.fresh, s.wake = true, true
-    tell(note, "ready")
+    tell((s.done and s.done .. " Next: " or "") .. note, "ready")
 end
 
 -- Goods still in the bank: choose them, so they come out when you open it.
@@ -337,9 +352,23 @@ function ns.Posted(id)
     own[3] = ns.now()
     own[1] = (own[1] ~= "" and own[1] .. "," or "") .. id .. ":" .. s.qty .. ":" .. s.price
     ns.DB.owned[ns.char] = own
+    pcall(ns.ListedBatch, id, s.name, s.qty, s.price, s.duration)
     local done = ("Listed %d %s at %s."):format(s.qty, s.name, ns.Money(s.price))
     tell(done .. " Click another item to go on.", "idle")
     if ns.Refresh then ns.Refresh() end
+    ns.PrepareNext(done)
+end
+
+-- Lines up the first thing that's ready to list, so the panel is filled in when you arrive and after each post. It never posts.
+function ns.PrepareNext(done)
+    if not ns.atAuctionHouse or (ns.sale and ns.sale.stage ~= "idle") then return end
+    for _, r in ipairs(ns.SellList()) do
+        if r.state == NOW and not r.bank and r.qty > 0 then
+            ns.Prepare(r)
+            if done and ns.sale then ns.sale.done = done end
+            return
+        end
+    end
 end
 
 function ns.PostFailed()

@@ -227,6 +227,45 @@ class Crafting(unittest.TestCase):
         self.x("SlashCmdList.MARKETTRADER('watch')"); self.assertTrue(self.e("P.watch")); self.x("SlashCmdList.MARKETTRADER('shop')"); self.assertFalse(self.e("P.watch"))
         self.assertEqual(self.e("PLAIN(P.watchOne.text)"), "Stop watching"); self.x("P.watchOne.scripts.OnClick()"); self.assertIsNone(self.e("MarketTraderDB.watch[700]")); self.assertEqual(self.e("PLAIN(P.watchOne.text)"), "Watch")
 
+    # Made to sell: only the next batch comes out of the mailbox. Attachments come whole, so it takes the first letter of 20.
+    def test_mailbox_gives_only_the_next_batch(self):
+        self.x("""MarketTraderDB.seller = 'Bankalt'; NS.AddJob(700, 40); MarketTraderDB.queue[1].made, MarketTraderDB.queue[1].left = 40, 0; MarketTraderDB.queue[2] = nil
+            for _ = 1, 2 do table.insert(INBOX.Bankalt, { from = 'Alch', subject = 'Flask', items = { { 700, 20 } } }) end
+            fire('MAIL_SHOW'); fire('MAIL_INBOX_UPDATE'); NS.Hold()""")
+        self.assertIn("collect:8 Flask", self.e("steps()"))                                       # a quarter of what sells in 2 hours: 8
+        self.assertIn("Collected 20.", self.e("go('collect')")); self.assertEqual(self.e("#INBOX.Bankalt"), 1); self.assertEqual(self.n("Bankalt", 700), 20)
+
+    # The Mail panel opens with the mailbox: what to take, what to send (after asking), and what stays in the post.
+    def test_mail_panel(self):
+        self.x("""MailFrame = CreateFrame('Frame', 'MailFrame', UIParent); MailFrame:SetSize(340, 420); MailFrame:SetPoint('TOPLEFT', 20, -100)
+            MarketTraderDB.seller = 'Bankalt'; NS.AddJob(700, 5); give('Bankalt', 0, 701, 30); give('Bankalt', 0, 702, 10)
+            table.insert(INBOX.Bankalt, { from = 'AH', subject = 'Auction won', items = { { 704, 3 } } })
+            NS.Log('B', 14227, 'Silk', 4, 4000, 'timed3', 9000, T + 3 * 86400); table.insert(INBOX.Bankalt, { from = 'AH', subject = 'Auction won', items = { { 14227, 4 } } })
+            MailFrame:Show(); fire('MAIL_SHOW'); fire('MAIL_INBOX_UPDATE'); M = MarketTraderMailFrame
+            function rows() local t = {}; for _, r in ipairs(M.rows) do if r:IsShown() then t[#t + 1] = PLAIN(r.title.text) .. (r.act:IsShown() and ' [' .. PLAIN(r.act.text) .. ']' or '') end end return table.concat(t, ' / ') end""")
+        self.assertTrue(self.e("NS.IsOpen('mail')")); r = self.e("rows()")
+        self.assertIn("Send / To Alch [Send...]", r); self.assertIn("Kept here / 4 Item 14227", r)
+        self.assertIn("Take [Take all of these] / 3 Eel [Take]", r)                                   # good to sell now
+        self.assertEqual("10 Herb, 5 Oil for 5 Flask and 5 Oil.", self.e("(function() for _, x in ipairs(M.rows) do if PLAIN(x.title.text) == 'To Alch' then return PLAIN(x.why.text) end end end)()"))
+        # Sending asks first; Not now sends nothing.
+        self.x("for _, x in ipairs(M.rows) do if PLAIN(x.title.text) == 'To Alch' then x.act.scripts.OnClick() end end"); self.assertTrue(self.e("M.ask:IsShown()"))
+        self.assertEqual(self.e("PLAIN(M.ask.text.text)").split("\n")[0], "Send 10 Herb, 5 Oil to Alch for 5 Flask and 5 Oil?")
+        self.x("M.ask.no.scripts.OnClick()"); self.assertFalse(self.e("M.ask:IsShown()")); self.assertEqual(self.e("#LETTERS"), 0)
+        self.x("for _, x in ipairs(M.rows) do if PLAIN(x.title.text) == 'To Alch' then x.act.scripts.OnClick() end end; M.ask.yes.scripts.OnClick(); pump()")
+        self.assertEqual(self.e("LETTERS[1]"), "Alch:2"); self.assertIn("Sent to Alch: 10 Herb, 5 Oil.", self.e("PLAIN(M.note.text)"))
+        # Take only what's listed; the investment stays in the post.
+        self.x("for _, x in ipairs(M.rows) do if PLAIN(x.title.text) == '3 Eel' then x.act.scripts.OnClick() end end; pump()"); self.assertIn("Collected 3.", self.e("PLAIN(M.note.text)"))
+        self.assertEqual(self.e("#INBOX.Bankalt"), 1)
+        # Settings: who gets what. A nominated crafter is used when they know the recipe.
+        self.x("M.setView.scripts.OnClick()"); self.assertIn("Trading character: Bankalt [Change]", self.e("rows()")); self.assertIn("Alchemy: whoever knows the recipe [Change]", self.e("rows()"))
+        self.x("NS.MailSet().keep = false; M.mailView.scripts.OnClick()"); self.assertIn("4 Item 14227 [Take]", self.e("rows()"))
+        self.x("fire('MAIL_CLOSED')"); self.assertFalse(self.e("NS.IsOpen('mail')"))
+        self.x("MarketTraderDB.ui.mailDock = false; fire('MAIL_SHOW')"); self.assertFalse(self.e("NS.IsOpen('mail')"))
+        # A nominated crafter makes it when they know the recipe; otherwise whoever knows it.
+        self.x("MarketTraderDB.queue = {}; MarketTraderDB.prof.Bankalt = { alchemy = 300 }; MarketTraderDB.known['Bankalt/alchemy'] = 'K|1|Bankalt|alchemy|700'; NS.MailSet().crafter.alchemy = 'Bankalt'")
+        self.assertIn("added for Bankalt", self.e("NS.AddJob(700, 1)"))
+        self.x("MarketTraderDB.queue = {}; MarketTraderDB.known['Bankalt/alchemy'] = 'K|1|Bankalt|alchemy|702'"); self.assertIn("added for Alch", self.e("NS.AddJob(700, 1)"))
+
     def test_rough_prices_after_a_scan(self):
         self.x("MarketTrader_Data.timed = { { 3, 701, 100, 90, 160, 400, 80, 0 } }; MarketTrader_Data.book[701] = { 90, 50, 95, 900 }; MarketTrader_Data.items[701][2] = 90; NS.Open('main'); click('3 days'); local P = MarketTraderFrame.Trades; R = function() local r = P.table.rows[1]; return PLAIN(r.cells[2].text), PLAIN(table.concat(select(2, P.table.tip(r.x)), ' ')) end")
         deal, why = self.e("R()"); self.assertEqual(deal, "94c"); self.assertNotIn("Rough", why)

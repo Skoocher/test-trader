@@ -114,6 +114,8 @@ function M:GetHighlightTexture() return self.htex end
 function M:SetMinMaxValues(a, b) self.min, self.max = a, b end
 function M:SetValue(v) v = math.max(self.min, math.min(self.max, v)); local same = v == self.value; self.value = v; if not same and self.scripts.OnValueChanged then self.scripts.OnValueChanged(self, v) end end
 function M:GetValue() return self.value end
+function M:GetMinMaxValues() return self.min, self.max end
+function M:EnableMouseWheel(on) self.wheel = on end
 function M:SetTexture(f) self.file = f end
 function M:SetRotation() end
 function M:SetParent(p) if self.parent then for i, k in ipairs(self.parent.kids) do if k == self then table.remove(self.parent.kids, i) break end end end self.parent = p; p.kids[#p.kids + 1] = self end

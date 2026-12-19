@@ -14,6 +14,7 @@ def days_text(n): return {1: "a day", 3: "3 days", 7: "a week"}[n]
 
 
 def find(cat, info, books, pasts, cfg):
+    from . import listing
     by_product = defaultdict(list)
     for r in cat["recipes"]: by_product[r["product"]].append(r)
     out = {}
@@ -37,22 +38,25 @@ def find(cat, info, books, pasts, cfg):
             if best and days > best[1] and sell < best[2] * 1.05: continue      # no point waiting longer for the same price
             found = chance(past, price, sell, days, floor=price * .9 if days == 1 else 0)
             if not found: continue
-            units = min(found[3], max(1, int(past.day * days * .05)))
+            lot = listing.after(past, sell, i, cat, cfg)                          # in cautious batches, how many really sell in time
+            if not lot or lot["after"] <= cat.get("sells", {}).get(i, 0): continue    # can't be listed safely, or a vendor pays more
+            units = min(found[3], max(1, int(past.day * days * .05)), max(1, int(lot["per_day"] * days)))
             crafts = 1 if r["transmute"] else max(1, units // r["qty"])
-            after = net(sell, i, cat, cfg)
+            after = lot["after"]
             while crafts:                                        # bigger batches push ingredient prices up, so shrink until it pays
                 each = cost(crafts)
                 if each and after >= each * (1 + cfg["min_craft_margin_percent"] / 100) and each * crafts * r["qty"] <= max(cfg["max_timed_spend_copper"], each * r["qty"]): break
                 crafts = crafts * 2 // 3 if crafts > 1 else 0
             if not crafts: continue
             units = crafts * r["qty"]; odds, hits, cases, _ = chance(past, price, sell, days, units, price * .9 if days == 1 else 0)
+            if listing.deposit(cat.get("sells", {}).get(i, 0), lot["hours"], cfg) > sell * (1 - cfg["auction_house_cut_percent"] / 100) - each: continue   # an expiry would cost more than a sale makes
             profit = (after - each) * units
             if odds < LIKELY or profit < cfg["min_chance_profit_copper"]: continue
             # Waiting has to be clearly better than selling today, so each extra day costs a little.
             worth = (odds * after + (1 - odds) * net(min(price, usual) * .85, i, cat, cfg) - each) * units * {1: 1, 3: .9, 7: .75}[days]
-            if not best or worth > best[0]: best = (worth, days, sell, units, each, profit, round(100 * hits / cases), cases)
+            if not best or worth > best[0]: best = (worth, days, sell, units, each, profit, round(100 * hits / cases), cases, lot)
         if not best or best[0] <= 0: continue
-        _, days, sell, units, each, profit, hit, cases = best
+        _, days, sell, units, each, profit, hit, cases, lot = best
         gap = round((price / usual - 1) * 100)
         now_text = "around its usual price" if abs(gap) < 3 else f"{abs(gap)}% {'above' if gap > 0 else 'under'} its usual price"
         if days == 1: why = f"List it now: it is {now_text}, and it sold within a day {hit}% of the times the price was like this."
@@ -60,6 +64,7 @@ def find(cat, info, books, pasts, cfg):
         if normal and each <= normal * .95: why += f" Ingredients are {round((1 - each / normal) * 100)}% cheaper than usual."
         elif normal and each >= normal * 1.1: why += f" Ingredients are {round((each / normal - 1) * 100)}% dearer than usual."
         row = dict(id=i, prof=r.get("prof", "alchemy"), skill=(r.get("learn") or {}).get("skill") or 0, makes=r["qty"], units=units, cost=max(1, round(each)), sell=sell, days=days,
-                   when="now" if days == 1 else "hold", each=round(profit / units), profit=round(profit), hit=hit, cases=cases, slow=bool(r["transmute"]), why=why)
+                   when="now" if days == 1 else "hold", each=round(profit / units), profit=round(profit), hit=hit, cases=cases, slow=bool(r["transmute"]), why=why,
+                   allow=lot["allow"], hours=lot["hours"], batch=lot["batch"])
         if i not in out or out[i]["profit"] < row["profit"]: out[i] = row
     return sorted(out.values(), key=lambda c: -c["profit"])

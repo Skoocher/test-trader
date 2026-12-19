@@ -36,7 +36,7 @@ function ns.Crafts()
         if want == "all" or want == "learn" and state == "learn" or want ~= "learn" and (state == "known" or state == "unread") then
             local t = ns.Timing(c[1], c[4])
             if c[6] > 1 or t.now then
-                out[#out + 1] = { id = c[1], name = ns.GoodName(c[1]), makes = c[2], units = c[3], cost = c[4], sell = c[6] == 1 and t.price or c[5], days = c[6], profit = c[7], hit = c[8], why = c[9], prof = c[10], skill = c[11], slow = c[12] == 1, state = state, who = who, has = has }
+                out[#out + 1] = { id = c[1], name = ns.GoodName(c[1]), makes = c[2], units = c[3], cost = c[4], sell = c[6] == 1 and t.price or c[5], days = c[6], profit = c[7], hit = c[8], why = c[9], prof = c[10], skill = c[11], slow = c[12] == 1, allow = c[13], state = state, who = who, has = has }
             end
         end
     end
@@ -47,6 +47,8 @@ end
 -- The list itself. A job: { id, name, prof, who, left = crafts to go, per = made each time, parts = { id, n, ... }, made, cost, sub = made for another job }
 
 local function crafter(prof, id, skill)
+    local chosen = ns.NominatedCrafter and ns.NominatedCrafter(prof, id)         -- the one you picked in the Mail panel's settings
+    if chosen then return chosen end
     local line = ns.DB.known[me() .. "/" .. prof]
     if line and ("," .. (line:match("([^|]*)$")) .. ","):find("," .. id .. ",", 1, true) then return me() end
     local state, who = ns.RecipeState(prof, id, skill)
@@ -168,7 +170,12 @@ function ns.Steps(who)
     for _, j in ipairs(queue()) do
         if not j.sub and not ids[j.id] then
             local bags, _, mail = has(who, j.id)
-            if mail > 0 and (j.made > 0) then letters[#letters + 1] = { j.id, mail } end
+            if mail > 0 and (j.made > 0) then                              -- made to sell: only the next batch, and only once it's time to sell
+                local t, pp = ns.Timing(j.id, j.cost), ns.PlanPrice(j.id)
+                local lp = t.now and pp and ns.ListPlan(j.id, pp.price, mail + bags, j.cost)
+                local n = lp and math.max(0, math.min(mail, (ns.DB.batch[j.id] or lp.batch) - bags)) or 0
+                if n > 0 then letters[#letters + 1] = { j.id, n } end
+            end
             local n = math.min(bags, j.made)
             if n > 0 and selling and selling ~= who and everyone[selling] then post[selling] = post[selling] or {}; table.insert(post[selling], { j.id, n }) end
         end
@@ -322,39 +329,44 @@ local function freeSlots() local n = 0; for bag = 0, 4 do local free, family = C
 local function collect(s, say)
     if not ns.atMail then return say("Open a mailbox first.") end
     if collecting then return end
-    local want = {}
-    for _, g in ipairs(s.goods) do want[g[1]] = true end
+    local want, got = {}, {}                                         -- how many of each to take; attachments come whole, so it may be a little more
+    for _, g in ipairs(s.goods) do want[g[1]] = (want[g[1]] or 0) + g[2] end
+    -- n: units still to take, first: the next attachment, all: every unit of these goods in the mailbox
     local function look()
-        local n, first = 0, nil
+        local n, first, all = 0, nil, 0
         for i = 1, num((GetInboxNumItems())) do
             local _, _, _, _, _, cod, _, items = GetInboxHeaderInfo(i)
             if num(items) > 0 and num(cod) == 0 then
                 for a = 1, (ATTACHMENTS_MAX_RECEIVE or 16) do
                     local _, id, _, count = GetInboxItem(i, a)
-                    if id and want[id] then n = n + math.max(1, num(count)); first = first or { i, a } end
+                    if id and want[id] then
+                        all = all + math.max(1, num(count))
+                        if (got[id] or 0) < want[id] then n = n + math.max(1, num(count)); first = first or { i, a, id, math.max(1, num(count)) } end
+                    end
                 end
             end
         end
-        return n, first
+        return n, first, all
     end
-    local start = look()
-    if start == 0 then return say("Not here yet. Letters between characters can take an hour.") end
+    if look() == 0 then return say("Not here yet. Letters between characters can take an hour.") end
     collecting = true
     local function finish(why)
         collecting = nil
-        local left = look()
+        local taken, short = 0, 0
+        for id, n in pairs(want) do taken = taken + (got[id] or 0); short = short + math.max(0, math.min(n - (got[id] or 0), n)) end
+        local left = why ~= "" and look() or 0
         pcall(ns.ScanMailGoods); pcall(ns.Hold); ns.Refresh()
-        say(("Collected %d.%s"):format(start - left, left > 0 and (" %d left: %s."):format(left, why) or ""))
+        say(("Collected %d.%s"):format(taken, left > 0 and (" %d left: %s."):format(left, why) or ""))
     end
     local function step(tries)
         if not ns.atMail then return finish("the mailbox was closed") end
-        local n, at = look()
+        local n, at, all = look()
         if n == 0 then return finish("") end
         if freeSlots() == 0 then return finish("your bags are full") end
         if tries >= 3 then return finish("the game didn't answer") end
         TakeInboxItem(at[1], at[2])
         local function wait(k)
-            if (look()) < n then return step(0) end
+            if select(3, look()) < all then got[at[3]] = (got[at[3]] or 0) + at[4]; return step(0) end
             if k >= 10 then return step(tries + 1) end
             C_Timer.After(.3, function() wait(k + 1) end)
         end
@@ -417,6 +429,7 @@ local function send(s, say)
     mailing = { done = function() end }
     letter()
 end
+function ns.CollectGoods(goods, say) return collect({ goods = goods }, say) end
 function ns.MailSent(ok) if mailing then mailing.done(ok) end end
 -- Goods that have reached the mailbox are counted there from now on.
 function ns.MailArrived(list)
