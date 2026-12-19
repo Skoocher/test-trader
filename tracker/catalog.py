@@ -248,3 +248,28 @@ def load(cfg, cache_path, fetch=fetch_live, now=None):
     cat["gear"], cat["facts"], cat["kinds"] = cache.get("gear", []), cache.get("facts", {}), cache.get("kinds", {})
     cat["source"] = "umbral" if cache.get("recipes") else "bundled"
     return lessons(add_professions(cat, cfg))
+
+
+def unnamed(cat):
+    """Item ids the catalog only knows by number: ingredients and products nobody has listed, so no name came with them."""
+    ids = set(cat["items"]) | {r["product"] for r in cat["recipes"]} | {i for r in cat["recipes"] for i, _ in r["reagents"]}
+    return sorted(i for i in ids if (cat["items"].get(i, {}).get("name") or cat["names"].get(i) or f"Item {i}") == f"Item {i}")
+
+
+def fill_names(cat, cache, lookup, now, most=60, again=7 * 86400):
+    """Gives a name to every item known only by number, from a cache of earlier answers, else by asking (most per run).
+    cache: {"id": [name or "", when asked]}. Ones Blizzard didn't know are asked again after a week. Returns how many were asked."""
+    asked = 0
+    for i in unnamed(cat):
+        hit = cache.get(str(i))
+        if not hit or not hit[0] and now - hit[1] > again:
+            if asked >= most: continue
+            asked += 1
+            try: name = lookup(i)
+            except Exception as e:                          # a blip: try again next run
+                print(f"Couldn't look up the name of item {i}: {e}"); continue
+            hit = cache[str(i)] = [name or "", int(now)]
+        if hit[0]:
+            cat["names"][i] = hit[0]
+            if i in cat["items"]: cat["items"][i]["name"] = hit[0]
+    return asked

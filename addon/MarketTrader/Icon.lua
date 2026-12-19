@@ -49,7 +49,7 @@ end
 
 local icon
 local function tip()
-    GameTooltip:SetOwner(icon, "ANCHOR_CURSOR"); GameTooltip:SetText("Market Trader")
+    GameTooltip:SetOwner(icon, "ANCHOR_CURSOR"); GameTooltip:SetText("Market Trader  |cff888888v" .. ns.Version() .. "|r")
     local D, _, under = MarketTrader_Data, ns.Auctions()
     GameTooltip:AddLine(num(D.ts) == 0 and "No prices loaded yet" or "Prices are " .. ns.PriceAge() .. " old", 1, 1, 1)
     if num(under) > 0 then GameTooltip:AddLine(under == 1 and "1 of your auctions is undercut" or under .. " of your auctions are undercut", 1, .69, .38) end
@@ -57,6 +57,8 @@ local function tip()
     local ready = ns.ReadyNow()
     if #ready > 0 then GameTooltip:AddLine("Cooldowns ready: " .. table.concat(ready, ", "), 1, .82, 0, true) end
     for _, t in ipairs(ns.soldWaiting or {}) do GameTooltip:AddLine(t, .5, .72, 1, true) end
+    local hit = ns.TargetsUnseen()
+    if #hit > 0 then GameTooltip:AddLine("Price target reached: " .. table.concat(hit, ", "), 1, .38, .38, true) end
     GameTooltip:AddLine("Click to open or close. Right-click for the Sell panel." .. (ns.DB.ui.iconLock and "" or " Drag to move."), .6, .6, .6)
     GameTooltip:Show()
 end
@@ -70,10 +72,14 @@ local function make()
     icon.dot = icon:CreateTexture(nil, "OVERLAY"); icon.dot:SetColorTexture(.30, .90, .55, 1); icon.dot:SetSize(9, 9); icon.dot:SetPoint("TOPRIGHT", 2, 2)
     icon.cd = icon:CreateTexture(nil, "OVERLAY"); icon.cd:SetColorTexture(1, .82, 0, 1); icon.cd:SetSize(9, 9); icon.cd:SetPoint("BOTTOMRIGHT", 2, -2)
     icon.sold = icon:CreateTexture(nil, "OVERLAY"); icon.sold:SetColorTexture(.5, .72, 1, 1); icon.sold:SetSize(9, 9); icon.sold:SetPoint("BOTTOMLEFT", -2, -2)
+    icon.target = icon:CreateTexture(nil, "OVERLAY"); icon.target:SetColorTexture(1, .25, .25, 1); icon.target:SetSize(9, 9); icon.target:SetPoint("TOPLEFT", -2, 2)
     icon:RegisterForClicks("LeftButtonUp", "RightButtonUp"); icon:RegisterForDrag("LeftButton")
     icon:SetScript("OnClick", function(_, button)
         GameTooltip:Hide()
         ns.soldWaiting = {}; icon.sold:Hide()                                  -- seen: the batch-sold mark goes
+        local hit = #ns.TargetsUnseen() > 0
+        if hit then ns.TargetsSeen() end                                   -- and the price-target mark, which opens the targets
+        if hit and button ~= "RightButton" then ns.OpenTargets(); return end
         if button ~= "RightButton" then MarketTrader_Toggle() elseif ns.IsOpen("sell") then ns.Close("sell") else ns.OpenSide() end
     end)
     icon:SetScript("OnEnter", tip); icon:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -92,7 +98,7 @@ function ns.PlaceIcon()
     if type(s) == "table" and tonumber(s.x) and tonumber(s.y) then icon:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", s.x, s.y)
     elseif Minimap then icon:SetPoint("TOPRIGHT", Minimap, "BOTTOMLEFT", 8, 8)
     else icon:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -220, -20) end
-    icon:SetShown(ns.DB.ui.icon and true or false); icon.dot:SetShown(ns.NewPrices()); icon.cd:SetShown(#ns.ReadyNow() > 0); icon.sold:SetShown(#(ns.soldWaiting or {}) > 0)
+    icon:SetShown(ns.DB.ui.icon and true or false); icon.dot:SetShown(ns.NewPrices()); icon.cd:SetShown(#ns.ReadyNow() > 0); icon.sold:SetShown(#(ns.soldWaiting or {}) > 0); icon.target:SetShown(#ns.TargetsUnseen() > 0)
 end
 
 -- Checks the time now and then, so the marker and the button appear by themselves.
@@ -104,5 +110,5 @@ clock:SetScript("OnUpdate", function(_, t)
     passed = 0
     local new = ns.NewPrices()
     if new ~= last then last = new; icon.dot:SetShown(new); ns.FreshButtons() end
-    icon.cd:SetShown(#ns.ReadyNow() > 0); icon.sold:SetShown(#(ns.soldWaiting or {}) > 0)
+    icon.cd:SetShown(#ns.ReadyNow() > 0); icon.sold:SetShown(#(ns.soldWaiting or {}) > 0); icon.target:SetShown(#ns.TargetsUnseen() > 0)
 end)

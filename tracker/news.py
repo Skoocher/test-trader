@@ -183,3 +183,30 @@ def measure(state, rows, now, sold):
         out.append(dict(ts=e["ts"], date=e["date"], section=e["section"], text=e["text"], way=e["way"], strong=e["strong"], url=e["url"], key=e["key"],
                         n=len(e["ids"]), moves=moves[:12], change=round(statistics.median(changes) * 100) if changes else None))
     return out[:60]
+
+
+OPENS = re.compile(r"\b(open|opens|unlock|unlocks|available|release|releases|launch|launches)\b", re.I)
+RAID = re.compile(r"\b(raids?|Blackwing Lair|Molten Core|Zul'Gurub|Ahn'Qiraj|Naxxramas|Onyxia's Lair|Hyjal Summit|Barrow Deeps|[A-Z][\w']+ (?:Lair|Summit|Deeps|Keep|Spire|Sanctum|Core|Temple))\b")
+ON = re.compile(rf"\b({MONTHS})\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s*(20\d\d))?\b", re.I)
+
+
+def events(state, now, extra=(), hour=4):
+    """Raid openings ahead (and in the last two days), for the addon's "sell before the rush": [[time, name]].
+    From Blizzard's posts that name a raid, say it opens, and give a date; plus any you list in config.json (raid_openings: [["2027-01-13", "Blackwing Lair"]])."""
+    out = {}
+    def add(day, name):
+        try: ts = int(datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()) + hour * 3600
+        except ValueError: return
+        if -2 * 86400 <= ts - now <= 30 * 86400: out[ts] = name
+    for e in (state or {}).get("entries", []):
+        text = e.get("text") or ""
+        r, d = RAID.search(text), ON.search(text)
+        if not (r and d and OPENS.search(text)): continue
+        year = int(d[3]) if d[3] else datetime.fromtimestamp(e["ts"], timezone.utc).year
+        try: day = datetime.strptime(f"{d[1]} {d[2]} {year}", "%B %d %Y")
+        except ValueError: continue
+        if not d[3] and day.timestamp() < e["ts"] - 86400: day = day.replace(year=year + 1)         # "January 13" written in December
+        name = r[1] if r[1].lower() not in ("raid", "raids") else "a raid opening"
+        add(day.strftime("%Y-%m-%d"), name)
+    for day, name in extra: add(day, name)
+    return [[t, n] for t, n in sorted(out.items())]

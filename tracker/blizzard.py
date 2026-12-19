@@ -53,8 +53,8 @@ class Blizzard:
             raise
         self.token = token["access_token"]
 
-    def get(self, path, allow_404=False, since=0):
-        q = urllib.parse.urlencode({"namespace": f"dynamic-forever-{self.region}", "locale": "en_GB"})
+    def get(self, path, allow_404=False, since=0, kind="dynamic"):
+        q = urllib.parse.urlencode({"namespace": f"{kind}-forever-{self.region}", "locale": "en_GB"})
         try:
             return request(f"https://{self.region}.api.blizzard.com{path}?{q}",
                            headers={"Authorization": "Bearer " + self.token, **({"If-Modified-Since": email.utils.formatdate(since, usegmt=True)} if since else {})})
@@ -62,6 +62,13 @@ class Blizzard:
             if e.status == 404 and allow_404:
                 return None, {}
             raise
+
+    def item_name(self, item_id):
+        """An item's name from the game data, or None if Blizzard doesn't know it."""
+        data, _ = self.get(f"/data/wow/item/{int(item_id)}", allow_404=True, kind="static")
+        name = (data or {}).get("name")
+        if isinstance(name, dict): name = name.get("en_GB") or name.get("en_US")
+        return name or None
 
     def snapshot(self, ruleset, house, since=0):
         """Returns (time, [raw auctions]), or (since, None) if there is nothing newer than that. Any failure other than 'not there' raises, so that a

@@ -708,3 +708,40 @@ class Workshop(unittest.TestCase):
 
 
 if __name__ == "__main__": unittest.main()
+
+
+class Release118(unittest.TestCase):
+    def test_items_known_only_by_number_get_their_names(self):
+        cat = dict(items={1: dict(name="Item 1", cat="Material"), 2: dict(name="Herb", cat="Herb")}, names={2: "Herb"},
+                   recipes=[dict(product=3, qty=1, reagents=[[1, 2], [2, 1]])])
+        asked, cache = [], {}
+        def lookup(i):
+            asked.append(i)
+            if i == 3: raise blizzard.ApiError(0, "blip")
+            return {1: "Small Obsidian Shard"}.get(i)
+        self.assertEqual(sorted(catalog.unnamed(cat)), [1, 3])
+        catalog.fill_names(cat, cache, lookup, now=1000)
+        self.assertEqual(cat["items"][1]["name"], "Small Obsidian Shard"); self.assertEqual(cat["names"][1], "Small Obsidian Shard")
+        self.assertNotIn("3", cache)                                              # a blip is asked again next time
+        asked.clear(); catalog.fill_names(cat, cache, lookup, now=2000); self.assertEqual(asked, [3])     # the cache answers for 1
+        cache["3"] = ["", 2000]; asked.clear(); catalog.fill_names(cat, cache, lookup, now=3000); self.assertEqual(asked, [])     # unknown: asked again after a week
+        catalog.fill_names(cat, cache, lambda i: "Thing", now=2000 + 8 * 86400); self.assertEqual(cat["names"][3], "Thing")
+        cat2 = dict(items={i: dict(name=f"Item {i}") for i in range(100)}, names={}, recipes=[])
+        self.assertEqual(catalog.fill_names(cat2, {}, lambda i: "x", now=1, most=10), 10)
+
+    def test_raid_openings_from_the_news(self):
+        from tracker import news
+        now = 1797379200                                                          # Sat 19 Dec 2026
+        state = {"entries": [{"ts": now - 86400, "text": "Blackwing Lair opens on January 13 for all realms."},
+                             {"ts": now - 86400, "text": "Molten Core loot tables were updated."},
+                             {"ts": now - 86400, "text": "The raid is now available on December 20, 2026."}]}
+        ev = news.events(state, now, [["2026-12-23", "Zul'Gurub"]])
+        self.assertEqual([n for _, n in ev], ["a raid opening", "Zul'Gurub", "Blackwing Lair"])
+        self.assertEqual(time.strftime("%Y-%m-%d %H", time.gmtime(ev[-1][0])), "2027-01-13 04")
+
+    def test_addon_gets_the_reset_and_openings_and_the_updater_keeps_the_trades_file(self):
+        from tests.test_addon import SUMMARY
+        lua = addon.data_lua({**SUMMARY, "reset": [2, 4], "events": [[1797500000, "Blackwing Lair"]]})
+        self.assertIn("reset={2,4},", lua); self.assertIn('events={{1797500000,"Blackwing Lair"}},', lua)
+        self.assertIn('xcopy /d /y /q "%%A\\SavedVariables\\MarketTrader.lua" "%DOCS%\\"', addon.BAT)
+        self.assertIn("Documents\\Market Trader", addon.BAT)

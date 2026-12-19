@@ -65,7 +65,7 @@ end
 -- What is for sale, cheapest first: { { price, units }, ... } without your own listings, and whether it is only a rough idea.
 -- Best is a live answer from the last quarter of an hour, then the hourly file. After a scan only the cheapest price is known.
 local live, books = {}, {}
-function ns.Live(id, levels) live[id] = { at = ns.now(), levels = levels } end
+function ns.Live(id, levels) live[id] = { at = ns.now(), levels = levels }; if ns.Target and ns.Target(id) then pcall(ns.CheckTargets) end end
 function ns.IsLive(id) return live[id] and ns.now() - live[id].at < 900 or false end
 local function mine(id)
     local t = {}
@@ -208,6 +208,7 @@ local function status(text) ns.scanText = text; if ns.ScanButtons then ns.ScanBu
 local function stop(why)
     job = nil; status(nil)
     if why then ns.Say(why) end
+    pcall(ns.CheckTargets)
 end
 function ns.Scanning() return job ~= nil end
 

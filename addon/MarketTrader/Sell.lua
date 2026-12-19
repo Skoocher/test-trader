@@ -2,8 +2,8 @@
 local _, ns = ...
 local num = ns.num
 local DEFAULT_BATCH, FAILED_PER_SALE = 100, .6
-local NOW, BANK, WAIT, HOLD, LISTED, VENDOR = 1, 2, 3, 4, 5, 6
-ns.STATE = { "List now", "In your bank", "Wait", "Hold", "Listed", "Sell to a vendor" }
+local NOW, BANK, WAIT, HOLD, LISTED, VENDOR, AWAY = 1, 2, 3, 4, 5, 6, 7
+ns.STATE = { "List now", "In your bank", "Wait", "Hold", "Listed", "Sell to a vendor", "Elsewhere" }
 
 local function cut() return 1 - (MarketTrader_Data.cut or 5) / 100 end
 
@@ -170,8 +170,8 @@ function ns.Period(d, qty)
     return 3, "24 hours: this many take " .. about .. " to sell."
 end
 
--- Everything you could list, with the things to list now at the top.
-function ns.SellList()
+-- Everything you could list, with the things to list now at the top. all: add goods held elsewhere (see AwayList).
+function ns.SellList(all)
     local have, names, out = {}, {}, {}
     eachSlot(function(c) have[c.itemID] = (have[c.itemID] or 0) + num(c.stackCount); names[c.itemID] = c.itemName end)
     local function row(id, qty, bank)
@@ -190,6 +190,11 @@ function ns.SellList()
         elseif plan and plan.skip > 0 then r.why = r.why .. (" Skips %d cheaper."):format(plan.skip) end
         local later = r.state == NOW and ns.Later(id, plan and plan.base or price)
         if later then r.state, r.why = WAIT, later end
+        -- Raid nights: consumables go up a day or two before, and are held for the day after.
+        local rush, rwhy = ns.Rush(id)
+        if rush == "before" and r.state == WAIT and not later then r.state, r.why = NOW, rwhy
+        elseif rush == "before" and r.state == NOW then r.why = rwhy .. " " .. r.why
+        elseif rush == "after" and r.state == NOW and not (d and d.usual > 0 and price >= d.usual * 1.1) then r.state, r.why = WAIT, rwhy end
         if plan and plan.most and not plan.wait then r.qty = math.min(r.qty, math.max(0, plan.most - listed)) end
         if paid and price > 0 and price < ns.BreakEven(paid) then r.state = HOLD; r.why = ("Below what you paid (%s). "):format(ns.Money(paid)) .. (r.why:find("falling") and "Still falling." or "Wait if you can.")
         elseif r.qty == 0 then r.state = LISTED; r.why = ("%d already listed. Holding %d back."):format(listed, qty)
@@ -216,12 +221,59 @@ function ns.SellList()
         local stored = num(C_Item.GetItemCount(id, true, false, true)) - num(C_Item.GetItemCount(id))
         if stored > 0 and not have[id] then row(id, stored, true) end
     end
+    if all then for _, r in ipairs(ns.AwayList()) do out[#out + 1] = r end end
+    -- This character's goods first (by state, then profit), then this character's mailbox, then the other characters' goods, most profitable first.
+    local function group(r) return not r.who and 1 or r.who == ns.char and 2 or 3 end
     table.sort(out, function(a, b)
+        if group(a) ~= group(b) then return group(a) < group(b) end
         if a.state ~= b.state then return a.state < b.state end
         local x, y = a.each * a.qty, b.each * b.qty
         if x ~= y then return x > y end
-        return a.id < b.id
+        if a.id ~= b.id then return a.id < b.id end
+        return (a.who or "") < (b.who or "")
     end)
+    return out
+end
+
+-- Goods that are good to sell now but sit somewhere you can't post from: this character's mailbox, and every other
+-- character's bags, bank and mailbox as they were when last seen. Only advice: posting is from this character's bags.
+local PLACE = { "bags", "bank", "mailbox" }
+local function seenAt(who) local line = ns.DB.hold[who]; return line and tonumber(line:match("^H|(%d+)|")) or nil end
+function ns.AwayList()
+    local out, trader = {}, ns.Trader and ns.Trader()
+    local to = trader and trader ~= "" and trader or ns.char
+    for id, x in pairs(ns.AllStock()) do
+        local d = ns.Item(id)
+        if d and d.signal ~= "Vendor" then
+            for who, w in pairs(x.who) do
+                if who ~= "Shared bank" then
+                    for k = who == ns.char and 3 or 1, 3 do
+                        local qty = w[k]
+                        if qty > 0 then
+                            local plan = ns.PlanPrice(id)
+                            local price = plan and plan.price or d.min
+                            local paid = ns.PaidEach(id, qty) or ns.MadeCost(id)
+                            local state, why = ns.Advice(d, plan and plan.base or price)
+                            local lp = price > 0 and ns.ListPlan(id, price, qty, paid)
+                            local vc = lp and ns.VendorCheck(id, qty, price, lp)
+                            if price > 0 and state == NOW and not (plan and plan.wait) and not ns.Later(id, plan and plan.base or price) and not (paid and price < ns.BreakEven(paid)) and lp and not (vc and vc.vendor) then
+                                local at = seenAt(who)
+                                local r = { id = id, name = d.name, have = qty, listed = 0, paid = paid, price = price, qty = math.min(qty, lp.batch), plan = lp, state = AWAY, who = who, where = PLACE[k], at = at }
+                                r.each = price * cut() - (paid or 0)
+                                local go
+                                if who == ns.char then go = "In your mailbox: take it out, then list it."
+                                elseif k == 1 then go = to ~= who and ("Log on to %s and send it to %s."):format(who, to) or ("Log on to %s and list it."):format(who)
+                                elseif k == 2 then go = ("Log on to %s, take it out of the bank%s."):format(who, to ~= who and " and send it to " .. to or " and list it")
+                                else go = ("Log on to %s and take it from the mailbox%s."):format(who, to ~= who and ", then send it to " .. to or ", then list it") end
+                                r.why = go .. " " .. why .. (at and who ~= ns.char and (" As of %s ago."):format(ns.Ago(ns.now() - at)) or "")
+                                out[#out + 1] = r
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
     return out
 end
 
@@ -297,6 +349,7 @@ function ns.Fetch(row)
 end
 
 function ns.Prepare(row)
+    if row.state == AWAY then ns.sale = { note = row.name .. " x" .. row.have .. ": " .. row.why, stage = "idle" }; return tell(ns.sale.note) end
     if row.bank then return ns.Fetch(row) end
     if not ns.atAuctionHouse then ns.sale = { note = "Open the auction house first.", stage = "idle" }; return tell(ns.sale.note) end
     if not ns.Location(row.id) then ns.sale = { note = row.name .. " isn't a stacking good. List it on the game's own Sell tab" .. (row.price > 0 and " at about " .. ns.Money(math.max(row.price, row.paid and ns.BreakEven(row.paid) or 0)) or "") .. ".", stage = "idle" }; return tell(ns.sale.note) end

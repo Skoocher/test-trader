@@ -21,7 +21,8 @@ DEFAULTS = dict(max_other_goods=500, deal_discount_percent=15, min_trade_margin_
                 failed_posts_per_sale=.6, compare_with_house_id=116, compare_with_house_name="Blackwater",
                 always_follow=["Ironweb Spider Silk"], ah_ledger_market="forever.pvp.horde.eu", follow_all_materials=True, starter_history=True, min_chance_profit_copper=5000, crafting="all",
                 min_timed_profit_copper=3000, min_timed_margin_percent=5, max_timed_spend_copper=500000,
-                blizzard_news=True, cheap_item_copper=2000, min_sales_per_day_cheap=100, min_sales_per_day=10)
+                blizzard_news=True, cheap_item_copper=2000, min_sales_per_day_cheap=100, min_sales_per_day=10,
+                weekly_reset=[2, 4], raid_openings=[])                        # weekly reset: weekday (Monday 0) and hour in UTC, Wednesday 04:00 in Europe
 
 
 def config():
@@ -80,7 +81,8 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=
                            fee=cfg["deposit_percent_of_vendor_price"] / 100 * cfg["failed_posts_per_sale"]),
                 pays={i: v for i, v in cat.get("sells", {}).items() if i in info},
                 news=news.measure(told, full, now, {i: d.get("sold24") for i, d in info.items()}), news_read=(told or {}).get("read"), news_error=(told or {}).get("error"),
-                paused={i: [p[1], p[2]] for i, p in stop.items() if i in info}, cheap=cheap, supply=supply, lots=lots)
+                paused={i: [p[1], p[2]] for i, p in stop.items() if i in info}, cheap=cheap, supply=supply, lots=lots,
+                reset=list(cfg["weekly_reset"]), events=news.events(told, now, cfg["raid_openings"]))
 
 
 def publish(folder, summary):
@@ -142,6 +144,8 @@ def main(folder="site"):
     if not fresh and not (changed and raw and store.state["ts"]):
         print("No new snapshot from Blizzard yet."); return False
     cat = catalog.widen(catalog.load(cfg, os.path.join(data, "catalog.json")), raw, store.state.get("known", []), cfg)
+    named = read(os.path.join(data, "item_names.json"), {})                 # names for items nobody lists, so every craft and ingredient has one
+    if catalog.fill_names(cat, named, api.item_name, time.time()): write(os.path.join(data, "item_names.json"), named)
     cur = movement.parse(raw, cat["items"])
     if not cur: sys.exit("None of the tracked items were found in the auction house data; nothing saved.")
     other = None

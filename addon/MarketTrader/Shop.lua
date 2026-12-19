@@ -14,12 +14,37 @@ local function recipes(product)
     return makes[product] or {}
 end
 ns.Recipes = recipes
-function ns.GoodName(id) return MarketTrader_Data.names and MarketTrader_Data.names[id] or ns.NameOf(id) end
+-- The price file may only know an item by number ("Item 234003"); then the game's own name is used once it has it.
+function ns.GoodName(id)
+    local n = MarketTrader_Data.names and MarketTrader_Data.names[id]
+    if n and not n:find("^Item %d+$") then return n end
+    local d = ns.Item(id)
+    if d and not d.name:find("^Item %d+$") then return d.name end
+    local seen = ns.DB.names[id] or ns.Plain(C_Item.GetItemInfo(id))
+    if seen and seen ~= "" then ns.DB.names[id] = ns.clean(seen); return ns.DB.names[id] end
+    return n or ns.NameOf(id)
+end
+
+-- What it takes to have one go of any recipe made, whoever can make it: ingredients bought (none of yours used),
+-- the auction house price of the result, and the ingredients with no price at all.
+function ns.MatsCost(product)
+    local plan = ns.ShopPlan(product, 1, true)
+    if not plan then return end
+    local missing = {}
+    for _, r in ipairs(plan.rows) do if r.how == "none" then missing[#missing + 1] = r.need .. " " .. r.name end end
+    local d = ns.Item(product)
+    return { cost = plan.total, makes = plan.makes, each = plan.makes > 0 and plan.total / plan.makes or 0, missing = missing, sell = d and d.min or 0, listed = d ~= nil and d.min > 0 }
+end
 
 -- The price a vendor really charged you, or the one that comes with the addon.
+-- A price seen at a vendor already has your Bartering discount in it; the list price gets it here.
 function ns.VendorPrice(id)
     local seen = ns.DB.vendor[id]
-    return seen or MarketTrader_Data.vendor and MarketTrader_Data.vendor[id] or nil, seen ~= nil
+    if seen then return seen, true end
+    local listed = MarketTrader_Data.vendor and MarketTrader_Data.vendor[id]
+    if not listed then return nil, false end
+    local off = ns.BarterCut and ns.BarterCut() or 0
+    return off > 0 and math.ceil(listed * (1 - off)) or listed, false
 end
 
 -- What n more units cost on the auction house, after the ones this list already takes. Works up from the cheapest.
@@ -76,7 +101,7 @@ local function plan(id, need, pool, full, depth, path)
             local state = ns.RecipeState(way[3], id, way[4])
             if way[5] == 0 and (state == "known" or state == "unread") then
                 local try, total, parts, ok = { have = copy(pool.have), used = copy(pool.used) }, 0, {}, true
-                local times = math.ceil(r.buy / way[2])
+                local times = math.ceil(r.buy / ns.PerCraft(way))
                 path[id] = true
                 for k = 1, #way[6], 2 do
                     local p = plan(way[6][k], way[6][k + 1] * times, try, full, depth + 1, path)
@@ -102,8 +127,9 @@ end
 function ns.ShopPlan(product, amount, full)
     local best
     for _, way in ipairs(recipes(product)) do
-        local times = math.max(1, math.ceil(amount / way[2]))
-        local pool, out = { have = {}, used = {} }, { total = 0, vendor = 0, auction = 0, short = 0, makes = times * way[2], prof = way[3], skill = way[4], way = way }
+        local per = ns.PerCraft(way)                                  -- cooking plans in the cautious Master Chef share
+        local times = math.max(1, math.ceil(amount / per - 1e-9))
+        local pool, out = { have = {}, used = {} }, { total = 0, vendor = 0, auction = 0, short = 0, makes = math.floor(times * per + 1e-9), prof = way[3], skill = way[4], way = way, per = per, chef = per > way[2] and per / way[2] - 1 or nil }
         local seen, rows = {}, {}
         local function put(p, whose)
             local key = p.id .. p.how
@@ -148,7 +174,9 @@ function ns.ShopFind(search)
             end
         end
     end
+    local fav = ns.DB.fav or {}
     table.sort(out, function(a, b)
+        if (fav[a.id] or false) ~= (fav[b.id] or false) then return fav[a.id] or false end
         if RANK[a.state] ~= RANK[b.state] then return RANK[a.state] < RANK[b.state] end
         if (a.pays or NONE) ~= (b.pays or NONE) then return (a.pays or NONE) < (b.pays or NONE) end
         if a.name ~= b.name then return a.name < b.name end

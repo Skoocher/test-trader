@@ -207,9 +207,13 @@ local function onTip(tip, data)
     local owner = tip.GetOwner and tip:GetOwner()
     if kind ~= T.Object and kind ~= T.MinimapMouseover and not (kind == nil and owner == UIParent) then return end
     local found = names(data)
+    local seen = {}                                               -- for /mkt tip: what the tooltip said, and what came of it
+    for _, l in ipairs(data.lines or {}) do seen[#seen + 1] = tostring(ns.Plain(l.leftText) or "") end
+    ns.lastTip = { at = ns.now(), kind = kind == T.Object and "in the world" or kind == T.MinimapMouseover and "on the minimap" or "other", lines = seen, found = found }
     if #found == 1 then
         if kind == T.Object then hovered = found[1] end
         local lines = ns.GatherLines(found[1])
+        ns.lastTip.worth = lines and lines[1] and lines[1][2] or nil
         if lines then show(tip, lines) end
     elseif #found > 1 then                                       -- several dots at once on the minimap
         tip:AddLine("Market Trader", .56, .82, .68)
@@ -236,13 +240,38 @@ local function minimapTip(tip)
     if tip:NumLines() > n then tip:Show() end                       -- makes the tooltip big enough for the new lines
 end
 ns.MinimapTip = minimapTip
+-- /mkt tip: what the last herb or vein tooltip said and what the addon made of it, to find out why one shows nothing.
+function ns.TipReport()
+    local t, x = {}, ns.lastTip
+    if not x then t[1] = "no herb or vein tooltip seen yet. Hover over one, then type /mkt tip again."
+    else
+        t[1] = ("last tooltip, %s ago, %s: \"%s\"."):format(ns.Ago(ns.now() - x.at), x.kind, table.concat(x.lines, " / "):gsub("|", "||"))
+        if #x.found == 0 then
+            local near = {}
+            for _, line in ipairs(x.lines) do
+                for part in line:gmatch("[^\n]+") do
+                    local p = part:gsub("|T.-|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s+", ""):gsub("%s+$", "")
+                    for name in pairs(G() and G().nodes or {}) do if p ~= "" and (name:lower():find(p:lower(), 1, true) or p:lower():find(name:lower(), 1, true)) then near[#near + 1] = name end end
+                end
+            end
+            t[2] = #near > 0 and ("no exact match. Close: %s."):format(table.concat(near, ", ")) or "no herb or vein of that name in the price file."
+            if not ns.DB.ui.herbs or not ns.DB.ui.veins then t[#t + 1] = "Check Settings: herb or vein tooltips may be turned off." end
+        else t[2] = ("matched %s. Worth: %s."):format(table.concat(x.found, ", "), x.worth or "no price, so nothing was added") end
+    end
+    if ns.tipError then t[#t + 1] = ("the last tooltip error, %s ago: %s"):format(ns.Ago(ns.now() - ns.tipError[1]), ns.tipError[2]) end
+    return t
+end
 function ns.WatchTooltips()
-    if TooltipDataProcessor then TooltipDataProcessor.AddTooltipPostCall(TooltipDataProcessor.AllTypes or "ALL", function(tip, data) if tip == GameTooltip and data and ns.Plain(data.type) == Enum.TooltipDataType.MinimapMouseover then return end pcall(onTip, tip, data) end) end
+    if TooltipDataProcessor then TooltipDataProcessor.AddTooltipPostCall(TooltipDataProcessor.AllTypes or "ALL", function(tip, data)
+        if tip == GameTooltip and data and ns.Plain(data.type) == Enum.TooltipDataType.MinimapMouseover then return end
+        local ok, err = pcall(onTip, tip, data); if not ok then ns.tipError = { ns.now(), tostring(err) } end
+    end) end
     if GameTooltip then
         local wait = 0
-        hooksecurefunc(GameTooltip, "SetText", function(tip) pcall(minimapTip, tip) end)
-        GameTooltip:HookScript("OnShow", function(tip) pcall(minimapTip, tip) end)
-        GameTooltip:HookScript("OnUpdate", function(tip, e) wait = wait - (e or 0); if wait <= 0 then wait = .2; pcall(minimapTip, tip) end end)
+        local function try(tip) local ok, err = pcall(minimapTip, tip); if not ok then ns.tipError = { ns.now(), tostring(err) } end end
+        hooksecurefunc(GameTooltip, "SetText", try)
+        GameTooltip:HookScript("OnShow", try)
+        GameTooltip:HookScript("OnUpdate", function(tip, e) wait = wait - (e or 0); if wait <= 0 then wait = .2; try(tip) end end)
     end
 end
 

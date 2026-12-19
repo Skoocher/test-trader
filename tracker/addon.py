@@ -40,6 +40,10 @@ set "AUTO=%~3"
 set "NEW=%TEMP%\MarketTraderNew%AUTO%"
 set "SYS=%SystemRoot%\System32"
 if not exist "%HERE%\MarketTrader.toc" goto lost
+rem Keeps a copy of your trades where the dashboard can find it: Documents\Market Trader\MarketTrader.lua. Only newer copies, and nothing is uploaded.
+set "DOCS=%USERPROFILE%\Documents\Market Trader"
+if not exist "%DOCS%" mkdir "%DOCS%" >nul 2>&1
+for /d %%A in ("%HERE%\..\..\..\WTF\Account\*") do if exist "%%A\SavedVariables\MarketTrader.lua" xcopy /d /y /q "%%A\SavedVariables\MarketTrader.lua" "%DOCS%\" >nul 2>&1
 if exist "%NEW%" rmdir /s /q "%NEW%"
 mkdir "%NEW%"
 if not "%AUTO%"=="auto" goto fetch
@@ -205,7 +209,9 @@ def data_lua(s, ver=""):
               "hold={" + ",".join(f"[{i['id']}]={{{','.join(map(str, i['hold']))}}}" for i in s["items"] if i.get("hold")) + "},"]             # worth waiting for: price, days, % of past times
     flat7 = lambda t: "{" + ",".join(map(str, t)) + "}" if t else "false"          # usually cheapest: best weekday (Monday 0), weeks, weeks it held, by weekday; best hour, days, days it held, by hour
     lines += ["cheap={" + ",".join(f"[{i}]={{{c.get('wbest', -1)},{c.get('weeks', 0)},{c.get('whits', 0)},{flat7(c.get('week'))},{c.get('hbest', -1)},{c.get('days', 0)},{c.get('hhits', 0)},{flat7(c.get('hour'))}}}" for i, c in sorted((s.get("cheap") or {}).items(), key=lambda x: int(x[0]))) + "},",
-              "supply={" + ",".join(f"[{i}]={t}" for i, t in sorted((s.get("supply") or {}).items(), key=lambda x: int(x[0]))) + "},"]
+              "supply={" + ",".join(f"[{i}]={t}" for i, t in sorted((s.get("supply") or {}).items(), key=lambda x: int(x[0]))) + "},",
+              "reset={" + ",".join(str(int(v)) for v in (s.get("reset") or [2, 4])) + "},",           # weekly reset: weekday (Monday 0), hour in UTC
+              "events={" + ",".join(f"{{{int(t)},{quote(n)}}}" for t, n in (s.get("events") or [])) + "},"]                # raid openings: time, name
     three = lambda t: "{" + ",".join(map(str, t)) + "}"                            # batch sizes: price, then for 2, 8 and 24 hours how many sold 19 in 20, 9 in 10 and 4 in 5 times
     lines += ["lots={" + ",".join(f"[{i}]={{" + ",".join(f"{{{p},{three(a)},{three(b)},{three(c)}}}" for p, a, b, c in t) + "}" for i, t in sorted((s.get("lots") or {}).items(), key=lambda x: int(x[0]))) + "},"]
     lines += ["book={"]                                  # cheapest price levels: price, units, price, units...

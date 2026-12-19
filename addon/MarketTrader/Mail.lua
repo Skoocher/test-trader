@@ -247,8 +247,10 @@ function ns.DrawMail()
     f.scroll.set(first, #list, f.n)
     f.note:SetText(said or view == "settings" and "Choose who gets what. Ingredients go to whoever makes the craft, and only what it needs." or
         ("%d to take, %d %s to send, %d kept in the post."):format(#plan.take, #plan.send, #plan.send == 1 and "letter" or "letters", #plan.keep))
+    local hidden = ask and math.ceil((96 * ns.TextScale() + 16) / (ROW * ns.TextScale())) or 0       -- rows the question box covers
     for i = 1, f.n do
         local r, x = f.row(i), list[first - 1 + i]
+        if i > f.n - hidden then x = nil end
         r.x = x; r:SetShown(x ~= nil)
         if x then
             if x.head then r.title:SetText("|cffffd100" .. x.head .. "|r"); r.why:SetText("")
@@ -260,7 +262,7 @@ function ns.DrawMail()
             else r.act:SetScript("OnClick", function() if x.act then x.act[2]() elseif x.button then x.button[2]() end end) end
         end
     end
-    f.count:SetText(#list > f.n and ("%d to %d of %d: scroll for more."):format(first, math.min(#list, first + f.n - 1), #list) or "")
+    f.count:SetText(ask and "" or #list > f.n and ("%d to %d of %d: scroll for more."):format(first, math.min(#list, first + f.n - 1), #list) or "")
     f.ask:SetShown(ask ~= nil)
     if ask then f.ask.text:SetText(ns.MailQuestion(ask) .. "\n|cffaaaaaaPostage is paid by this character.|r") end
 end

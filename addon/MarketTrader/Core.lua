@@ -53,13 +53,20 @@ function ns.Strategy(id)
     return ""
 end
 
-local idByName
+local idByName, namesFrom
 function ns.IdFromName(name)
-    if not idByName then
-        idByName = {}
+    if not idByName or namesFrom ~= MarketTrader_Data.names then
+        idByName, namesFrom = {}, MarketTrader_Data.names
+        for id, n in pairs(DB and DB.names or {}) do idByName[tostring(n):lower()] = id end
+        for id, n in pairs(MarketTrader_Data.names or {}) do idByName[n:lower()] = id end
         for id, d in pairs(MarketTrader_Data.items) do idByName[d[1]:lower()] = id end
     end
-    return idByName[clean(name):lower()] or 0
+    return idByName[clean(name):lower():gsub("^%s+", ""):gsub("%s+$", "")] or 0
+end
+-- The version the game has loaded, from the addon's own file.
+function ns.Version()
+    local meta = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
+    return meta and plain(meta("MarketTrader", "Version")) or MarketTrader_Data.version or "?"
 end
 
 -- One line per event: kind|time|character|item id|name|amount|...
@@ -273,6 +280,12 @@ function ns.Export()
         for _, r in ipairs(I.rows) do v[#v + 1] = table.concat({ r.id, math.floor(r.n + .5), math.floor(r.each + .5), r.kind:gsub("[~%^|]", " "), math.floor(r.sell + .5), r.by }, "~") end
         t[#t + 1] = table.concat({ "I", now(), "all", table.concat(v, "^") }, "|")
     end
+    local g = {}                                             -- T|time|all|id~target^...: price targets
+    for id, x in pairs(DB.targets) do g[#g + 1] = id .. "~" .. math.floor(num(x.price)) end
+    if #g > 0 then table.sort(g); t[#t + 1] = table.concat({ "T", now(), "all", table.concat(g, "^") }, "|") end
+    local e = {}                                             -- E|time|all|id~what it does^...: consumables' effects
+    for id, text in pairs(DB.effect) do if text ~= "" then e[#e + 1] = id .. "~" .. clean(text):gsub("[~%^]", " ") end end
+    if #e > 0 then table.sort(e); t[#t + 1] = table.concat({ "E", now(), "all", table.concat(e, "^") }, "|") end
     table.sort(t)
     return table.concat(DB.log, "\n") .. "\n" .. table.concat(t, "\n")
 end
@@ -364,7 +377,7 @@ function on.ADDON_LOADED(name)
     if name ~= "MarketTrader" then return end
     MarketTraderDB = type(MarketTraderDB) == "table" and MarketTraderDB or {}
     DB = MarketTraderDB
-    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade", "queue", "sent", "spell", "made", "gather", "cool", "coolSpells", "coolGroup", "amount", "intent", "watch", "watchSaid", "lots" }) do DB[k] = DB[k] or {} end
+    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade", "queue", "sent", "spell", "made", "gather", "cool", "coolSpells", "coolGroup", "amount", "intent", "watch", "watchSaid", "lots", "legacy", "fav", "targets", "needs", "effect", "stationId", "kit" }) do DB[k] = DB[k] or {} end
     ns.DB = DB
     ns.SetupUI(); ns.ReadyUI(); ns.ReadyMail()
 
@@ -396,6 +409,8 @@ function on.ADDON_LOADED(name)
             local d, who = ns.Item(id), {}
             for k, h in ipairs(ns.Holders(id)) do if k <= 5 then who[k] = h[1] .. " " .. h[2] end end
             if #who > 0 then tip:AddDoubleLine("Held by", table.concat(who, ", "), .56, .82, .68, 1, 1, 1) end
+            local aim = ns.TargetLine(id)
+            if aim then tip:AddDoubleLine("Your price target", aim, 1, .38, .38, 1, 1, 1) end
             if not d or d.min == 0 then return end
             tip:AddDoubleLine("Market Trader", d.signal, .56, .82, .68, 1, 1, 1)
             tip:AddDoubleLine("Cheapest / usual", ns.Money(d.min) .. " / " .. (d.usual > 0 and ns.Money(d.usual) or "?"), .7, .7, .7, 1, 1, 1)
@@ -407,7 +422,7 @@ function on.PLAYER_LOGIN()
     char = clean(UnitName("player"))
     ns.char, ns.loginAt, ns.toldAway = char, now(), nil
     ns.PlaceIcon(); pcall(ns.GatherSince); C_Timer.After(1, function() pcall(ns.AfterReload) end)
-    C_Timer.After(8, function() ns.Snapshot(); ns.Gear(); ns.Tabs(); pcall(ns.Hold); pcall(ns.TellJobs); pcall(ns.TellNews); pcall(ns.TellCooldowns); pcall(ns.TellWatch) end)
+    C_Timer.After(8, function() ns.Snapshot(); ns.Gear(); ns.Tabs(); pcall(ns.Hold); pcall(ns.TellJobs); pcall(ns.TellNews); pcall(ns.TellCooldowns); pcall(ns.TellWatch); pcall(ns.ReadLegacy); pcall(ns.CheckTargets) end)
     local age = (now() - (ns.PricesFrom())) / HOUR
     if MarketTrader_Data.ts == 0 then ns.Say("no prices yet. Install the addon from your dashboard.")
     elseif age > 6 then ns.Say(("prices are %d hours old. Run \"Update prices\" in the addon folder and /reload, or click Scan at the auction house."):format(age))
@@ -463,7 +478,7 @@ on.UNIT_SPELLCAST_INTERRUPTED = spell(function(id) ns.DisenchantStop(id); ns.Gat
 function on.UNIT_SPELLCAST_SENT(unit, target, _, id) if plain(unit) == "player" then pcall(ns.GatherStart, plain(target), plain(id)) end end
 function on.LOOT_READY() pcall(ns.GatherLoot) end
 on.LOOT_OPENED = on.LOOT_READY
-function on.TRAIT_CONFIG_UPDATED() ns.HarvestChanged() end
+function on.TRAIT_CONFIG_UPDATED() ns.HarvestChanged(); ns.LegacyChanged(); pcall(ns.ReadLegacy) end
 on.TRAIT_CONFIG_LIST_UPDATED = on.TRAIT_CONFIG_UPDATED
 function on.LOOT_CLOSED() C_Timer.After(.5, function() pcall(ns.DisenchantCheck) end) end
 local redraw

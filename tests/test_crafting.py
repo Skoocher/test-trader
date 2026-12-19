@@ -160,7 +160,7 @@ class Crafting(unittest.TestCase):
     def test_page(self):
         self.x("""NS.Open('main'); click('Crafting'); P = MarketTraderFrame.Crafting; function typed(b, s) b.text = s; b.scripts.OnTextChanged(b, true) end; W = P.table.rows
             function cells(i) local t = {}; for _, c in ipairs(W[i].cells) do if c:IsShown() then t[#t + 1] = PLAIN(c.text) end end return table.concat(t, ' | ') end""")
-        self.assertEqual(self.e("cells(1)"), "Flask | List when made | 3s 10c | 49s 99c | 41s 67c | +5g | 95%"); self.assertEqual(self.e("W[1].box.text"), "12")
+        self.assertEqual(self.e("cells(1)"), "Flask | List when made | 3s 10c | 49s 99c | +5g | 95%"); self.assertEqual(self.e("W[1].box.text"), "12")
         self.assertIn("Alch knows it.", self.e("table.concat(select(2, P.table.tip(W[1].x)), ' ')"))
         self.x("typed(W[1].box, '3')"); self.assertIn("+1g 25s", self.e("cells(1)")); self.x("click('Add')"); self.assertEqual(self.e("MarketTraderDB.queue[1].left"), 3); self.assertIn("3 Flask added for Alch", self.e("P.note.text"))
         self.x("P.mine.scripts.OnClick()"); self.assertEqual(self.e("P.mine.label and P.mine.label.text or P.mine.text"), "My list (1)"); t = [self.e(f"PLAIN(P.rows[{i}].title.text)") for i in range(1, 6)]; self.assertEqual(t[:3], ["Buy 6 Herb", "Buy 3 Vial from a vendor", "Buy 6 Eel"]); self.assertIn("Flask  3 to make", t)

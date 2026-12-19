@@ -70,6 +70,7 @@ function ns.Table(parent, cols, o)
     end
 
     -- Places it all in the area; returns how many rows fit. Columns that don't fit are left out, lowest keep first.
+    local BUTTON = o.button or BUTTON                                        -- some tables have narrower buttons, to fit three
     function T.layout(x, y, w, h, t)
         T.t = t
         local high, side = ROW * t, (#(o.buttons or {}) * (BUTTON + 4) + (o.box and not boxCol and BOX + GAP or 0)) * t

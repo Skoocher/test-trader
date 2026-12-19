@@ -68,7 +68,7 @@ function ns.ScanMailGoods()
 end
 
 -- Each character's professions and skill, so you are only shown crafts that somebody can make.
-local SKILL = { [171] = "alchemy", [164] = "blacksmithing", [165] = "leatherworking", [197] = "tailoring", [202] = "engineering", [333] = "enchanting", [185] = "cooking", [129] = "first-aid", [186] = "mining" }
+local SKILL = { [171] = "alchemy", [164] = "blacksmithing", [165] = "leatherworking", [197] = "tailoring", [202] = "engineering", [333] = "enchanting", [185] = "cooking", [129] = "first-aid", [186] = "mining", [182] = "herbalism" }
 function ns.ReadProfessions()
     if not ns.char or not GetProfessions or not GetProfessionInfo then return end
     local t, any = {}, false
@@ -111,10 +111,11 @@ local heldAt = 0
 function ns.HoldSoon() if ns.now() ~= heldAt then heldAt = ns.now(); ns.Hold() end end
 
 -- { [id] = { name, total, who = { [character] = { bags, bank, mailbox, on auction } } } }
+local heldFrom
 local PLACES = { "in bags", "in the bank", "in the mailbox", "on auction" }
 function ns.AllStock()
-    if not holders then
-        holders = {}
+    if not holders or heldFrom ~= ns.DB.hold then
+        holders, heldFrom = {}, ns.DB.hold
         for who, line in pairs(ns.DB.hold) do
             local k = 0
             for part in (line .. "|"):gmatch("([^|]*)|") do

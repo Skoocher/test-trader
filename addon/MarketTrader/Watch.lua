@@ -22,6 +22,17 @@ function ns.Watch(id, on)
     W[id].who = who
     return ("Watching %s. You'll be told when its ingredients cost more than %d%% under usual."):format(ns.GoodName(id), LOW)
 end
+-- From a name typed in the Watch list or in chat: "Major Healing Potion".
+function ns.WatchByName(words)
+    words = tostring(words or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if words == "" then return "Type the name of something that is crafted." end
+    local id = ns.IdFromName(words)
+    if id == 0 then
+        for _, x in ipairs(ns.ShopFind(words)) do id = x.id; break end         -- the closest recipe by name
+    end
+    if not id or id == 0 or not ns.Recipes(id)[1] then return ("No recipe makes \"%s\". Type the full name of a crafted item."):format(words) end
+    return ns.Watch(id, true)
+end
 function ns.WatchPurpose(id)
     local w = list()[id]
     if w then w.purpose = w.purpose == "me" and "profit" or "me"; w.n = nil end
@@ -98,11 +109,26 @@ function ns.CheapText(id)
     return ("Usually cheapest %s, about %d%% under now (%s).%s"):format(w, math.floor(b.gain * 100 + .5), soon(b.wait), held(b))
 end
 
+-- Is now a good time to buy one ingredient? Returns "Buy now" or "Wait", and why.
+function ns.BuyTiming(id)
+    local now, usual, vendor = price(id)
+    if not now then return "Buy now", nil end
+    if vendor then return "Buy now", "From a vendor, always the same price." end
+    local under = usual > 0 and 1 - now / usual or 0
+    local p, d = pattern(id), ns.Item(id)
+    local b = p and (p.days or p.weeks) and best(p.week, p.hour, p.wheld, p.hheld)
+    if under >= .05 then return "Buy now", ("%d%% under its usual %s."):format(math.floor(under * 100 + .5), ns.Money(usual)) end
+    if b and b.gain >= .05 and b.wait >= 3600 then return "Wait", ("Usually about %d%% cheaper %s (%s).%s"):format(math.floor(b.gain * 100 + .5), (when(b)), soon(b.wait), held(b)) end
+    if under <= -.10 then return "Wait", ("%d%% over its usual %s."):format(math.floor(-under * 100 + .5), ns.Money(usual)) end
+    if d and d.trend <= -10 then return "Wait", ("Falling: down %d%% over 3 days."):format(math.floor(-d.trend + .5)) end
+    return "Buy now", under > 0 and "A little under its usual price." or "Around its usual price."
+end
+
 -- Everything about one watched craft.
 function ns.WatchInfo(id)
     local w, way = list()[id], ns.Recipes(id)[1]
     if not w or not way then return end
-    local x = { id = id, name = ns.GoodName(id), who = w.who or "?", purpose = w.purpose, makes = way[2], parts = {}, now = 0, usual = 0, missing = 0 }
+    local x = { id = id, name = ns.GoodName(id), who = w.who or "whoever makes it", purpose = w.purpose, makes = way[2], parts = {}, now = 0, usual = 0, missing = 0 }
     local auction, trend, weekC, hourC, known, heldW, heldH, sw, sh = 0, 0, {}, {}, 0, 0, 0, 0, 0
     for k = 1, #way[6], 2 do
         local pid, q = way[6][k], way[6][k + 1]

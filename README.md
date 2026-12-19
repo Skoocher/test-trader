@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.17.0.
+For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.18.0.
 
 You get two things:
 
@@ -165,6 +165,11 @@ With automatic updates off, **New prices** still appears. Run **Update prices.ba
 | `/mkt cooldowns` | See every character's cooldowns |
 | `/mkt invest` | See what you hold to sell, and what's due |
 | `/mkt watch` | See your recipe watch list |
+| `/mkt watch Major Healing Potion` | Add a craft to the watch list |
+| `/mkt target Black Lotus 7g` | Set a price target (`/mkt target Black Lotus` clears it) |
+| `/mkt kits` | Open consumable kits for your class and spec |
+| `/mkt version` | Say which version the game has loaded |
+| `/mkt tip` | After hovering a herb or vein: what its tooltip said and why it showed a price or not |
 | `/mkt mail` | Open the Mail panel |
 | `/mkt shop` | Open the shopping list |
 | `/mkt daily`, `/mkt 3 days`, `/mkt weekly` | Open the trades for that time |
@@ -291,6 +296,37 @@ The game doesn't let an addon buy, post or cancel by itself, so those always nee
 
 The **Craft** page on the dashboard shows the same list at the top.
 
+**Favourites.** Press **Star** on any craft. Favourites come first in Worth making and Search, and **Favourites only** hides the rest.
+
+**Search** finds any recipe by name, across all your characters. What your characters know comes first. It shows who can make it, what its ingredients cost bought new, and its auction house price. Set how many and press **Add**.
+- **Recipes nobody can make are priced too**, so you can find somebody to craft them. The button says **Shop** instead of Add: it opens the shopping list for the ingredients, to buy and hand to the crafter. The tooltip says when the item isn't sold on the auction house (often because it's bound when made), and lists ingredients nobody is selling, so their cost isn't counted.
+- Every craft the price file covers is known by its item number, whether or not it's ever listed. Items the price file only knew by number get their names from Blizzard, a few dozen each hour, and in game the addon uses the game's own name.
+
+**Cheaper to buy?** When you press Add and buying it ready-made costs less than making it, it asks first:
+- **Buy instead** searches for it at the auction house.
+- **Craft anyway**, if it's urgent.
+- **Wait** puts it on your watch list, for you, so you're told when the ingredients are cheap.
+
+Jobs already on your list say **Cheaper to buy right now** until they're started.
+
+**When to buy each ingredient.** Each **Buy** step says **Buy now** (under its usual price) or **Wait** (dear now, usually cheaper on a certain day or hour, or falling). A step that says Wait has a **Buy anyway** button for when you can't wait.
+
+**Master Chef** (Legacy talent, 10% a rank to cook double). It's read from your Legacy tree; if the game won't say, set the rank in Settings. Cooking is planned at 60% of the real chance, so rank 5 plans 1.3 per cook and you usually end up with a few spare.
+
+**Bartering** (5% off vendors) is read the same way, or ticked in Settings. Vendor prices from the price list get the discount; prices you've seen at a vendor already have it.
+
+**Workstations.** When a profession window is open, the addon reads which station each recipe needs. My list warns about it, says how to get one (whose blueprint, from where) and what one or its blueprint costs on the auction house.
+
+**Camp** lists the workstations your characters can make, with what one costs to make and sells for, and how many of your crafts need it. If you have a Greenhouse (or tick **I have a Greenhouse** in Settings), it also shows each seed tier: what a plant is worth against selling the seed. Yields are players' reports, planned on the low side, and the Greenhouse holds one seed for 15 minutes, once an hour.
+
+## Consumable kits
+
+Open **Kits** (or `/mkt kits`). Pick a class and spec, and a tier: **Best**, **Next best for the gold** or **Budget**. Raids and battlegrounds show side by side (they take turns in a narrow window), each with its cost per raid or evening, an **Effect** column, how many you hold and how many to get.
+
+- Kits only hold things that stack: one flask, one elixir per stat, only one crit elixir, one food and one oil or stone per weapon. Potions share a cooldown, so any number can be carried.
+- **Stock for** sets how many raids or evenings to keep. **Plan it** adds what your characters can make to the crafting list and lists what to buy.
+- The lists come from ConquestCapped's WoW Forever raid consumables guide (checked against live tooltips) and RankedBoost's WoW Forever PvP guide. They're in `Kits.lua` in the addon folder, so you can change them.
+
 ## Cooldowns
 
 Crafts with a cooldown, such as **Transmute: Arcanite** (48 hours) or **Mooncloth**, are followed on every character. The addon reads each timer from the game, so nothing is typed in by hand.
@@ -329,10 +365,13 @@ The totals show the gold invested, what it is worth today and the profit expecte
 
 Watch the recipes you want to make, and you're told when their ingredients are cheap.
 
-**Add a recipe**
-1. Open **Shopping** and find a craft in the search box. It covers anything your characters know or can learn.
-2. Press **Watch**. Press it again, now called **Stop watching**, to take it off.
-3. Open **Watch list** at the top of the Shopping page.
+**Add a recipe**, whichever is handiest:
+- Press **Watch** on any craft under **Crafting > Worth making** or **Search**.
+- On the **Watch list**, type a craft's name in **Add a craft** and press Watch.
+- Type `/mkt watch Major Healing Potion` in chat.
+- Or find a craft under **Shopping** and press **Watch**.
+
+Press **Unwatch** (or **Stop watching**) to take it off.
 
 **Each line shows**
 
@@ -427,7 +466,7 @@ It can only show a bank you have opened with the addon on.
 
 The panel opens beside the auction house by itself. You can also type `/mkt sell`. To open it by hand instead, untick **Open the Sell panel with the auction house** in Settings.
 
-1. It lists what is in your bags, with the things to list now at the top.
+1. It lists what is in your bags, with the things to list now at the top. Below them come goods that are good to sell now but sit elsewhere: this character's mailbox, then your other characters' bags, banks and mailboxes, most profitable first. Those say what to do (log on to Name and send it to your trading character, take it out of the bank first, and so on) and how old that information is. Only this character's bags can be posted from. **Goods of** at the top shows one character.
 2. **It fills itself in.** When you arrive at the auction house, the first thing ready to list is prepared: the live price, the batch and the listing length. After each post, the next one is prepared. Click any other item to prepare that instead. Nothing is listed yet.
 3. Change anything you like, then click **Post**. One click makes one listing.
 
@@ -437,6 +476,7 @@ What the labels mean:
 - **Hold**: the price is 10% or more under its usual level, or below what you paid. It warns you if the price is still falling, because holding can then cost you more.
 - **In your bank**: a good time to sell, so take it out. Goods in the bank stay hidden until then.
 - **Listed**: your batch is already up.
+- **Raid nights**: consumables are listed a day or two before the weekly reset (Wednesday 04:00 UTC in Europe) or a raid opening from Blizzard's news, and held for the day just after, when demand is lower, unless the price is high anyway.
 - **Sell to a vendor**: a vendor pays more for the lot than the auction house would after the 5% cut and the deposits you'd likely lose. It shows both totals. When the auction house brings only a little more (under about 5%), the line says **Vendor: safer**, since a vendor sale is instant and can't expire.
 
 You can still click and post anything, whatever its label. Your mailbox and bank also remind you in chat what is good to list, at most once an hour.
@@ -570,11 +610,28 @@ On the **Gear** page, type a character's name and paste a best-in-slot list. A t
 
 Crafting costs cover ingredients only. Thread, dye and flux use Classic vendor prices.
 
+## Price targets
+
+Under **Shopping > Targets**, type an item and the most you'd pay, then **Set**. Or type `/mkt target Black Lotus 7g`. When the price gets there:
+- a line in chat,
+- a red mark on the coin icon until you've seen it (clicking the icon opens your targets),
+- a line on the item's tooltip,
+- the item at the top of Targets with a **Search** button that shows it in the auction house window, ready for you to buy,
+- an alert on the dashboard's Home page, once you've added your trades file.
+
+Prices come from the hourly file, a scan, or a live check, whichever is newest.
+
+## Weekly report
+
+On Sundays the dashboard's Home page says your weekly report is ready; **Weekly report** in the menu opens it any day. It shows the week's trading profit against the week before, sales, best and worst items, which strategies worked, investments, price targets reached, and the week ahead: the reset, raid openings, and the best things to buy or make and hold for a week.
+
 ## Alerts
 
 The **Home** page shows price targets you set, undercut auctions, goods ready to sell, goods losing value, gear within your limit and the best new chances. Open any item and press **Watch** to follow it. **Turn on pop-ups** works while the page is open in a browser tab. Dismissed alerts come back after a day if they still apply.
 
 Alerts about your own auctions use the last trades file you added, so add it again after you play.
+
+**Adding your trades without copying anything.** With automatic updates on, Windows keeps a copy of the addon's file at `Documents\Market Trader\MarketTrader.lua` after you log out. On **My gold**, press **Choose my trades file** once and pick it. After that the button says **Load my latest trades** and reads the same file again with one click (Chrome and Edge; other browsers ask you to choose it each time). Nothing is uploaded.
 
 Your trades, gear lists and watched items are saved in one browser. To move them, use **Save a backup** on My gold and add that file in the other browser.
 
@@ -592,6 +649,7 @@ Your trades, gear lists and watched items are saved in one browser. To move them
 - Your gold, followed goods in your bags and bank, and your auctions, for net worth. Open **Auctions** at the auction house now and then so it can see your listings.
 
 - Profession cooldowns on each character.
+- Your price targets, favourites, kit choices, Master Chef and Bartering ranks, which workstation each recipe needs, and what each consumable does.
 
 Purchases are credited to whichever strategy was recommending the item when you bought it. Otherwise they count as your own pick. If you typed an amount on a suggestion, its target price and sell-by date are kept for **My investments**.
 
@@ -651,6 +709,10 @@ Open `config.json` on GitHub and press the pencil. Prices are in copper: 1 silve
 - `house_id`: 110 Alliance, 113 Horde, 116 Blackwater (all PvP).
 
 ## If something goes wrong
+
+**Which version am I on?** It's in the main window's title, next to "Market Trader", at the bottom of Settings, and in the coin icon's tooltip. Or type `/mkt version`.
+
+**A herb or vein shows no price.** Hover over it, then type `/mkt tip`. It says what the tooltip said, whether it matched a herb or vein in the price file, and any error.
 
 **On Blizzard's site**
 - **500 INTERNAL_SERVER_ERROR when you save the client**: the name is usually taken already. Change it and try again.
