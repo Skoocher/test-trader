@@ -68,6 +68,18 @@ local function auction(id, n, used)
 end
 
 local function copy(t) local o = {}; for k, v in pairs(t) do o[k] = v end return o end
+-- What goods you hold would fetch if sold instead: today's price (or usual) after the cut.
+local function worth(id)
+    local d = ns.Item(id)
+    local p = d and (num(d.min) > 0 and d.min or num(d.usual)) or 0
+    return p * (1 - (MarketTrader_Data.cut or 5) / 100)
+end
+-- Held goods a plan would use up, at what they'd fetch if sold, all the way down.
+local function heldWorth(parts)
+    local v = 0
+    for _, p in ipairs(parts) do v = v + p.take * worth(p.id) + heldWorth(p.parts or {}) end
+    return v
+end
 
 -- Bought, but still in the post.
 function ns.OnTheWay(id)
@@ -109,9 +121,16 @@ local function plan(id, need, pool, full, depth, path)
                     total = total + p.cost; parts[#parts + 1] = p
                 end
                 path[id] = nil
-                if ok and (total < best or num(r.short) > 0) then
+                -- An in-between step: making it uses goods you could sell, and your time if you value it. Buying it ready-made
+                -- leaves those goods to sell and saves the crafting.
+                local secs = times * ns.CastTime(id)
+                local extra = heldWorth(parts) + secs * ns.TimeValue()
+                if ok and (total + extra < best or num(r.short) > 0) then
                     if from ~= "craft" then r.saves = best < NONE and num(r.short) == 0 and best - total or nil else r.saves = r.saves and r.saves + best - total end
                     best, from, craft, r.short = total, "craft", { try, parts }, nil
+                    r.route = nil
+                elseif ok and best < NONE and total < best then
+                    r.route = { more = best - total, held = heldWorth(parts), secs = secs }    -- buying it is better once those count
                 end
             end
         end
@@ -139,7 +158,7 @@ function ns.ShopPlan(product, amount, full)
                 r.top = math.max(num(r.top), num(p.top)); r.short = num(r.short) + num(p.short)
                 if whose and not (r.whose or ""):find(whose, 1, true) then r.whose = r.whose and r.whose .. " and " .. whose or whose end
             else
-                r = { id = p.id, name = ns.GoodName(p.id), how = p.how, need = p.need, take = p.take, buy = p.buy, cost = p.cost, top = p.top, short = p.short, rough = p.rough, real = p.real, saves = p.saves, whose = whose }
+                r = { id = p.id, name = ns.GoodName(p.id), how = p.how, need = p.need, take = p.take, buy = p.buy, cost = p.cost, top = p.top, short = p.short, rough = p.rough, real = p.real, saves = p.saves, whose = whose, route = p.route }
                 seen[key] = r; rows[#rows + 1] = r
             end
             if p.how == "vendor" or p.how == "auction" then out[p.how] = out[p.how] + p.cost; out.total = out.total + p.cost end
@@ -154,6 +173,83 @@ function ns.ShopPlan(product, amount, full)
         if not best or out.short < best.short or out.short == best.short and out.total < best.total then best = out end
     end
     return best
+end
+
+-- Sell or craft? For goods you're about to list: the best recipe a character of yours knows that uses them, if crafting
+-- them first brings in more, by at least your Gold an hour of crafting for the time it takes (and, with your time valued,
+-- after that too). Cooldown crafts are left out. Returns nil, or { product, crafts, makes, who, gain, secs, hour, text }.
+local insteadCache = {}
+function ns.CraftInstead(id, qty)
+    local key = ("%d:%d:%s:%s:%d"):format(id, qty, tostring(ns.DB.ui.learnable), tostring(ns.TimeValue()), math.floor(ns.now() / 30))
+    local hit = insteadCache[key]
+    if hit ~= nil then return hit or nil end
+    local got = ns.CraftInsteadNow(id, qty)
+    if next(insteadCache) and not insteadCache[key] then for k in pairs(insteadCache) do if not k:find(":" .. math.floor(ns.now() / 30) .. "$") then insteadCache[k] = nil end end end
+    insteadCache[key] = got or false
+    return got
+end
+function ns.CraftInsteadNow(id, qty)
+    local cutP = 1 - (MarketTrader_Data.cut or 5) / 100
+    local rawEach = worth(id)
+    local best
+    for _, way in ipairs(MarketTrader_Data.recipes or {}) do
+        local uses
+        for k = 1, #way[6], 2 do if way[6][k] == id then uses = way[6][k + 1] end end
+        if uses and way[5] == 0 then
+            local state, who = ns.RecipeState(way[3], way[1], way[4])
+            local d = ns.Item(way[1])
+            if (state == "known" or state == "unread" or state == "learn" and ns.DB.ui.learnable) and d then
+                local sell = num(d.min) > 0 and math.min(d.min, d.usual > 0 and d.usual or d.min) or num(d.usual)
+                local per = ns.PerCraft(way)
+                local crafts = math.floor(qty / uses)
+                if d.rate and d.rate > 0 then crafts = math.min(crafts, math.max(1, math.floor(d.rate / per))) end   -- only what sells in a day or so
+                if crafts > 0 and sell > 0 then
+                    local other = 0
+                    for k = 1, #way[6], 2 do
+                        if way[6][k] ~= id then
+                            local each = ns.VendorPrice(way[6][k])
+                            local n = way[6][k + 1] * crafts
+                            local c = each and each * n or ns.CostOf(way[6][k], n)
+                            if not c or c <= 0 then other = nil; break end
+                            other = other + c
+                        end
+                    end
+                    if other then
+                        local made = crafts * per
+                        local gain = made * sell * cutP - other - crafts * uses * rawEach
+                        local secs = crafts * ns.CastTime(way[1])
+                        local net = gain - secs * ns.TimeValue()
+                        local hour = gain / math.max(1, secs) * 3600
+                        if gain > 0 and net > 0 and hour >= ns.T("craftHour") and (not best or net > best.net) then
+                            best = { product = way[1], way = way, crafts = crafts, makes = made, uses = crafts * uses, who = who, learn = state == "learn" or nil, gain = gain, net = net, secs = secs, hour = hour, other = other }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if not best then return end
+    local mins = best.secs / 60
+    best.text = ("Worth more crafted: %d %s into %d %s, %s more than selling them, %s of crafting (about %s an hour).%s"):format(best.uses, ns.GoodName(id), math.floor(best.makes + 1e-9), ns.GoodName(best.product),
+        ns.Money(math.floor(best.gain)), mins < 1 and "under a minute" or "about " .. math.floor(mins + .5) .. " min", ns.Money(math.floor(best.hour)),
+        best.learn and " " .. best.who .. " can learn it (the trainer's fee isn't counted)." or best.who and best.who ~= ns.char and " " .. best.who .. " knows it." or best.who and " You know it." or "")
+    return best
+end
+
+-- Which in-between steps a plan buys ready-made instead of making, and why. nil if none.
+function ns.RouteText(product, amount)
+    local plan = ns.ShopPlan(product, amount)
+    if not plan then return end
+    local out = {}
+    for _, r in ipairs(plan.rows) do
+        if r.route then
+            local mins = r.route.secs / 60
+            out[#out + 1] = ("Buy the %s ready-made: making it would cost %s less, but use goods worth %s you could sell%s."):format(r.name, ns.Money(math.floor(r.route.more)), ns.Money(math.floor(r.route.held)),
+                ns.TimeValue() > 0 and (" and %s of crafting (your time at %s an hour)"):format(mins < 1 and "under a minute" or math.floor(mins + .5) .. " min", ns.Money(ns.T("timeValue"))) or "")
+        end
+    end
+    if #out == 0 then return end
+    return table.concat(out, " ")
 end
 
 -- Crafts whose name contains the search: what you can make comes first, then what you could learn.

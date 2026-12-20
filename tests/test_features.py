@@ -289,12 +289,64 @@ class Release121(unittest.TestCase):
     def test_thresholds_tab(self):
         self.x("NS.OpenSettings(); P = MarketTraderFrame.Settings; P.thresholds.scripts.OnClick(); function row(k) for _, r in ipairs(P.thr) do if r.t[1] == k then return r end end end")
         self.assertTrue(self.e("row('craftHour').box:IsShown()")); self.assertFalse(self.e("P.sliders[1]:IsShown()"))
-        self.x("local b = row('craftHour').box; b.text = '35g'; b.scripts.OnTextChanged(b, true)"); self.assertEqual(self.e("NS.T('craftHour')"), 350000)
+        self.x("row('craftHour').box:Type('35g')"); self.assertEqual(self.e("NS.T('craftHour')"), 350000)
         self.x("NS.Refresh()"); self.assertIn("Standard: 20g.", self.e("PLAIN(row('craftHour').note.text)"))
         self.x("local b = row('chance').box; b.text = 'lots'; b.scripts.OnTextChanged(b, true); NS.Refresh()"); self.assertIn("Type a number", self.e("P.thrHelp.text"))
         self.x("row('craftHour').reset.scripts.OnClick()"); self.assertEqual(self.e("NS.T('craftHour')"), 200000)
         self.x("local b = row('sure').box; b.text = '83'; b.scripts.OnTextChanged(b, true)"); self.assertEqual(self.e("MarketTraderDB.ui.sure"), 85)
         self.x("P.general.scripts.OnClick()"); self.assertTrue(self.e("P.sliders[1]:IsShown()"))
+
+class Release124(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # Raw goods worth more crafted by a character of yours: by how much, how long, and the Craft instead button.
+    def test_sell_or_craft(self):
+        c = "NS.CraftInsteadNow(704, 10)"
+        self.assertEqual(self.e(c + ".product"), 702); self.assertEqual(self.e(c + ".gain"), 3800)          # 5 Oil at 9s after the cut, less 10 Eel at 47c
+        self.assertEqual(self.e(c + ".text"), "Worth more crafted: 10 Eel into 5 Oil, 38s more than selling them, under a minute of crafting (about 54g 72s an hour). Alch knows it.")
+        self.x("NS.SetT('craftHour', 600000)"); self.assertIsNone(self.e(c))                                  # under your gold an hour
+        self.x("NS.SetT('craftHour', nil); MarketTraderDB.thr.timeOn = true; NS.SetT('timeValue', 6000000)"); self.assertIsNone(self.e(c))    # 600g an hour of your time
+        self.x("MarketTraderDB.thr.timeOn = nil; MarketTrader_Data.recipes[2][5] = 1"); self.assertIsNone(self.e(c))                          # cooldown crafts are left out
+        self.x("MarketTrader_Data.recipes[2][5] = 0; NS.sale = { id = 704, name = 'Eel', craft = NS.CraftInsteadNow(704, 10) }; NS.CraftInsteadSale()")
+        self.assertEqual(self.e("MarketTraderDB.queue[1].id"), 702); self.assertEqual(self.e("MarketTraderDB.queue[1].left"), 5); self.assertTrue(self.e("NS.sessionSkip[704]"))
+
+    # An in-between step you'd make from goods you hold: with your time valued, buying it ready-made can win.
+    def test_time_aware_routes(self):
+        self.x("give('Bankalt', 6, 704, 2); NS.Hold()")
+        how = "(function() for _, r in ipairs(NS.ShopPlan(700, 1).rows) do if r.id == 702 then return r.how end end end)()"
+        self.assertEqual(self.e(how), "craft"); self.assertIsNone(self.e("NS.RouteText(700, 1)"))
+        self.x("MarketTraderDB.thr = { timeOn = true }; NS.SetT('timeValue', 10000000)")                       # 1000g an hour
+        self.assertEqual(self.e(how), "auction"); self.assertIn("Buy the Oil ready-made", self.e("NS.RouteText(700, 1)"))
+        self.assertIn("your time at 1000g an hour", self.e("NS.RouteText(700, 1)"))
+        self.x("NS.OpenSettings(); P = MarketTraderFrame.Settings; P.thresholds.scripts.OnClick(); for _, r in ipairs(P.thr) do if r.t[1] == 'timeValue' then R = r end end")
+        self.assertTrue(self.e("R.tick:GetChecked()")); self.x("R.tick:SetChecked(false); R.tick.scripts.OnClick()"); self.assertIsNone(self.e("MarketTraderDB.thr.timeOn"))
+        self.assertEqual(self.e("NS.T('timeValue')"), 10000000); self.assertEqual(self.e(how), "craft")       # the amount is kept
+
+    # Gold, silver and copper boxes: carry-over, pasting, empty boxes as nothing, copper off for whole-silver items.
+    def test_money_boxes(self):
+        self.x("NS.OpenSettings(); P = MarketTraderFrame.Settings; P.thresholds.scripts.OnClick(); for _, r in ipairs(P.thr) do if r.t[1] == 'least' then B = r.box end end")
+        self.x("B:SetText(123456)"); self.assertEqual([self.e(f"B.box[{i}].text") for i in (1, 2, 3)], ["12", "34", "56"]); self.assertEqual(self.e("B:GetText()"), "12g 34s 56c")
+        self.x("B.box[1].text = ''; B.box[2].text = '150'; B.box[3].text = ''; B.box[2].scripts.OnTextChanged(B.box[2], true)"); self.assertEqual(self.e("NS.T('least')"), 15000)
+        self.x("B.box[2].scripts.OnEditFocusLost(B.box[2])"); self.assertEqual([self.e(f"B.box[{i}].text") for i in (1, 2)], ["1", "50"])      # 150s becomes 1g 50s
+        self.x("B.box[1].text = '2g 20s'; B.box[1].scripts.OnTextChanged(B.box[1], true)"); self.assertEqual(self.e("NS.T('least')"), 22000); self.assertEqual(self.e("B.box[2].text"), "20")
+        self.x("B:SetStep(100); B:SetText(12345)"); self.assertEqual(self.e("B:GetText()"), "1g 23s"); self.assertEqual(self.e("B.box[3].text"), "")
+
+    # The Sell panel: what you paid and how long ago, profit as you type, a held tag, a reminder, and alternating rows.
+    def test_paid_and_held_on_the_sell_panel(self):
+        self.x("""MarketTraderDB.log = { 'B|' .. (T - 3 * 86400) .. '|Bankalt|704||20|400|timed3|60|' .. (T - 60), 'B|' .. (T - 86400) .. '|Bankalt|704||10|600|timed3|90|' .. (T + 86400) }
+            give('Bankalt', 0, 704, 30); NS.Hold(); X = NS.InvestIndex()[704]""")
+        self.assertEqual(self.e("X.n"), 30); self.assertEqual(self.e("X.each"), 20); self.assertEqual(self.e("X.days"), 3); self.assertTrue(self.e("X.late"))     # oldest first
+        self.assertEqual(self.e("NS.InvestCost(X, 25)"), 20 * 20 + 5 * 60)
+        self.assertTrue(self.e("NS.HeldText(X)").startswith("Paid 20c each, 3 days ago. "), self.e("NS.HeldText(X)"))
+        self.x("SAID = {}"); self.assertEqual(self.e("NS.OverdueReminder()"), 1); self.assertIn("1 investment is past its sell-by date: Eel (held 3 days).", self.e("table.concat(SAID, ' ')"))
+        self.x("NS.OpenSide(); NS.Refresh(); V = MarketTraderSideFrame")
+        self.assertIn("held 3d", self.e("(function() for _, r in ipairs(V.rows) do if r.row and r.row.id == 704 then return r.title.text end end end)()"))
+        self.x("fire('AUCTION_HOUSE_SHOW'); for _, x in ipairs(NS.SellList()) do if x.id == 704 then NS.Prepare(x) end end; for _ = 1, #LATE do LATE[1](); table.remove(LATE, 1) end; NS.ShowSale()")
+        self.assertIn("Paid 20c each, 3 days ago.", self.e("V.info.text"))
+        self.x("V.qty.text = '20'; V.price:Type('1s'); NS.ShowSum()"); self.assertIn("Profit +", self.e("V.sum.text"))      # 20 at 95c back, cost 4s
+        self.x("V.price:Type('10c'); NS.ShowSum()"); self.assertIn("Loses", self.e("V.sum.text"))
+        self.x("NS.Refresh()"); self.assertAlmostEqual(self.e("V.rows[1].bg.color[4]"), .55)                   # the one being listed, in your class colour
+        self.x("NS.sale = nil; NS.Refresh()"); self.assertIn(self.e("V.rows[1].bg.color[4]"), (.07, .015))
 
 if __name__ == "__main__":
     unittest.main()

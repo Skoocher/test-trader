@@ -479,7 +479,7 @@ class Addon(unittest.TestCase):
         self.assertEqual(self.posts(), [])
 
     def test_amount_slider_and_box_move_together(self):
-        self.silk(); self.prepare(); self.lua.execute("V = MarketTraderSideFrame; function typed(box, s) box.text = s; box.scripts.OnTextChanged(box, true) end")
+        self.silk(); self.prepare(); self.lua.execute("V = MarketTraderSideFrame; function typed(box, s) if box.Type then box:Type(s) else box.text = s; box.scripts.OnTextChanged(box, true) end end")
         self.assertEqual((self.lua.eval("V.slide.min"), self.lua.eval("V.slide.max"), self.lua.eval("V.slide.value"), self.lua.eval("V.qty.text")), (1, 400, 100, "100"))
         self.lua.execute("V.slide:SetValue(400)"); self.assertEqual(self.lua.eval("V.qty.text"), "400")
         self.lua.execute("typed(V.qty, '37')"); self.assertEqual((self.lua.eval("V.slide.value"), self.lua.eval("V.qty.text")), (37, "37"))
@@ -549,7 +549,7 @@ class Addon(unittest.TestCase):
         self.lua.execute(self.SHOP.replace("500,501", "500") + "; NS.Hold = function() end"); self.assertEqual({r.name: r.how for r in self.plan(5).rows.values()}["Odd Oil"], "auction")                  # can't make what nobody knows
 
     def test_shopping_page(self):
-        self.lua.execute(self.SHOP + """; NS.Hold = function() end; NS.Open('main'); click('Shopping'); P = MarketTraderFrame.Shopping; function typed(box, s) box.text = s; box.scripts.OnTextChanged(box, true) end
+        self.lua.execute(self.SHOP + """; NS.Hold = function() end; NS.Open('main'); click('Shopping'); P = MarketTraderFrame.Shopping; function typed(box, s) if box.Type then box:Type(s) else box.text = s; box.scripts.OnTextChanged(box, true) end end
             function shown() local t = {}; for _, r in ipairs(P.rows) do if r:IsVisible() then t[#t + 1] = PLAIN(r.title.text) .. ' / ' .. PLAIN(r.deal.text) .. ' / ' .. PLAIN(r.why.text) end end return table.concat(t, '\\n') end""")
         self.assertEqual(self.lua.eval("shown()").split("\n")[0], "Big Flask / Alchemy 300 / Tester knows this."); self.assertIn("Hidden Helm / Blacksmithing 290 / None of your characters", self.lua.eval("shown()"))
         self.lua.execute("typed(P.find, 'flask')"); self.assertEqual(len(self.lua.eval("shown()").split("\n")), 1)
@@ -595,7 +595,7 @@ class Addon(unittest.TestCase):
         self.setUp(); self.lua.execute(self.BAGS + "; MarketTrader_Data.timed = { { 1, 601, 1000, 1000, 1300, 9, 90, 0 } }"); r = next(x for x in self.lua.eval("NS.BankList()").values() if x.id == 601); self.assertEqual(r.state, 3)
 
     def test_timed_page(self):
-        self.lua.execute(self.TRADES + """; MarketTraderDB.trade.kind, MarketTraderDB.trade.hold = 'timed', 1; NS.Open('main'); click('Trades'); P = MarketTraderFrame.Trades; function typed(box, s) box.text = s; box.scripts.OnTextChanged(box, true) end
+        self.lua.execute(self.TRADES + """; MarketTraderDB.trade.kind, MarketTraderDB.trade.hold = 'timed', 1; NS.Open('main'); click('Trades'); P = MarketTraderFrame.Trades; function typed(box, s) if box.Type then box:Type(s) else box.text = s; box.scripts.OnTextChanged(box, true) end end
             R = P.table.rows; function names() local t = {}; for _, r in ipairs(R) do if r:IsVisible() then t[#t + 1] = r.x.name end end return table.concat(t, ',') end
             function cells(i) local t = {}; for k, c in ipairs(R[i].cells) do if c:IsShown() then t[#t + 1] = PLAIN(c.text) end end return table.concat(t, ' | ') end
             function tip(i) local title, lines = P.table.tip(R[i].x); return title .. ': ' .. PLAIN(table.concat(lines, ' ')) end""")
@@ -676,7 +676,7 @@ class Addon(unittest.TestCase):
         self.lua.execute("NS.Open('main'); click('Bank'); click('Take out now')"); self.assertEqual(self.lua.eval("count(0, 5, 601)"), 20); self.assertIn("Taken out of the bank: 5 Weed.", self.lua.eval("MarketTraderFrame.Bank.note.text"))
 
     def test_bank_page_picks_amounts(self):
-        self.lua.execute(self.BAGS + "; NS.Open('main'); click('Bank'); P = MarketTraderFrame.Bank; function typed(box, s) box.text = s; box.scripts.OnTextChanged(box, true) end")
+        self.lua.execute(self.BAGS + "; NS.Open('main'); click('Bank'); P = MarketTraderFrame.Bank; function typed(box, s) if box.Type then box:Type(s) else box.text = s; box.scripts.OnTextChanged(box, true) end end")
         self.assertEqual(self.lua.eval("PLAIN(P.rows[1].title.text)"), "Weed  x52"); self.assertIn("List now", self.lua.eval("P.rows[1].deal.text")); self.assertIn("Take out 3.", self.lua.eval("P.rows[1].why.text"))      # only the next batch (a quarter of what sells in 2 hours: 18), less the 15 in your bags
         self.lua.execute("click('Use suggestions')"); self.assertEqual(dict(self.lua.eval("MarketTraderDB.pull.Tester").items()), {601: 3}); self.assertEqual(self.lua.eval("P.rows[1].box.text"), "3")
         self.lua.execute("typed(P.rows[1].box, '9')"); self.assertEqual(self.lua.eval("NS.Pulling(601)"), 9); self.lua.execute("typed(P.rows[1].box, '999')"); self.assertEqual(self.lua.eval("NS.Pulling(601)"), 52)

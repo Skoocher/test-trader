@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.23.0.
+For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.24.0.
 
 You get two things:
 
@@ -243,6 +243,7 @@ Open **Settings**, then **Thresholds**, to set what counts as good enough. Each 
 | | Chance of selling in time, at least | 70% |
 | | Cooldown crafts: chance within a day, at least | 60% |
 | | Total profit, at least | 50s |
+| | Value my time at, an hour (tick box) | 40g, unticked |
 | Trades | Chance of selling in time, at least | 70% |
 | | Profit per trade, at least | 30s |
 | | Deals: under the usual price by at least | 15% |
@@ -256,6 +257,10 @@ Open **Settings**, then **Thresholds**, to set what counts as good enough. Each 
 | | Share of your gold for one item | 25% |
 
 The tracker sends looser suggestions too, down to a 50% chance, a 3% margin and 10s of profit. So lowering a chance or profit shows more straight away, with no wait for the next update. Sales needed and the deal discount can only be raised: the tracker has already filtered with the standard ones.
+
+**Value my time.** Unticked (standard), crafting time isn't counted: buying or making an in-between ingredient is chosen on price alone. Ticked, each minute of crafting counts at your rate, so a route that saves crafting can win even if it costs a little more. The amount is kept while unticked, and it is separate from **Gold an hour of crafting, at least**. Tooltips say which is in use.
+
+**Typing money.** Every money box (the Sell panel price, the Trades filters, money thresholds and price targets) has a gold, a silver and a copper box. Tab moves from one to the next. Silver or copper over 99 carries over when you leave the box (150s becomes 1g 50s), empty boxes count as 0, and pasting "1g 20s" into any of them fills all three. For goods that only sell in whole silver, the copper box is greyed out.
 
 The dashboard has its own **Thresholds** page for the chances, profits and margin, kept in your browser. Gold an hour is only in the game, because only the game can read cast times.
 
@@ -329,7 +334,7 @@ Crafts follow the same rule for how many must sell a day. In the same replay, 18
 
 **Clear list** empties My list, after asking: every job and the kits' shopping. Anything you already bought or made stays yours. **Remove** on a single job or kit takes off just that.
 
-If an ingredient is cheaper to make than to buy, that is added to the list as its own craft.
+If an ingredient is cheaper to make than to buy, that is added to the list as its own craft. This works across every profession, for recipes your characters know. If you hold the raw goods for an in-between step (Oily Blackmouth for Blackmouth Oil, say), making it uses goods you could sell, so their sale value counts against making it, and with **Value my time** ticked, so does the crafting. When buying the step ready-made wins, the Worth making tooltip says so, e.g. "Buy the Blackmouth Oil ready-made: making it would cost 30s less, but use goods worth 1g 10s you could sell and 2 min of crafting", and My list and Shopping follow that route. The Gold an hour column still uses market prices.
 
 | Step | What you press | Where |
 |---|---|---|
@@ -554,9 +559,13 @@ It can only show a bank you have opened with the addon on.
 The panel opens beside the auction house by itself. You can also type `/mkt sell`. To open it by hand instead, untick **Open the Sell panel with the auction house** in Settings.
 
 It has three parts, divided by lines:
-- **Now listing:** the item being prepared, how many are in your bags, and the advice. While it fetches the live price it says **Checking [item]...**, and the boxes stay empty, so you never see the last item's figures.
-- **Your listing:** the choices, amount, price, listing length, what you'd get back, then **Post** and **Skip**. **Skip** leaves this item for the session, like unticking it, and lines up the next one.
-- **Up next:** the tick list below.
+- **Now listing:** the item being prepared, how many are in your bags, and the advice. While it fetches the live price it says **Checking [item]...**, and the boxes stay empty, so you never see the last item's figures. For goods you bought, a line says what you paid and when, and the target and sell-by date, e.g. "Paid 21s 98c each, 3 days ago. Target 32s 97c by Wed 23, on track". It turns amber once the sell-by date has passed. Several purchases count oldest first, as on the Investments page; hover the item's line for each one.
+- **Your listing:** the choices, amount, price, listing length, what you'd get back, then **Post** and **Skip**. **Skip** leaves this item for the session, like unticking it, and lines up the next one. For goods you bought, it also shows the profit on what you paid after the cut, updating as you type, or **Loses** in amber.
+- **Up next:** the tick list below. Rows alternate light and dark, the item being prepared is in your class colour, and skipped ones are grey. Goods you bought carry a small **held 5d** tag, amber once past the sell-by date.
+
+**A reminder.** Once each visit to the auction house, chat lists any investments past their sell-by date and how long you've held them.
+
+**Sell or craft?** For raw goods it is about to list, it checks the recipes your characters know that use them. If crafting first brings in more, by at least your **Gold an hour of crafting** for the time it takes, the row says **craft: +12g** and Now listing explains, e.g. "Worth more crafted: 20 Plaguebloom into 10 ..., 12g 40s more than selling them, about 2 min of crafting (about 370g an hour). Zug knows it." It counts the products after the cut, the other ingredients at market or vendor price, and only as many as sell in a day or so. Time is the cast time. Cooldown crafts are left out. **Craft instead**, next to Post, adds the crafts to My list (starting with sending the goods, if another character knows the recipe) and skips the raw goods for the session. With your time valued, crafting has to beat that too. Tick **Sell or craft: include recipes I can learn** in Settings to count recipes a character could learn; the trainer's fee isn't known, so it isn't counted.
 
 **Choices.** The usual suggestion is filled in, with up to three other choices beside it as buttons. Each shows its price, length and chance of selling. Hover for what you'd get back and the profit, and click one to fill it in.
 - **For goods you bought** (investments):

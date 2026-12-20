@@ -74,6 +74,7 @@ function ns.BreakEven(paid, deposit) return math.ceil((paid + (deposit or 0) * F
 -- would take longer isn't skipped. The dashboard uses the same rule (postPrice in web/index.html), so change both together.
 local GAP, QUICK, LATER, FEW, USUAL, DEAR = .9, 2, 6, .1, .9, 1.5
 local function step() return C_AuctionHouse.SupportsCopperValues and C_AuctionHouse.SupportsCopperValues() and 1 or 100 end
+ns.PriceStep = step
 local function below(price) local s = step(); return math.max(s, math.ceil(price / s) * s - s) end
 local function about(h) return h < 1 and "under an hour" or h < 1.5 and "about an hour" or h < 36 and ("about %d hours"):format(math.floor(h + .5)) or ("about %d days"):format(math.floor(h / 24 + .5)) end
 
@@ -187,6 +188,7 @@ function ns.Unskip() ns.sessionSkip = {}; ns.PrepareNext() end
 -- Everything you could list, with the things to list now at the top. all: add goods held elsewhere (see AwayList).
 function ns.SellList(all)
     local have, names, out = {}, {}, {}
+    local held = ns.InvestIndex and ns.InvestIndex() or {}
     eachSlot(function(c) have[c.itemID] = (have[c.itemID] or 0) + num(c.stackCount); names[c.itemID] = c.itemName end)
     local function row(id, qty, bank)
         local d = ns.Item(id)
@@ -196,7 +198,7 @@ function ns.SellList(all)
         if not ((d and d.signal ~= "Vendor" and price > 0) or paid) then return end
         -- How many: the cautious batch (or one you chose before), less what is already up.
         local lp, lwhy = ns.ListPlan(id, price, qty, paid)
-        local r = { id = id, name = d and d.name or names[id] or ("Item " .. id), have = qty, listed = listed, paid = paid, price = price, bank = bank, plan = lp,
+        local r = { id = id, name = d and d.name or names[id] or ("Item " .. id), have = qty, listed = listed, paid = paid, price = price, bank = bank, plan = lp, invest = held[id],
             qty = math.min(qty, math.max(0, (ns.DB.batch[id] or lp and lp.batch or DEFAULT_BATCH) - listed)) }
         r.each = price > 0 and price * cut() - (paid or 0) or 0
         r.state, r.why = ns.Advice(d, plan and plan.base or price)
@@ -229,6 +231,7 @@ function ns.SellList(all)
             r.state = BANK
         end
         r.skipped = ns.sessionSkip[id] and true or nil
+        if r.state == NOW and not bank and ns.CraftInstead then local ok, c = pcall(ns.CraftInstead, id, qty); r.craft = ok and c or nil end
         r.ticked = r.state == NOW and not r.skipped and r.qty > 0 or nil
         out[#out + 1] = r
     end
@@ -380,7 +383,7 @@ function ns.Prepare(row)
     if old and old.stage == "checking" and old.id and old.id ~= row.id then ns.CancelSearch(old.id) end
     if not ns.Location(row.id) then ns.sale = { note = row.name .. " isn't a stacking good. List it on the game's own Sell tab" .. (row.price > 0 and " at about " .. ns.Money(math.max(row.price, row.paid and ns.BreakEven(row.paid) or 0)) or "") .. ".", stage = "idle" }; return tell(ns.sale.note) end
     ns.sale = { id = row.id, name = row.name, qty = math.max(1, row.qty > 0 and row.qty or math.min(row.have, ns.Batch(row.id))), have = row.have,
-        paid = row.paid, price = row.price, guess = row.price, listed = row.listed, duration = 2, stage = "checking", target = row.target, hours = row.hours }
+        paid = row.paid, price = row.price, guess = row.price, listed = row.listed, duration = 2, stage = "checking", target = row.target, hours = row.hours, craft = row.craft, invest = row.invest }
     ns.sale.asked = ns.sale.qty
     ns.Trace("prepare", row.name .. " x" .. ns.sale.qty)
     tell("Checking live prices for " .. row.name .. "...")
@@ -391,6 +394,17 @@ function ns.Prepare(row)
         ns.Reprice()
     end
     ns.Levels(row.id, ready)
+end
+
+-- Craft instead: the crafts go on My list, and the raw goods are skipped for the session.
+function ns.CraftInsteadSale()
+    local s = ns.sale
+    local c = s and s.craft
+    if not c then return end
+    local said = ns.AddJob(c.product, math.floor(c.makes + 1e-9))
+    ns.Trace("craft", ("%s into %s"):format(s.name, ns.GoodName(c.product)))
+    ns.SetSkip(s.id, true)
+    ns.Say(said)
 end
 
 -- Skip: leave this one for the session (like unticking it) and line up the next.

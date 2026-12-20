@@ -158,7 +158,7 @@ class Crafting(unittest.TestCase):
         self.assertIn("buy:156 Herb", self.e("steps()"))
 
     def test_page(self):
-        self.x("""NS.Open('main'); click('Crafting'); P = MarketTraderFrame.Crafting; function typed(b, s) b.text = s; b.scripts.OnTextChanged(b, true) end; W = P.table.rows
+        self.x("""NS.Open('main'); click('Crafting'); P = MarketTraderFrame.Crafting; function typed(b, s) if b.Type then b:Type(s) else b.text = s; b.scripts.OnTextChanged(b, true) end end; W = P.table.rows
             function cells(i) local t = {}; for _, c in ipairs(W[i].cells) do if c:IsShown() then t[#t + 1] = PLAIN(c.text) end end return table.concat(t, ' | ') end""")
         self.assertEqual(self.e("cells(1)"), "Flask | List when made | 3s 10c | 49s 99c | +5g | 95%"); self.assertEqual(self.e("W[1].box.text"), "12")
         self.assertIn("Alch knows it.", self.e("table.concat(select(2, P.table.tip(W[1].x)), ' ')"))

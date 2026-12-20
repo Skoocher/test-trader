@@ -94,6 +94,97 @@ local function editBox(parent, typed)
     b:SetScript("OnTextChanged", function(_, byHand) if byHand then typed(b:GetText() or "") end end)
     return b
 end
+-- Gold, silver and copper boxes, each with its coin. SetText takes "1g 20s" or copper; GetText gives the amount back as
+-- text ("1g 20s", or "" when all three are empty), so it reads like a single box. Tab moves gold, silver, copper. Silver
+-- and copper above 99 carry over when you leave the box; pasting "1g 20s" into any box fills all three.
+local COIN = { "Interface\\MoneyFrame\\UI-GoldIcon", "Interface\\MoneyFrame\\UI-SilverIcon", "Interface\\MoneyFrame\\UI-CopperIcon" }
+local function exactMoney(c)                                                       -- every coin, even copper on big amounts
+    local g, s, k, out = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100, {}
+    if g > 0 then out[#out + 1] = g .. "g" end
+    if s > 0 then out[#out + 1] = s .. "s" end
+    if k > 0 then out[#out + 1] = k .. "c" end
+    return #out > 0 and table.concat(out, " ") or "0c"
+end
+local function moneyBox(parent, typed)
+    local m = CreateFrame("Frame", nil, parent)
+    m.box, m.coin, m.text = {}, {}, ""
+    local function digits(b) return tonumber(((b:GetText() or ""):gsub("%s", ""))) end
+    local function read()
+        local g, s, c = digits(m.box[1]), digits(m.box[2]), digits(m.box[3])
+        if not (g or s or c) then return nil end
+        return math.floor((g or 0) * 10000 + (s or 0) * 100 + (m.noCopper and 0 or (c or 0)) + .5)
+    end
+    local function show(c)
+        m.filling = true
+        if not c then for i = 1, 3 do m.box[i]:SetText("") end
+        else
+            local g, s, k = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+            m.box[1]:SetText(g > 0 and tostring(g) or "")
+            m.box[2]:SetText(s > 0 and tostring(s) or "")
+            m.box[3]:SetText((k > 0 or c == 0) and not m.noCopper and tostring(k) or "")
+        end
+        m.filling = false
+        m.text = c and exactMoney(c) or ""
+    end
+    for i = 1, 3 do
+        local b = CreateFrame("EditBox", nil, m, "InputBoxTemplate"); b:SetAutoFocus(false); b:SetFontObject(ns.Font.small)
+        b:SetMaxLetters(i == 1 and 12 or 8); b:SetJustifyH("RIGHT")
+        b:SetScript("OnEscapePressed", function(e) e:ClearFocus() end); b:SetScript("OnEnterPressed", function(e) e:ClearFocus() end)
+        b:SetScript("OnTabPressed", function()
+            local n = i % 3 + 1
+            if n == 3 and m.noCopper then n = 1 end
+            m.box[n]:SetFocus()
+        end)
+        b:SetScript("OnEditFocusGained", function(e) if i == 3 and m.noCopper then e:ClearFocus() end end)
+        b:SetScript("OnEditFocusLost", function() if not m.filling then local c = read(); if c then show(c) end end end)   -- 150s becomes 1g 50s
+        b:SetScript("OnTextChanged", function(_, byHand)
+            if m.filling or not byHand then return end
+            local words = b:GetText() or ""
+            if words:find("[^%d%s]") then
+                local c = words:find("[gscGSC]") and ns.ParseMoney(words)              -- pasted "1g 20s"
+                if c then show(c); b:ClearFocus() else typed(words); return end          -- anything else: the page says how to type it
+            end
+            local c = read(); m.text = c and exactMoney(c) or ""
+            typed(m.text)
+        end)
+        local coin = m:CreateTexture(nil, "ARTWORK"); coin:SetTexture(COIN[i])
+        m.box[i], m.coin[i] = b, coin
+    end
+    function m:GetText() return m.text end
+    function m:SetText(words)
+        local c = type(words) == "number" and words or ns.ParseMoney(words or "")
+        if c and m.noCopper then c = math.floor(c / 100) * 100 end
+        show(c)
+    end
+    -- What typing into it does, in one go (for paste-like changes and tests).
+    function m:Type(words)
+        m:SetText(words)
+        typed(tostring(words or ""):find("%S") and m.text == "" and tostring(words) or m.text)
+    end
+    function m:HasFocus() for i = 1, 3 do if m.box[i]:HasFocus() then return true end end return false end
+    function m:ClearFocus() for i = 1, 3 do m.box[i]:ClearFocus() end end
+    -- Items that sell in whole silver: the copper box is greyed out.
+    function m:SetStep(step)
+        local off = step and step >= 100 or false
+        if off == (m.noCopper or false) then return end
+        m.noCopper = off or nil
+        m.box[3]:EnableMouse(not off); m.box[3]:SetAlpha(off and .35 or 1); m.coin[3]:SetAlpha(off and .35 or 1)
+        if off then m.box[3]:ClearFocus(); m.filling = true; m.box[3]:SetText(""); m.filling = false end
+    end
+    function m:SetSize(w, h)
+        m:SetWidth(w); m:SetHeight(h)
+        local icon, x = math.max(10, h * .55), 0
+        for i, share in ipairs({ .42, .29, .29 }) do
+            local seg = w * share
+            local b = m.box[i]
+            b:ClearAllPoints(); b:SetPoint("TOPLEFT", m, "TOPLEFT", x + 5, 0); b:SetWidth(math.max(14, seg - icon - 8)); b:SetHeight(h)
+            m.coin[i]:ClearAllPoints(); m.coin[i]:SetPoint("LEFT", b, "RIGHT", 1, 0); m.coin[i]:SetSize(icon, icon)
+            x = x + seg
+        end
+    end
+    m:SetSize(120, 20)
+    return m
+end
 local function tickBox(parent, words, click)
     local b = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
     b.label = text(parent, "small"); b.label:SetText(words or "")
@@ -229,6 +320,7 @@ local CHECKS = {
     { "On hover, show what herbs are worth", "herbs" }, { "On hover, show what ore veins are worth", "veins" }, { "On hover, show what beasts are worth to skin", "beasts" },
     { "This character has Bartering (5% off vendors)", function(v) if v == nil then return (ns.HasBartering()) end; ns.SetBartering(v) end },
     { "I have a Greenhouse", "greenhouse" },
+    { "Sell or craft: include recipes I can learn", "learnable" },
 }
 
 -- Thresholds: money typed like 20g or 50s, the rest as plain numbers.
@@ -290,12 +382,16 @@ local function settingsPage()
         if not p.heads[t[2]] then local h = text(c, "title"); h:SetText(t[2]); p.heads[t[2]] = h; p.heads[#p.heads + 1] = t[2] end
         local r = { t = t }
         r.label = text(c, "small"); r.label:SetText(t[3])
-        r.box = editBox(c, function(words)
+        r.box = (t[8] == "money" and moneyBox or editBox)(c, function(words)
             local v = threshRead(t, words)
             if not v then p.thrSaid = ("Type %s for: %s."):format(t[8] == "money" and "an amount like 20g or 50s" or "a number", t[3]:lower()); return end
             p.thrSaid = nil
             if t[1] == "sure" then ns.DB.ui.sure = math.max(80, math.min(95, math.floor(v / 5 + .5) * 5)) else ns.SetT(t[1], v) end
         end)
+        if t.tick then
+            r.tick = CreateFrame("CheckButton", nil, c, "UICheckButtonTemplate")
+            r.tick:SetScript("OnClick", function() if type(ns.DB.thr) ~= "table" then ns.DB.thr = {} end; ns.DB.thr[t.tick] = r.tick:GetChecked() and true or nil; ns.Refresh() end)
+        end
         r.reset = button(c, "Reset", function()
             if t[1] == "sure" then ns.DB.ui.sure = 90 else ns.SetT(t[1], nil) end
             r.box:ClearFocus(); ns.Refresh()
@@ -331,7 +427,7 @@ function fitSettings(p, width, height, t)
     p.keepInv:SetShown(not thr and p.askInv and true or false)
     for _, b in ipairs(p.play) do b:SetShown(not thr); b.label:SetShown(not thr) end
     for _, name in ipairs(p.heads) do p.heads[name]:SetShown(thr) end
-    for _, r in ipairs(p.thr) do for _, x in ipairs({ r.label, r.box, r.reset, r.note }) do x:SetShown(thr) end end
+    for _, r in ipairs(p.thr) do for _, x in ipairs({ r.label, r.box, r.reset, r.note, r.tick }) do x:SetShown(thr) end end
     p.thrHelp:SetShown(thr)
     if thr then
         local last
@@ -341,8 +437,9 @@ function fitSettings(p, width, height, t)
         for _, r in ipairs(p.thr) do
             if r.t[2] ~= last then last = r.t[2]; y = y + 6 * t; at(p.heads[last], 4, -y); y = y + 20 * t end
             local function high(f) return f.GetStringHeight and f:GetStringHeight() or f:GetHeight() end
-            at(r.label, 8, -y - 4 * t); r.label:SetWidth(labelW - 4)
-            r.box:ClearAllPoints(); r.box:SetPoint("TOPLEFT", 8 + labelW, -y); r.box:SetSize(80 * t, 20 * t)
+            at(r.label, 8, -y - 4 * t); r.label:SetWidth(labelW - 4 - (r.tick and 22 * t or 0))
+            if r.tick then r.tick:ClearAllPoints(); r.tick:SetPoint("TOPLEFT", 8 + labelW - 22 * t, -y); r.tick:SetSize(20 * t, 20 * t) end
+            r.box:ClearAllPoints(); r.box:SetPoint("TOPLEFT", 8 + labelW, -y); r.box:SetSize((r.t[8] == "money" and 120 or 80) * t, 20 * t)
             r.reset:ClearAllPoints(); r.reset:SetPoint("TOPLEFT", 14 + labelW + 80 * t, -y); r.reset:SetSize(46 * t, 20 * t)
             y = y + math.max(22 * t, high(r.label) + 8 * t)
             local note = r.note:GetText()
@@ -398,10 +495,12 @@ local function fillSettings(p)
         local t = r.t
         local v = t[1] == "sure" and (ns.DB.ui.sure or 90) or ns.T(t[1])
         if not r.box:HasFocus() then r.box:SetText(threshText(t, v)) end
+        if r.tick then r.tick:SetChecked(ns.DB.thr and ns.DB.thr[t.tick] and true or false) end
         local def = t[1] == "sure" and 90 or ns.ThreshDefault(t[1])
         local low = t[1] ~= "sure" and ns.ThreshMin(t[1])
         local note = ((v ~= def and ("Standard: %s. "):format(threshText(t, def)) or "") .. (low and low > t[5] and ("The tracker uses %s, so it can't go lower. "):format(threshText(t, low)) or "")
-            .. (t[1] == "craftHour" and ("Cast times come from your profession windows; until one is opened, a craft counts as %d seconds."):format(ns.CAST_GUESS) or "")):gsub("%s+$", "")
+            .. (t[1] == "craftHour" and ("Cast times come from your profession windows; until one is opened, a craft counts as %d seconds."):format(ns.CAST_GUESS) or "")
+            .. (t[1] == "timeValue" and (ns.DB.thr and ns.DB.thr.timeOn and "Ticked: crafting time counts at this rate when choosing between making and buying, and between crafting and selling." or "Tick to count crafting time at this rate. Unticked, time isn't counted.") or "")):gsub("%s+$", "")
         r.note:SetText(note)
     end
     for k, b in ipairs(p.play) do if not b:HasFocus() then b:SetText(ns.PlayDay(k) or "") end end
@@ -530,7 +629,7 @@ local function build()
     g.note:SetMaxLines(3)
     local F = ns.DB.trade
     local function price(key, label)
-        local b = editBox(g, function(words)
+        local b = moneyBox(g, function(words)
             F[key] = ns.ParseMoney(words); page = 1
             said = words:find("%S") and not F[key] and "Type prices like 50s, 2g or 1g 20s." or nil
             ns.Refresh()
@@ -538,7 +637,7 @@ local function build()
         b.label = text(g, "small"); b.label:SetText(label); g.boxes[key] = b
         return b
     end
-    price("low", "Price"); price("high", "to"); price("each", "Profit each, min"); price("total", "In all, min")
+    price("low", "Price"); price("high", "to"); price("each", "Profit each"); price("total", "In all")
     local HOLDS = { { "Any length" }, { "Within a day", 1 }, { "Within 3 days", 3 }, { "Within a week", 7 } }
     local CHANCES = { { "Any chance" }, { "60% or better", 60 }, { "70% or better", 70 }, { "80% or better", 80 } }
     g.kind = button(g, "", function()
@@ -582,7 +681,7 @@ local function build()
         end
         y = y - 24 * t
         x = 14
-        for _, o in ipairs({ { "low", 30, 48 }, { "high", 14, 48 }, { "each", 82, 48 } }) do
+        for _, o in ipairs({ { "low", 30, 96 }, { "high", 14, 96 }, { "each", 62, 96 }, { "total", 34, 96 } }) do
             local b = g.boxes[o[1]]
             local need = (o[2] + o[3] + 6) * t + 4
             if x > 14 and x + need > w - 12 then x, y = 14, y - 24 * t end
@@ -590,11 +689,9 @@ local function build()
             x = x + need
         end
         y = y - 24 * t
-        local b = g.boxes.total
-        at(b.label, 14, y - 5 * t); b:ClearAllPoints(); b:SetPoint("TOPLEFT", 14 + 56 * t + 4, y); b:SetSize(48 * t, 20 * t)
-        at(g.sort, 26 + 108 * t, y); g.sort:SetSize(108 * t, 20 * t)
-        at(g.clear, 30 + 216 * t, y); g.clear:SetSize(44 * t, 20 * t)
-        local left = 34 + 260 * t
+        at(g.sort, 12, y); g.sort:SetSize(108 * t, 20 * t)
+        at(g.clear, 16 + 108 * t, y); g.clear:SetSize(44 * t, 20 * t)
+        local left = 20 + 152 * t
         if w - 12 - left >= 130 * t then placeTick(g.fits, left, y + 1, w - 12 - left, t)
         else y = y - 24 * t; placeTick(g.fits, 12, y + 1, w - 26, t) end
         y = y - 24 * t
@@ -775,7 +872,9 @@ local function build()
                 x.chef and ("Master Chef is planned at +%d%%, so the cost each is a little lower."):format(math.floor(x.chef * 100 + .5)) or "",
                 x.effect and "Effect: " .. x.effect or "", x.needs and "|cffffb060" .. x.needs .. "|r" or "",
                 x.slow and "It has a cooldown." or (function() local secs, real = ns.CastTime(x.id); return ("About %s an hour of crafting: %g s a craft%s."):format(ns.Money(math.floor(x.hour or 0)), secs, real and "" or ", an estimate until you open the profession window") end)(),
-                x.timing and x.timing.text or "", num(x.allow) > 0 and ("Profit allows %s each for deposits on listings that expire before it sells."):format(ns.Money(x.allow)) or "" }
+                x.timing and x.timing.text or "",
+                ns.RouteText(x.id, amount(x)) or "",
+                ns.TimeValue() > 0 and ("Your time is valued at %s an hour."):format(ns.Money(ns.T("timeValue"))) or "Time not counted.", num(x.allow) > 0 and ("Profit allows %s each for deposits on listings that expire before it sells."):format(ns.Money(x.allow)) or "" }
         end,
         buttons = { starButton, watchButton, { "Add", can, function(x) add(x.id, amount(x)) end } },
     })
@@ -923,7 +1022,7 @@ local function build()
     -- Three views: find a craft and its shopping list, the watch list, and price targets.
     local function view(on, aim) return function() o.watch, o.aim, page, said = on, aim, 1, nil; if aim then ns.TargetsSeen() end; ns.Refresh() end end
     o.shop, o.watching, o.aiming = button(o, "Shopping list", view(false)), button(o, "Watch list", view(true)), button(o, "Targets", view(false, true))
-    o.aimName, o.aimPrice = editBox(o, function() end), editBox(o, function() end)
+    o.aimName, o.aimPrice = editBox(o, function() end), moneyBox(o, function() end)
     o.aimLabel, o.aimAt = text(o, "small"), text(o, "small"); o.aimLabel:SetText("Item"); o.aimAt:SetText("at or under")
     o.aimAdd = button(o, "Set", function()
         local name, price = o.aimName:GetText() or "", ns.ParseMoney(o.aimPrice:GetText())
@@ -999,8 +1098,8 @@ local function build()
         local y = -26 * t
         if o.aim then
             at(o.aimLabel, 14, y - 5 * t); o.aimName:ClearAllPoints(); o.aimName:SetPoint("TOPLEFT", 14 + 36 * t, y); o.aimName:SetPoint("TOPRIGHT", -14, y); o.aimName:SetHeight(20 * t)
-            at(o.aimAt, 14, y - 29 * t); o.aimPrice:ClearAllPoints(); o.aimPrice:SetPoint("TOPLEFT", 14 + 76 * t, y - 24 * t); o.aimPrice:SetSize(70 * t, 20 * t)
-            o.aimAdd:ClearAllPoints(); o.aimAdd:SetPoint("TOPLEFT", 14 + 152 * t, y - 24 * t); o.aimAdd:SetSize(44 * t, 20 * t)
+            at(o.aimAt, 14, y - 29 * t); o.aimPrice:ClearAllPoints(); o.aimPrice:SetPoint("TOPLEFT", 14 + 76 * t, y - 24 * t); o.aimPrice:SetSize(112 * t, 20 * t)
+            o.aimAdd:ClearAllPoints(); o.aimAdd:SetPoint("TOPLEFT", 14 + 194 * t, y - 24 * t); o.aimAdd:SetSize(44 * t, 20 * t)
             at(o.note, 14, y - 48 * t, -12)
             return 114 * t
         end
@@ -1110,6 +1209,10 @@ local function layoutSide(v)
     head(v.h1)
     at(v.name, 14, -y, -12); y = y + 20 * t
     at(v.note, 14, -y, -12); v.note:SetHeight(58 * t); y = y + 60 * t
+    if v.info:IsShown() then
+        at(v.info, 14, -y, -12); v.info:SetWidth(w - 26)
+        local ih = math.max(14 * t, math.min(v.info:GetStringHeight() or 0, 58 * t)); v.info:SetHeight(ih); y = y + ih + 4 * t
+    end
     divider(v.line1)
     -- 2. Your listing
     head(v.h2)
@@ -1123,16 +1226,18 @@ local function layoutSide(v)
     end
     at(v.amount, 14, -y - 5 * t); v.qty:ClearAllPoints(); v.qty:SetPoint("LEFT", v.amount, "RIGHT", 10, 0); v.qty:SetSize(46 * t, 22)
     v.each:ClearAllPoints(); v.each:SetPoint("LEFT", v.qty, "RIGHT", 8, 0)
-    v.price:ClearAllPoints(); v.price:SetPoint("LEFT", v.each, "RIGHT", 10, 0); v.price:SetSize(80 * t, 22)
-    v.time:ClearAllPoints(); v.time:SetPoint("LEFT", v.price, "RIGHT", 6, 0); v.time:SetSize(66 * t, 22 * t)
+    v.price:ClearAllPoints(); v.price:SetPoint("LEFT", v.each, "RIGHT", 10, 0); v.price:SetSize(104 * t, 22)
+    v.time:ClearAllPoints(); v.time:SetPoint("LEFT", v.price, "RIGHT", 6, 0); v.time:SetSize(58 * t, 22 * t)
     y = y + 26 * t
     at(v.least, 14, -y - 2 * t); v.slide:ClearAllPoints(); v.slide:SetPoint("TOPLEFT", 14 + 14 * t, -y); v.slide:SetSize(w - 28 - 66 * t, 16 * t)
     at(v.most, w - 14 - 46 * t, -y - 2 * t)
     y = y + 20 * t
     placeTick(v.below, 12, -y, w - 26, t); y = y + 24 * t
     at(v.sum, 14, -y, -12); y = y + 30 * t
-    at(v.post, 12, -y); v.post:SetSize((w - 28) * .62, 24 * t)
-    v.skip:ClearAllPoints(); v.skip:SetPoint("TOPRIGHT", -12, -y); v.skip:SetSize((w - 28) * .38, 24 * t)
+    local craft = v.craft:IsShown()
+    at(v.post, 12, -y); v.post:SetSize((w - 32) * (craft and .4 or .62), 24 * t)
+    v.craft:ClearAllPoints(); v.craft:SetPoint("LEFT", v.post, "RIGHT", 4, 0); v.craft:SetSize((w - 32) * .36, 24 * t)
+    v.skip:ClearAllPoints(); v.skip:SetPoint("TOPRIGHT", -12, -y); v.skip:SetSize((w - 28) * (craft and .24 or .38), 24 * t)
     y = y + 28 * t
     divider(v.line2)
     -- 3. Up next
@@ -1169,6 +1274,7 @@ local function buildSide()
         if not r then
             r = CreateFrame("Button", nil, v); v.rows[i] = r
             r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+            r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints()             -- light and dark in turn
             r.title, r.deal = text(r, "small"), text(r, "dim")
             r.title:SetWordWrap(false); r.deal:SetWordWrap(false); r.deal:SetJustifyH("RIGHT")
             r.tick = CreateFrame("CheckButton", nil, r, "UICheckButtonTemplate")
@@ -1183,6 +1289,11 @@ local function buildSide()
                     if x.plan and x.plan.hours then GameTooltip:AddLine(ns.ListWhen(x.id, x.plan.hours), .56, .82, .68, true) end
                     GameTooltip:AddLine("Sells " .. ns.SellsWhen(x.id), .56, .82, .68, true)
                 end
+                if x.invest then
+                    GameTooltip:AddLine(ns.HeldText(x.invest), 1, .82, .4, true)
+                    if #x.invest.lots > 1 then for _, l in ipairs(x.invest.lots) do GameTooltip:AddLine(("  %d at %s each, %s"):format(l.n, ns.Money(l.each), ns.HeldAgo(l.ts)), .8, .8, .8) end end
+                end
+                if x.craft then GameTooltip:AddLine(x.craft.text, .56, .82, .68, true) end
                 GameTooltip:AddLine(x.skipped and "Skipped until you log out or /reload. Tick it to list it." or x.ticked and "Untick to keep it this session." or "Click to prepare it.", .6, .6, .6, true)
                 GameTooltip:Show()
             end)
@@ -1210,6 +1321,16 @@ local function buildSide()
         b:Hide(); v.choice[i] = b
     end
     v.skip = button(v, "Skip", function() ns.SkipSale(); ns.Refresh() end)
+    v.craft = button(v, "Craft instead", function() ns.CraftInsteadSale(); ns.Refresh() end); v.craft:Hide()
+    v.craft:SetScript("OnEnter", function()
+        local c = ns.sale and ns.sale.craft; if not c then return end
+        GameTooltip:SetOwner(v.craft, "ANCHOR_TOP"); GameTooltip:SetText("Craft instead")
+        GameTooltip:AddLine(c.text, 1, 1, 1, true)
+        GameTooltip:AddLine(("Adds %d %s to My list%s, and skips the %s for this session."):format(math.floor(c.makes + 1e-9), ns.GoodName(c.product), c.who and c.who ~= ns.char and ", starting with sending the goods to " .. c.who or "", ns.sale.name), .8, .8, .8, true)
+        GameTooltip:Show()
+    end)
+    v.craft:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    v.info = text(v, "small"); v.info:Hide()
     v.top = text(v, "small"); v.top:SetWordWrap(false)
     v.skipped = button(v, "", function() ns.Unskip(); ns.Refresh() end); v.skipped:Hide()
     v.prev = button(v, "Back", function() sidePage = sidePage - 1; ns.Refresh() end)
@@ -1227,7 +1348,7 @@ local function buildSide()
     v.name:SetWordWrap(false)
     v.amount, v.each = text(v, "small"), text(v, "small"); v.amount:SetText("Amount"); v.each:SetText("Each")
     v.qty = editBox(v, function(words) ns.SlideTo(tonumber(words)); ns.ShowSum() end)
-    v.price = editBox(v, function() ns.ShowSum() end)
+    v.price = moneyBox(v, function() ns.ShowSum() end)
     -- The slider runs from 1 to everything in your bags, and moves with the box.
     v.least, v.most = text(v, "dim"), text(v, "dim"); v.least:SetText("1")
     local d = CreateFrame("Slider", nil, v); v.slide = d
@@ -1261,6 +1382,7 @@ end
 function ns.OpenSide() sidePage = 1; ns.Open("sell") end
 function ns.AutoSide()
     ns.ScanButtons()
+    if ns.OverdueReminder then pcall(ns.OverdueReminder) end
     if ns.IsCollapsed("sell") then ns.Tabs() elseif ns.DB.dock ~= false or ns.IsOpen("sell") then ns.OpenSide() end
 end
 function ns.CloseSide()
@@ -1293,9 +1415,15 @@ local function drawSide()
         local x = list[sidePage - 1 + i]
         r.row = x; r:SetShown(x ~= nil)
         if x then
+            local picked = ns.sale and ns.sale.id == x.id and not x.who
+            if picked then local cr, cg, cb = ns.Face(); r.bg:SetColorTexture(cr, cg, cb, .55)
+            elseif x.skipped then r.bg:SetColorTexture(.5, .5, .5, .10)
+            else r.bg:SetColorTexture(1, 1, 1, (sidePage + i) % 2 == 0 and .07 or .015) end
             local can = x.state == 1 and not x.who and not x.bank and x.qty > 0
             r.tick:SetShown(can); r.tick:SetChecked(x.ticked and true or false)
-            r.title:SetText((x.skipped and "|cff888888" or "|cffffd100") .. x.name .. "|r |cffaaaaaax" .. x.have .. (x.listed > 0 and ", " .. x.listed .. " up" or "") .. (x.who and ", " .. (x.who == ns.char and "your" or x.who .. "'s") .. " " .. x.where or "") .. "|r")
+            r.title:SetText((x.skipped and "|cff888888" or "|cffffd100") .. x.name .. "|r |cffaaaaaax" .. x.have .. (x.listed > 0 and ", " .. x.listed .. " up" or "") .. (x.who and ", " .. (x.who == ns.char and "your" or x.who .. "'s") .. " " .. x.where or "") .. "|r"
+                .. (x.invest and x.invest.days and (" |cff%sheld %dd|r"):format(x.invest.late and "ffb060" or "aaaaaa", x.invest.days) or "")
+                .. (x.craft and not x.skipped and (" |cff8fd0aecraft: +%s|r"):format(ns.Money(math.floor(x.craft.gain))) or ""))
             x.deal = (x.who and "Good to sell, " .. (x.who == ns.char and "in your mailbox" or "on " .. x.who) or ns.STATE[x.state]) .. ((x.state == 1 or x.state == 2 or x.who) and (": %d%s"):format(x.qty, x.price > 0 and " at about " .. ns.Money(x.price) or "") or "")
             r.deal:SetText(x.skipped and "|cff888888skipped|r" or can and ("%d at %s"):format(x.qty, ns.Money(x.price)) or "|cff" .. TINT[x.state] .. (x.who and (x.who == ns.char and "in your post" or "on " .. x.who) or ns.STATE[x.state]) .. "|r")
         end
@@ -1320,8 +1448,15 @@ function ns.ShowSum()
     local v, s = side, ns.sale
     if not s or not s.id then return end
     local qty, price = tonumber(v.qty:GetText()), ns.ParseMoney(v.price:GetText())
-    v.sum:SetText(qty and price and ("You get %s if it all sells. Deposit: %s, returned when it sells."):format(
-        ns.Money(qty * price * (1 - (MarketTrader_Data.cut or 5) / 100)), ns.Money(ns.Deposit(qty))) or "Type an amount, and a price like 73s or 1g 20s.")
+    local back = qty and price and qty * price * (1 - (MarketTrader_Data.cut or 5) / 100)
+    local text = back and ("You get %s if it all sells. Deposit: %s, returned when it sells."):format(ns.Money(back), ns.Money(ns.Deposit(qty))) or "Type an amount, and a price in the gold, silver and copper boxes."
+    local cost = back and (s.invest and ns.InvestCost(s.invest, qty) or s.paid and s.paid * qty)
+    if cost and cost > 0 then
+        local p = back - cost
+        text = text .. "\n" .. (p >= 0 and ("|cff8fd0aeProfit +%s (+%d%%) on what you paid, after the cut.|r"):format(ns.Money(math.floor(p)), math.floor(p / cost * 100 + .5))
+            or ("|cffffb060Loses %s (%d%%) against what you paid.|r"):format(ns.Money(math.floor(-p)), math.floor(-p / cost * 100 + .5)))
+    end
+    v.sum:SetText(text)
 end
 
 -- Shows the prepared listing. The Post button wakes a second after a new item appears, so a double click can't post it.
@@ -1330,10 +1465,18 @@ function ns.ShowSale()
     local v, s = side, ns.sale
     local id = s and s.id
     v.note:SetText(s and s.note or "It sets the price, amount and listing time. Nothing is listed until you click Post.")
+    local info = {}
+    if id and s.invest then info[#info + 1] = ns.HeldText(s.invest) end
+    if id and s.craft and s.stage ~= "posting" then info[#info + 1] = "|cff8fd0ae" .. s.craft.text .. "|r" end
+    local infoText = table.concat(info, "\n")
+    local craftOn = id and s.craft and (s.stage == "ready" or s.stage == "confirm") and true or false
+    local relay = v.info:IsShown() ~= (#info > 0) or v.craft:IsShown() ~= craftOn or (#info > 0 and v.info:GetText() ~= infoText)
+    v.info:SetText(infoText); v.info:SetShown(#info > 0); v.craft:SetShown(craftOn)
+    if relay and v.barHeight then layoutSide(v) end
     v.time:SetText(HOURS[id and s.duration or 2])
     local live = id and (s.stage == "ready" or s.stage == "confirm")
     if live then
-        if s.fresh then s.fresh = nil; v.qty:SetText(tostring(s.qty)); v.price:SetText(ns.Money(s.price)); ns.SlideTo(s.qty); v.most:SetText(tostring(s.have)) end   -- keep anything you typed
+        if s.fresh then s.fresh = nil; v.qty:SetText(tostring(s.qty)); v.price:SetStep(ns.PriceStep()); v.price:SetText(s.price); ns.SlideTo(s.qty); v.most:SetText(tostring(s.have)) end   -- keep anything you typed
         ns.ShowSum()
     else
         v.sum:SetText("")
@@ -1453,6 +1596,7 @@ local function drawShop()
             local why = {}
             if x.whose then why[#why + 1] = "For the " .. x.whose .. "." end
             if x.how == "auction" then why[#why + 1] = ns.num(x.short) > 0 and ("Only %d of these are for sale."):format(x.buy - x.short) or ("Pay up to %s each."):format(ns.Money(x.top)) end
+            if x.route then why[#why + 1] = ("Bought ready-made: making it would use goods worth %s you could sell%s."):format(ns.Money(math.floor(x.route.held)), ns.TimeValue() > 0 and (" and %d min of your time"):format(math.max(1, math.floor(x.route.secs / 60 + .5))) or "") end
             if x.how == "vendor" then why[#why + 1] = ("%s each%s."):format(ns.Money(x.cost / x.buy), x.real and "" or ", from the price list: open the vendor to confirm") end
             if x.how == "craft" then why[#why + 1] = x.saves and x.saves >= 1 and ("Cheaper by %s. Its parts are on this list."):format(ns.Money(x.saves)) or "Its parts are on this list." end
             if x.how == "none" then why[#why + 1] = "Nobody is selling it, as of the last price update." end
@@ -1480,7 +1624,7 @@ local function drawTrades()
     local p, F = win.Trades, ns.DB.trade
     local list, all = tradeRows(F)
     local off = span(p, #list, TRADE_ROWS)
-    for key, b in pairs(p.boxes) do if not b:HasFocus() then b:SetText(F[key] and ns.Money(F[key]) or "") end end
+    for key, b in pairs(p.boxes) do if not b:HasFocus() then b:SetText(F[key] or "") end end
     for _, o in ipairs(ns.SORTS) do if o[2] == (F.sort or "perDay") then p.sort:SetText(o[1]) end end
     p.kind:SetText(F.kind and (LABEL[F.kind] or profession(F.kind)) or "Every kind")
     p.hold:SetText(F.hold and (F.hold == 1 and "Within a day" or F.hold == 3 and "Within 3 days" or "Within a week") or "Any length")

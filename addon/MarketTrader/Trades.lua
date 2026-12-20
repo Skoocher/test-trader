@@ -46,6 +46,7 @@ local THRESH = {
     { "craftChance", "Crafting", "Chance of selling in time, at least", 70, 50, 95, 5, "pct" },
     { "coolChance", "Crafting", "Cooldown crafts: chance within a day, at least", 60, 50, 95, 5, "pct" },
     { "craftLeast", "Crafting", "Total profit, at least", 5000, 1000, 1000000, 1000, "money" },
+    { "timeValue", "Crafting", "Value my time at, an hour", 400000, 0, 100000000, 10000, "money", tick = "timeOn" },
     { "chance", "Trades", "Chance of selling in time, at least", 70, 50, 95, 5, "pct" },
     { "least", "Trades", "Profit per trade, at least", 3000, 1000, 1000000, 1000, "money" },
     { "deal", "Trades", "Deals: under the usual price by at least", 15, 15, 60, 1, "pct" },
@@ -93,6 +94,8 @@ end
 -- How long a craft takes: its cast time, read from the profession window, or an estimate until then.
 ns.CAST_GUESS = 5
 function ns.CastTime(id) local s = ns.DB.cast and ns.DB.cast[id]; return s and s > 0 and s or ns.CAST_GUESS, s ~= nil and s > 0 end
+-- Your time, when you've ticked "Value my time": copper per second of crafting, else 0.
+function ns.TimeValue() return ns.DB.thr and ns.DB.thr.timeOn and ns.T("timeValue") / 3600 or 0 end
 -- Gold an hour of crafting: profit per item x items per craft, over the seconds a craft takes.
 function ns.PerHour(id, eachProfit, makes)
     local secs = ns.CastTime(id)

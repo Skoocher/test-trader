@@ -39,6 +39,58 @@ local function lots()
 end
 
 -- { rows, invested, now, expected }. Each row: id, name, n, each, kind, sell, by, nowEach, status, say, good.
+-- Investments by item, oldest lot first (sold oldest first, as on the Investments page): what you paid, when, the target
+-- and its sell-by. { [id] = { lots, n, each (oldest), ts, days, sell, by, status, late } }
+function ns.InvestIndex()
+    local out = {}
+    for _, r in ipairs(ns.Investments().rows) do
+        local x = out[r.id]
+        if not x then x = { lots = {}, n = 0 }; out[r.id] = x end
+        x.lots[#x.lots + 1] = r; x.n = x.n + r.n
+    end
+    for _, x in pairs(out) do
+        table.sort(x.lots, function(a, b) return num(a.ts) < num(b.ts) end)
+        local o = x.lots[1]
+        x.each, x.ts, x.sell, x.by, x.status = o.each, num(o.ts), o.sell, o.by, o.status
+        x.days = x.ts > 0 and math.floor((ns.now() - x.ts) / 86400) or nil
+        x.late = ns.now() > num(o.by) and true or nil
+    end
+    return out
+end
+function ns.HeldAgo(ts)
+    local d = math.floor((ns.now() - num(ts)) / 86400)
+    if num(ts) <= 0 then return "a while ago" end
+    return d <= 0 and "today" or d == 1 and "yesterday" or d .. " days ago"
+end
+-- "Paid 21s 98c each, 3 days ago. Target 32s 97c by Wed 23, on track."
+function ns.HeldText(x)
+    local tone = x.late and "|cffffb060" or ""
+    return ("Paid %s each, %s. %sTarget %s by %s, %s.%s"):format(ns.Money(x.each), ns.HeldAgo(x.ts), tone, ns.Money(x.sell or 0), date("%a %d", num(x.by)), (x.status or ""):lower(), x.late and "|r" or "")
+end
+function ns.InvestInfo(id) return ns.InvestIndex()[id] end
+-- What the first n of them cost, oldest lots first.
+function ns.InvestCost(x, n)
+    local left, cost = n, 0
+    for _, l in ipairs(x.lots) do
+        local take = math.min(left, l.n); cost = cost + take * l.each; left = left - take
+        if left <= 0 then break end
+    end
+    return cost + math.max(0, left) * x.lots[#x.lots].each
+end
+-- Once each visit to the auction house: investments past their sell-by.
+function ns.OverdueReminder()
+    local late = {}
+    for id, x in pairs(ns.InvestIndex()) do if x.late then late[#late + 1] = x end end
+    if #late == 0 then return end
+    table.sort(late, function(a, b) return a.ts < b.ts end)
+    local names = {}
+    for i, x in ipairs(late) do
+        if i > 4 then names[#names + 1] = ("and %d more"):format(#late - 4); break end
+        names[#names + 1] = ("%s (held %d day%s)"):format(x.lots[1].name, x.days or 0, x.days == 1 and "" or "s")
+    end
+    ns.Say(("%d investment%s past %s sell-by date: %s."):format(#late, #late == 1 and " is" or "s are", #late == 1 and "its" or "their", table.concat(names, ", ")))
+    return #late
+end
 function ns.Investments()
     local out, t = { rows = {}, invested = 0, now = 0, expected = 0 }, ns.now()
     local held = {}
@@ -49,7 +101,7 @@ function ns.Investments()
         if sell <= 0 then sell = d and num(d.usual) > 0 and d.usual or d and d.min or 0 end
         if by <= 0 then by = ts + days(kind) * 86400 end
         local aim = sell * cut()
-        local r = { id = id, name = ns.GoodName(id), n = n, each = each, kind = KIND[kind] or kind, sell = sell, by = by, nowEach = today, key = key }
+        local r = { id = id, name = ns.GoodName(id), n = n, each = each, kind = KIND[kind] or kind, sell = sell, by = by, nowEach = today, key = key, ts = ts }
         local later = MarketTrader_Data.hold and MarketTrader_Data.hold[id]
         if today > 0 and today >= aim * .98 then r.status, r.good, r.say = "Due", true, ("Today's price reaches the target. List it now at about %s."):format(ns.Money(sell))
         elseif t < by then
