@@ -391,8 +391,10 @@ local function buy(s, say)
         return C_AuctionHouse.ConfirmCommoditiesPurchase(deal.id, deal.n)
     end
     if deal and deal.stage == "buying" then return say("Still buying the last one. Try again in a moment.") end
+    local stack = select(8, C_Item.GetItemInfo(s.id))
+    if num(stack) == 1 then return say(ns.GoodName(s.id) .. " doesn't stack, so it can't be bought from here. Search for it on the game's Browse tab.") end
     if deal then pcall(C_AuctionHouse.CancelCommoditiesPurchase) end
-    local this = { id = s.id, n = s.n, cost = s.cost, name = ns.GoodName(s.id), say = say, stage = "asking" }
+    local this = { id = s.id, n = s.n, cost = s.cost, limit = s.limit, note = s.note, name = ns.GoodName(s.id), say = say, stage = "asking" }
     deal = this
     say("Asking for the price...")
     C_AuctionHouse.StartCommoditiesPurchase(s.id, s.n)
@@ -405,10 +407,17 @@ local function buy(s, say)
 end
 function ns.DealPrice(total)
     if not deal or deal.stage == "buying" or num(total) <= 0 then return end
-    deal.stage, deal.total = "offer", num(total)
+    deal.total = num(total)
+    if num(deal.limit) > 0 and deal.total / deal.n > deal.limit * 1.001 then              -- dearer than the trade allows: no Confirm
+        deal.stage = "dear"
+        pcall(C_AuctionHouse.CancelCommoditiesPurchase)
+        deal.say(("%d %s would cost %s, %s each: over the trade's limit of %s each. Nothing was bought. Lower How many, or wait for the price."):format(deal.n, deal.name, ns.Money(deal.total), ns.Money(deal.total / deal.n), ns.Money(deal.limit)))
+        deal = nil; ns.Refresh(); return
+    end
+    deal.stage = "offer"
     local dear = num(deal.cost) > 0 and deal.total > deal.cost * 1.1
-    deal.say(("%d %s for %s, %s each. Press Confirm to buy.%s"):format(deal.n, deal.name, ns.Money(deal.total), ns.Money(deal.total / deal.n),
-        dear and (" |cffffb060That is %d%% more than expected.|r"):format(math.floor((deal.total / deal.cost - 1) * 100 + .5)) or ""))
+    deal.say(("%d %s for %s, %s each. Press Confirm to buy.%s%s"):format(deal.n, deal.name, ns.Money(deal.total), ns.Money(deal.total / deal.n),
+        dear and (" |cffffb060That is %d%% more than expected.|r"):format(math.floor((deal.total / deal.cost - 1) * 100 + .5)) or "", deal.note and " |cffffb060" .. deal.note .. "|r" or ""))
     ns.Refresh()
 end
 function ns.DealDone(ok)
@@ -417,6 +426,7 @@ function ns.DealDone(ok)
     if d then d.say(ok and ("Bought %d %s. Collect them from your mailbox."):format(d.n, d.name) or "The price changed or there weren't enough. Nothing was bought. Press Buy to try again."); ns.Refresh() end
 end
 function ns.DealClosed() deal = nil end
+ns.BuyGoods = buy
 
 local function vendor(s, say)
     if not ns.atMerchant then return say("Open a vendor who sells it first.") end

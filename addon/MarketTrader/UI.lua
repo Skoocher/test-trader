@@ -305,6 +305,13 @@ local function settingsPage()
     end
     p.thrHelp = text(c, "dim")
     p.reset = button(c, "Reset to defaults", function() ns.ResetUI() end)
+    p.clearInv = button(c, "Clear investment history", function()
+        if p.askInv then local n = ns.ClearInvestments(); p.askInv = nil; p.invSaid = ("Cleared %d investment lines. Your gold records and weekly report keep them."):format(n)
+        else p.askInv = true; p.invSaid = nil end
+        ns.Refresh()
+    end)
+    p.keepInv = button(c, "Keep them", function() p.askInv = nil; ns.Refresh() end); p.keepInv:Hide()
+    p.invNote = text(c, "dim")
     p.help = text(c, "dim")
     p.help:SetText("Drag a window to move it, or its bottom corner to resize it. Near the left or right of the screen, or the side of the auction house, it snaps into place. "
         .. "The - button collapses it to a small tab.\nLost a window? Type /mkt reset.")
@@ -320,7 +327,8 @@ function fitSettings(p, width, height, t)
     local thr = p.view == "thr"
     for _, s in ipairs(p.sliders) do s:SetShown(not thr); s.label:SetShown(not thr) end
     for _, b in ipairs(p.checks) do b:SetShown(not thr); b.label:SetShown(not thr) end
-    for _, x in ipairs({ p.playTitle, p.playHelp, p.reset, p.help, p.version }) do x:SetShown(not thr) end
+    for _, x in ipairs({ p.playTitle, p.playHelp, p.reset, p.help, p.version, p.clearInv, p.invNote }) do x:SetShown(not thr) end
+    p.keepInv:SetShown(not thr and p.askInv and true or false)
     for _, b in ipairs(p.play) do b:SetShown(not thr); b.label:SetShown(not thr) end
     for _, name in ipairs(p.heads) do p.heads[name]:SetShown(thr) end
     for _, r in ipairs(p.thr) do for _, x in ipairs({ r.label, r.box, r.reset, r.note }) do x:SetShown(thr) end end
@@ -364,14 +372,26 @@ function fitSettings(p, width, height, t)
     end
     y = y + math.ceil(7 / per) * 24 * t + 8
     at(p.reset, 4, -y); p.reset:SetSize(130 * t, 22 * t)
-    at(p.help, 4, -y - 30 * t); p.help:SetWidth(inner - 8)
-    at(p.version, 4, -y - 30 * t - (two and 46 or 86) * t)
-    p.body:SetSize(inner, y + 30 * t + (two and 64 or 104) * t)
+    y = y + 28 * t
+    at(p.clearInv, 4, -y); p.clearInv:SetSize(math.min(inner - 8, 170 * t), 22 * t)
+    local keepAt = 10 + math.min(inner - 8, 170 * t)
+    if keepAt + 80 * t > inner then y = y + 26 * t; at(p.keepInv, 4, -y) else at(p.keepInv, keepAt, -y) end
+    p.keepInv:SetSize(80 * t, 22 * t)
+    y = y + 26 * t
+    at(p.invNote, 4, -y); p.invNote:SetWidth(inner - 8)
+    y = y + (two and 32 or 46) * t
+    at(p.help, 4, -y); p.help:SetWidth(inner - 8)
+    at(p.version, 4, -y - (two and 46 or 86) * t)
+    p.body:SetSize(inner, y + (two and 64 or 104) * t)
 end
 
 local function fillSettings(p)
     p.version:SetText("Market Trader version " .. ns.Version())
     p.general.face:SetColorTexture(.24, .25, .27, .95); p.thresholds.face:SetColorTexture(.24, .25, .27, .95)
+    local lines = #ns.Investments().rows
+    p.clearInv:SetText(p.askInv and ("Clear all %d lines?"):format(lines) or "Clear investment history")
+    p.invNote:SetText(p.invSaid or p.askInv and "|cffffb060Click again to clear them, or Keep them.|r They leave the Investments page only: your gold records and weekly report keep them." or "Takes everything off the Investments page. Anything you buy afterwards shows up as usual.")
+    if p.keepInv:IsShown() ~= (p.askInv and p.view ~= "thr" or false) and p.refit then p.refit() end
     if p.view == "thr" then p.thresholds.face:SetColorTexture(ns.Face()) else p.general.face:SetColorTexture(ns.Face()) end
     p.thrHelp:SetText(p.thrSaid and "|cffffb060" .. p.thrSaid .. "|r" or "These decide what the Trades, Crafting and Sell pages show. The tracker sends looser suggestions too, so lowering a chance or profit shows more straight away.")
     for _, r in ipairs(p.thr) do
@@ -600,7 +620,7 @@ local function build()
         { "profit", "Total profit", wide = 62, keep = 9, right = true, sort = "profit", get = function(x) return (x.profit >= 0 and "|cff8fd0ae+" or "|cffff7060-") .. ns.Money(math.abs(x.profit)) .. "|r" end },
         { "perDay", "A day", wide = 52, keep = 4, right = true, sort = "perDay", get = function(x) return ns.Money(math.max(0, x.perDay)) end },
         { "hit", "Chance", wide = 46, keep = 5, right = true, sort = "hit", get = function(x) return x.hit and x.hit .. "%" or (x.risk or "") .. " risk" end },
-    }, { name = "trades",
+    }, { name = "trades", button = 48,
         sorted = sorted, sort = sorter,
         box = function(x) return (x.strat == "timed" or x.can) and x.units or nil end,
         typed = function(x, n) ns.SetAmount(x.key, n); ns.Intend(x.id, x.strat == "timed" and "timed" .. x.days or x.strat, x.sell, x.days); said = nil; ns.Refresh() end,
@@ -628,10 +648,34 @@ local function build()
         end,
         buttons = {
             { "Check", function(x) return x.strat == "timed" or x.can end, function(x) ns.Intend(x.id, x.strat == "timed" and "timed" .. x.days or x.strat, x.sell, x.days); say(g)("Checking..."); ns.Check(x.id, x.limit, say(g)) end },
-            { function(x) return ns.Pulling(x.id) > 0 and "Leave" or "Take out" end, function(x) return ns.InBank(x.id) > 0 end, function(x) g.second({ row = x }) end },
+            { function(x) local o = ns.Offer(); return o and o.id == x.id and o.stage == "offer" and "Confirm" or "Buy" end, function(x) return (x.strat == "timed" or x.can) and not x.vendorOnly end, function(x) ns.TradeBuy(x, say(g)) end },
+            { function(x) return num(C_Item.GetItemCount(x.id)) > 0 and "List" or ns.Pulling(x.id) > 0 and "Leave" or "Take out" end,
+              function(x) return num(C_Item.GetItemCount(x.id)) > 0 or ns.InBank(x.id) > 0 end,
+              function(x) if num(C_Item.GetItemCount(x.id)) > 0 then ns.TradeList(x, say(g)) else g.second({ row = x }) end end },
         },
     })
     function ns.ChanceSort() return F.sort end
+    -- Buy: the same two clicks as on My list, never over the trade's limit. Noted as an investment with the trade's target and deadline.
+    function ns.TradeBuy(x, sayIt)
+        local kind = x.strat == "timed" and "timed" .. x.days or x.strat
+        ns.Intend(x.id, kind, x.sell, x.days)
+        local note
+        if x.buyAt and x.buyAt > ns.now() + 1800 then note = ("Usually cheaper %s."):format(date("at %H:00", x.buyAt)) end
+        ns.BuyGoods({ id = x.id, n = math.max(1, math.floor(num(x.units))), cost = num(x.price) * num(x.units), limit = x.limit, note = note }, sayIt)
+    end
+    -- List: the Sell panel, at the trade's price and its listing length.
+    function ns.TradeList(x, sayIt)
+        for _, r in ipairs(ns.SellList()) do
+            if r.id == x.id and not r.bank and not r.who then
+                local row = {}
+                for k, v in pairs(r) do row[k] = v end
+                row.target, row.hours = x.sell, x.listHours
+                ns.OpenSide(); ns.Prepare(row)
+                return sayIt(("%s is ready in the Sell panel at %s. Check it, then click Post."):format(x.name, ns.Money(x.sell)))
+            end
+        end
+        sayIt(x.name .. " isn't in your bags.")
+    end
 
     local n = listPage("Bank", function(p, r)
         ns.Pull(r.row.id, ns.Pulling(r.row.id) > 0 and 0 or r.row.suggest > 0 and r.row.suggest or r.row.bank)
@@ -837,8 +881,14 @@ local function build()
         { "aim", "Target", wide = 54, keep = 4, right = true, get = function(x) return ns.Money(x.sell) end },
         { "by", "Sell by", wide = 46, keep = 2, get = function(x) return date("%a %d", x.by) end },
         { "status", "Status", wide = 58, keep = 9, get = function(x) local c = x.good and "|cff8fd0ae" or x.bad and "|cffff7060" or x.status == "Overdue" and "|cffffb060"; return c and c .. x.status .. "|r" or x.status end },
-    }, { name = "investments", tip = function(x) return x.name, { ("%d held, bought or made for %s each, %s in all. From %s."):format(math.floor(x.n + .5), ns.Money(x.each), ns.Money(x.each * x.n), x.kind),
-        ("Aiming to sell at %s by %s."):format(ns.Money(x.sell), date("%A %d %b", x.by)), "|cff8fd0aeSells|r " .. ns.SellsWhen(x.id), x.say } end })
+    }, { name = "investments", button = 52, tip = function(x) return x.name, { ("%d held, bought or made for %s each, %s in all. From %s."):format(math.floor(x.n + .5), ns.Money(x.each), ns.Money(x.each * x.n), x.kind),
+        ("Aiming to sell at %s by %s."):format(ns.Money(x.sell), date("%A %d %b", x.by)), "|cff8fd0aeSells|r " .. ns.SellsWhen(x.id), x.say,
+        "Remove takes it off this page only. Your gold records and weekly report keep it." } end,
+        buttons = { { function(x) return v.removing == x.key and "Sure?" or "Remove" end, function(x) return x.key ~= nil end, function(x)
+            if v.removing == x.key then ns.HideInvestment(x.key); v.removing, said = nil, nil
+            else v.removing = x.key; said = ("Click Sure? to take %d %s off Investments. Your gold records and weekly report keep it."):format(math.floor(x.n + .5), x.name) end
+            ns.Refresh()
+        end } } })
 
     local k = listPage("Stock", function() end)
     k.find = editBox(k, function() page = 1; ns.Refresh() end)
@@ -1551,7 +1601,7 @@ function ns.Refresh()
     elseif tab == "Investments" then
         local p, I = win.Investments, ns.Investments()
         local off = span(p, #I.rows, INVEST_ROWS)
-        p.note:SetText(#I.rows == 0 and "Nothing yet. Goods you buy from Daily, 3 days, Weekly or Chances, or make from the Crafting tab, show here until they sell. Empty your mail with the addon on so purchases are recorded."
+        p.note:SetText(said or #I.rows == 0 and "Nothing yet. Goods you buy from Daily, 3 days, Weekly or Chances, or make from the Crafting tab, show here until they sell. Empty your mail with the addon on so purchases are recorded."
             or ("Invested %s in %d. Worth %s at today's prices, %s at their targets: |cff%s%s%s|r expected. Hover over a line for advice."):format(ns.Money(I.invested), #I.rows, ns.Money(I.now), ns.Money(I.expected),
                 I.expected >= I.invested and "8fd0ae" or "ff7060", I.expected >= I.invested and "+" or "-", ns.Money(math.abs(I.expected - I.invested))))
         p.table.fill(I.rows, off)
@@ -1591,6 +1641,7 @@ SlashCmdList.MARKETTRADER = function(msg)
     if msg:find("^%s*target") then ns.Say(ns.TargetCommand(raw:gsub("^%s*[Tt]arget%s*", "")))
     elseif msg:find("^%s*tip") then for _, line in ipairs(ns.TipReport()) do ns.Say(line) end
     elseif msg:find("^%s*version") then ns.Say("version " .. ns.Version() .. ".")
+    elseif msg:find("^%s*repair%s+undo") then ns.Say(ns.UndoRepair()); ns.Refresh()
     elseif msg:find("kit") then tab, page, said = "Kits", 1, nil; ns.Open("main")
     elseif msg:find("sell") then ns.OpenSide()
     elseif msg:find("mail") then ns.OpenMail()

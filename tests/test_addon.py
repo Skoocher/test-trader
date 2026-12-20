@@ -378,6 +378,36 @@ class Addon(unittest.TestCase):
             MAIL = { { kind = 'buyer', name = 'Dreamfoil', bid = 1, count = 200, items = { 13463, 200 }, expires = T + 2592000 }, { kind = 'buyer', name = 'Dreamfoil', bid = 1, count = 100, items = { 13463, 100 }, expires = T + 2592000 } }; fire('MAIL_INBOX_UPDATE')""")
         self.assertEqual([l.split("|")[6] for l in self.log("B")], ["20000", "10000"]); self.assertEqual(self.lua.eval("#MarketTraderDB.transit"), 0)
 
+    # Bought in the game's own window: each letter shows the whole purchase's total. The chat line, or the letters together, share it out.
+    def test_purchase_in_several_letters_shares_the_total(self):
+        letters = "MAIL = { { kind = 'buyer', name = 'Dreamfoil', bid = 142899, items = { 13463, 5 }, expires = T + 2592000 }, { kind = 'buyer', name = 'Dreamfoil', bid = 142899, items = { 13463, 25 }, expires = T + 2592000 }, { kind = 'buyer', name = 'Dreamfoil', bid = 142899, items = { 13463, 35 }, expires = T + 2592000 } }; fire('MAIL_INBOX_UPDATE')"
+        self.lua.execute(letters)
+        self.assertEqual([int(l.split("|")[6]) for l in self.log("B")], [10992, 54961, 76946])                  # 5, 25 and 35 of 65 for 14g 28s 99c
+        self.lua.execute("MarketTraderDB.log = {}; MarketTraderDB.seen = {}; fire('CHAT_MSG_SYSTEM', 'You won an auction for [Dreamfoil]x65 for 14g 28s 99c')")
+        self.assertEqual((self.lua.eval("MarketTraderDB.transit[1].qty"), self.lua.eval("MarketTraderDB.transit[1].paid")), (65, 142899))
+        self.lua.execute(letters); self.assertEqual(sum(int(l.split("|")[6]) for l in self.log("B")), 142899); self.assertEqual(self.lua.eval("#MarketTraderDB.transit"), 0)
+
+    def test_old_purchase_lines_are_repaired_once_and_can_be_undone(self):
+        self.lua.execute("""MarketTraderDB.repaired122 = nil
+            MarketTraderDB.log = { 'B|1797379000|Tester|13463|Dreamfoil|5|142899|deal|0|0', 'B|1797379300|Tester|13463|Dreamfoil|25|142899|deal|0|0', 'B|1797379600|Tester|13463|Dreamfoil|35|142899|deal|0|0',
+                'B|1797479000|Tester|13463|Dreamfoil|10|5000|deal|0|0' }
+            FIXED = NS.RepairPurchases()""")
+        self.assertEqual(self.lua.eval("FIXED"), 3); self.assertEqual([int(l.split("|")[6]) for l in self.log("B")], [10992, 54961, 76946, 5000])
+        self.assertEqual(self.lua.eval("NS.RepairPurchases()"), 0)                                              # only once
+        self.assertIn("Put back 3", self.lua.eval("NS.UndoRepair()")); self.assertEqual(self.log("B")[0].split("|")[6], "142899")
+        self.lua.execute("""MarketTraderDB.repaired122 = nil; MarketTraderDB.log = { 'B|1797379000|Tester|13463|Dreamfoil|20|30000|deal|0|0', 'B|1797379300|Tester|13463|Dreamfoil|20|30000|deal|0|0' }""")
+        self.assertEqual(self.lua.eval("NS.RepairPurchases()"), 0)                                              # two real purchases at 15s each, near its price
+
+    def test_list_from_a_trade(self):
+        self.silk()
+        self.lua.execute("""MarketTrader_Data.timed = { { 1, 14227, 7400, 7300, 8600, 100, 90, 0, 0, 80 } }; HAVE = { [14227] = 400 }; MarketTraderDB.trade.kind = 'timed'
+            NS.Open('main'); click('Trades'); P = MarketTraderFrame.Trades; R = P.table.rows[1]""")
+        self.assertEqual(self.lua.eval("R.buttons[3].label and R.buttons[3].label.text or R.buttons[3].text"), "List")
+        self.lua.execute("R.buttons[3].scripts.OnClick(); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227)")
+        self.assertIn("ready in the Sell panel at 86s", self.lua.eval("P.note.text"))
+        self.assertEqual((self.lua.eval("NS.sale.price"), self.lua.eval("NS.sale.duration")), (8600, 3)); self.assertIn("The trade's price, 86s, for 24 hours.", self.lua.eval("NS.sale.note"))
+        self.assertEqual(self.lua.eval("#POSTS"), 0)                                            # still waits for your Post click
+
     def test_unanswered_live_check_does_not_get_stuck(self):
         self.silk(); self.lua.execute("NS.Prepare(NS.SellList()[1]); LATE[#LATE]()")
         self.assertEqual(self.lua.eval("NS.sale.stage"), "ready"); self.assertIn("may be out of date", self.lua.eval("NS.sale.note"))
@@ -548,8 +578,15 @@ class Addon(unittest.TestCase):
         self.lua.execute("typed(P.boxes.each, 'lots')"); self.assertIn("Type prices like", self.lua.eval("P.note.text"))
         self.lua.execute("typed(P.boxes.low, '900g')"); self.assertIn("Your filters hide all 6", self.lua.eval("P.note.text")); self.lua.execute("click('Clear')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Weed,Fur,Thing,Thing")
         self.lua.execute("MarketTraderDB.trade.kind, MarketTraderDB.trade.hold = 'timed', 1; NS.Refresh()")
-        self.assertFalse(self.lua.eval("R[1].buttons[2]:IsShown()")); self.lua.execute("R[2].buttons[2].scripts.OnClick()"); self.assertEqual(self.lua.eval("MarketTraderDB.pull.Tester[601]"), 50)
-        self.assertEqual(self.lua.eval("R[2].buttons[2].label and R[2].buttons[2].label.text or R[2].buttons[2].text"), "Leave")
+        self.assertFalse(self.lua.eval("R[1].buttons[3]:IsShown()")); self.lua.execute("R[2].buttons[3].scripts.OnClick()"); self.assertEqual(self.lua.eval("MarketTraderDB.pull.Tester[601]"), 50)
+        self.assertEqual(self.lua.eval("R[2].buttons[3].label and R[2].buttons[3].label.text or R[2].buttons[3].text"), "Leave")
+        # Buy: two clicks, never over the trade's limit, and noted as an investment.
+        self.lua.execute("""CONFIRMED = {}; C_AuctionHouse.ConfirmCommoditiesPurchase = function(id, n) CONFIRMED[#CONFIRMED + 1] = id .. 'x' .. n end; C_AuctionHouse.CancelCommoditiesPurchase = function() end
+            fire('AUCTION_HOUSE_SHOW'); R[2].buttons[2].scripts.OnClick(); fire('COMMODITY_PRICE_UPDATED', 1100, 55000)""")
+        self.assertIn("50 Weed for 5g 50s, 11s each. Press Confirm to buy.", self.lua.eval("P.note.text")); self.assertEqual(self.lua.eval("R[2].buttons[2].label and R[2].buttons[2].label.text or R[2].buttons[2].text"), "Confirm")
+        self.lua.execute("R[2].buttons[2].scripts.OnClick()"); self.assertEqual(list(self.lua.eval("CONFIRMED").values()), ["601x50"]); self.assertEqual(self.lua.eval("MarketTraderDB.intent[601].kind"), "timed1")
+        self.lua.execute("NS.DealDone(true); R[2].buttons[2].scripts.OnClick(); fire('COMMODITY_PRICE_UPDATED', 1300, 65000)")
+        self.assertIn("over the trade's limit of 12s each. Nothing was bought.", self.lua.eval("P.note.text")); self.assertEqual(len(self.lua.eval("CONFIRMED")), 1)
         self.lua.execute("MarketTrader_Data.practice = { [1] = { 30, 20, 22, 4 } }; NS.Refresh()"); self.assertIn("In practice so far, 20 of 30 trades like this sold in time", self.lua.eval("tip(2)"))
         self.lua.execute("SlashCmdList.MARKETTRADER('week')"); self.assertEqual(self.lua.eval("MarketTraderDB.trade.hold"), 7)
 
@@ -672,6 +709,17 @@ class Addon(unittest.TestCase):
         self.lua.execute("NS.Open('main'); click('Investments')"); self.assertIn("Invested 20g in 1. Worth 45g 12s at today's prices, 42g 75s at their targets: +22g 75s expected.", self.lua.eval("PLAIN(MarketTraderFrame.Investments.note:GetText())"))
         self.assertEqual(self.lua.eval("PLAIN(MarketTraderFrame.Investments.table.rows[1].cells[8].text)"), "Due")
         self.assertIn("\nI|%d|all|14227~50~4000~3 days~9000~1897638200" % self.lua.eval("T"), self.lua.eval("NS.Export()"))
+        # Remove one line (two clicks), then clear the rest from Settings (two clicks). The log keeps them.
+        self.lua.execute("NS.Open('main'); click('Investments'); V = MarketTraderFrame.Investments; R = V.table.rows[1]; R.buttons[1].scripts.OnClick()")
+        self.assertEqual(self.lua.eval("R.buttons[1].label and R.buttons[1].label.text or R.buttons[1].text"), "Sure?"); self.assertEqual(self.lua.eval("#NS.Investments().rows"), 1)
+        self.lua.execute("R.buttons[1].scripts.OnClick()"); self.assertEqual(self.lua.eval("#NS.Investments().rows"), 0)
+        self.lua.execute("MarketTraderDB.investHide = {}")
+        self.lua.execute("NS.OpenSettings(); P = MarketTraderFrame.Settings; P.clearInv.scripts.OnClick()"); self.assertEqual(self.lua.eval("P.clearInv.text"), "Clear all 1 lines?"); self.assertTrue(self.lua.eval("P.keepInv:IsShown()"))
+        self.lua.execute("P.keepInv.scripts.OnClick()"); self.assertEqual(self.lua.eval("#NS.Investments().rows"), 1)
+        self.lua.execute("P.clearInv.scripts.OnClick(); P.clearInv.scripts.OnClick()"); self.assertEqual(self.lua.eval("#NS.Investments().rows"), 0); self.assertIn("Cleared 1", self.lua.eval("P.invNote.text"))
+        self.assertEqual(len(self.log("B")), 3)                                                   # the records stay
+        self.lua.execute("T = 1797379700; table.insert(MarketTraderDB.log, 'B|' .. T .. '|Tester|13463|Dreamfoil|20|20000|timed1|2000|' .. (T + 86400)); BAGS = { { itemID = 14227, stackCount = 50 }, { itemID = 13463, stackCount = 40 } }; NS.Hold()")
+        self.assertEqual(self.lua.eval("#NS.Investments().rows"), 1)                             # new purchases show as usual
 
     # The auction house only when it beats a vendor for the whole lot, after the cut and the deposits likely lost.
     def test_vendor_or_auction_house(self):

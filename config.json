@@ -20,7 +20,7 @@
   "min_trade_margin_percent": 10,
   "deposit_percent_of_vendor_price": 20,
   "failed_posts_per_sale": 0.6,
-  "compare_with_house_id": 116,
+  "compare_with_house_id": 0,
   "compare_with_house_name": "Blackwater",
 
   "vendor_prices_copper": {

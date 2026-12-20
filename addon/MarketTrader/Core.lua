@@ -133,6 +133,18 @@ end
 function ns.ScanMail()
     local t, used = now(), {}
     for k = #DB.seen, 1, -1 do if DB.seen[k][2] < t - 86400 then table.remove(DB.seen, k) end end
+    -- One purchase can arrive in several letters, each showing the total for the whole purchase. Letters for the same item with the
+    -- same total are counted together, so each takes its share.
+    local together = {}
+    for i = 1, num((GetInboxNumItems())) do
+        local kind, name, _, bid, buyout = GetInboxInvoiceInfo(i)
+        if plain(kind) == "buyer" then
+            local id, qty = attachments(i)
+            id = id or ns.IdFromName(plain(name))
+            local key = tostring(id) .. ":" .. (num(bid) > 0 and num(bid) or num(buyout))
+            together[key] = (together[key] or 0) + qty
+        end
+    end
     for i = 1, num((GetInboxNumItems())) do
         local _, _, _, subject, money, _, days, items = GetInboxHeaderInfo(i)
         subject, money, items = plain(subject), num(money), num(items)
@@ -150,7 +162,12 @@ function ns.ScanMail()
             if qty == 0 then qty = math.max(1, num(count)) end
             id = id or ns.IdFromName(name)
             local paid = num(bid) > 0 and num(bid) or num(buyout)
+            local whole = math.max(together[tostring(id) .. ":" .. paid] or qty, num(count))           -- how many that total paid for
+            local d = ns.Item(id)
+            local usual = d and (num(d.usual) > 0 and d.usual or num(d.min)) or 0
+            if usual > 0 and whole > qty and not (paid / qty >= usual * 1.5 and paid / whole <= usual * 2.5) then whole = qty end   -- two real purchases at the same total
             if isNew(table.concat({ "B", id, qty, paid }, "|"), expires, used) then
+                if whole > qty then paid = math.floor(paid * qty / whole + .5) end
                 local i = ns.IntentFor(id)
                 local strat, sell, by = i and i.kind or ns.Strategy(id), i and i.sell or 0, i and i.by or 0
                 local best                               -- the price agreed at the auction house is the most reliable
@@ -381,7 +398,7 @@ function on.ADDON_LOADED(name)
     if name ~= "MarketTrader" then return end
     MarketTraderDB = type(MarketTraderDB) == "table" and MarketTraderDB or {}
     DB = MarketTraderDB
-    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade", "queue", "sent", "spell", "made", "gather", "cool", "coolSpells", "coolGroup", "amount", "intent", "watch", "watchSaid", "lots", "legacy", "fav", "targets", "needs", "effect", "stationId", "kit", "cast", "thr", "cancelled", "ownedEnd" }) do DB[k] = DB[k] or {} end
+    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade", "queue", "sent", "spell", "made", "gather", "cool", "coolSpells", "coolGroup", "amount", "intent", "watch", "watchSaid", "lots", "legacy", "fav", "targets", "needs", "effect", "stationId", "kit", "cast", "thr", "cancelled", "ownedEnd", "investHide" }) do DB[k] = DB[k] or {} end
     ns.DB = DB
     ns.SetupUI(); ns.ReadyUI(); ns.ReadyMail()
 
@@ -424,6 +441,8 @@ function on.ADDON_LOADED(name)
 end
 function on.PLAYER_LOGIN()
     if ns.ApplyTheme then pcall(ns.ApplyTheme) end
+    local ok, fixed = pcall(ns.RepairPurchases)
+    if ok and num(fixed) > 0 then C_Timer.After(8, function() ns.Say(("corrected %d purchase lines where one purchase came in several letters. Type /mkt repair undo to put them back."):format(fixed)) end) end
     char = clean(UnitName("player"))
     ns.char, ns.loginAt, ns.toldAway = char, now(), nil
     ns.PlaceIcon(); pcall(ns.GatherSince); C_Timer.After(1, function() pcall(ns.AfterReload) end)
@@ -516,7 +535,76 @@ function on.OWNED_AUCTIONS_UPDATED()
     pcall(ns.OwnedNow, left)
     if ns.Refresh then ns.Refresh() end
 end
-function on.CHAT_MSG_SYSTEM(msg) pcall(ns.SoldMessage, msg) end
+function on.CHAT_MSG_SYSTEM(msg) pcall(ns.SoldMessage, msg); pcall(ns.WonMessage, msg) end
+-- "You won an auction for [Elemental Fire]x65 for 14g 28s 99c": the true amount and total, however you bought it.
+function ns.WonMessage(msg)
+    if type(msg) ~= "string" then return end
+    local s = msg:gsub("|T[^|]*[Gg]old[^|]*|t", "g"):gsub("|T[^|]*[Ss]ilver[^|]*|t", "s"):gsub("|T[^|]*[Cc]opper[^|]*|t", "c"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    s = s:gsub("|H.-|h(.-)|h", "%1")
+    local name, qty, money = s:match("^You won an auction for %[?([^%]]-)%]?%s*x(%d+) for (.+)$")
+    if not name then name, money = s:match("^You won an auction for %[?([^%]]-)%]? for (.+)$"); qty = 1 end
+    if not name then return end
+    local paid = ns.ParseMoney and ns.ParseMoney((money:gsub("%.$", "")))
+    local id = ns.IdFromName(clean(name))
+    qty = num(tonumber(qty))
+    if not paid or not id or qty < 1 then return end
+    for _, b in ipairs(DB.transit) do                          -- already noted from the purchase itself: the chat has what was charged
+        if b.id == id and b.char == char and b.qty == qty and now() - num(b.at) < 120 then b.paid, b.chat = paid, true; return end
+    end
+    local i = ns.IntentFor(id)
+    DB.transit[#DB.transit + 1] = { id = id, qty = qty, paid = paid, strat = i and i.kind or ns.Strategy(id), sell = i and i.sell, by = i and i.by, char = char, at = now(), chat = true }
+end
+
+-- Purchases recorded before 1.22 could carry a whole purchase's total on every letter. Once: letters for the same item with the
+-- same total within 2 hours share it by how many each held. The original lines are kept so /mkt repair undo puts them back.
+function ns.RepairPurchases()
+    if DB.repaired122 then return 0 end
+    DB.repaired122 = true
+    local all, open, fixed, backup = {}, {}, 0, {}
+    for k, line in ipairs(DB.log) do
+        local f = { strsplit("|", line) }
+        if f[1] == "B" and num(tonumber(f[7])) > 0 then
+            local key, ts, n = f[3] .. "|" .. f[4] .. "|" .. f[7], num(tonumber(f[2])), num(tonumber(f[6]))
+            local g = open[key]
+            if g and ts - g.last <= 7200 then g.rows[#g.rows + 1] = k; g.n = g.n + n; g.last = ts
+            else g = { rows = { k }, n = n, last = ts, paid = num(tonumber(f[7])) }; open[key] = g; all[#all + 1] = g end
+        end
+    end
+    -- Two real purchases at the same total stay as they are: only merge when the letters' own prices are far above the market's
+    -- and the shared price is in line with it (or, with no price to go by, when the amounts differ, as split letters do).
+    local function looksSplit(g)
+        local f = { strsplit("|", DB.log[g.rows[1]]) }
+        local d = ns.Item(num(tonumber(f[4])))
+        local usual = d and (num(d.usual) > 0 and d.usual or num(d.min)) or 0
+        local most, differ = 0, false
+        for _, k in ipairs(g.rows) do
+            local n = num(tonumber(({ strsplit("|", DB.log[k]) })[6]))
+            most = math.max(most, g.paid / math.max(1, n))
+            if n ~= num(tonumber(f[6])) then differ = true end
+        end
+        if usual > 0 then return most >= usual * 1.5 and g.paid / g.n <= usual * 2.5 end
+        return differ
+    end
+    for _, g in ipairs(all) do
+        if #g.rows > 1 and g.n > 0 and looksSplit(g) then
+            for _, k in ipairs(g.rows) do
+                local f = { strsplit("|", DB.log[k]) }
+                backup[#backup + 1] = { k, DB.log[k] }
+                f[7] = tostring(math.floor(g.paid * num(tonumber(f[6])) / g.n + .5))
+                DB.log[k] = table.concat(f, "|"); fixed = fixed + 1
+            end
+        end
+    end
+    DB.repairBackup = backup
+    return fixed
+end
+function ns.UndoRepair()
+    local b = DB.repairBackup
+    if not b or #b == 0 then return "There's nothing to undo." end
+    for _, x in ipairs(b) do if DB.log[x[1]] then DB.log[x[1]] = x[2] end end
+    DB.repairBackup = nil
+    return ("Put back %d purchase lines as they were."):format(#b)
+end
 function on.AUCTION_CANCELED(id)
     if cancelling and (num(id) == 0 or num(id) == cancelling.id) then
         for _, t in pairs(ns.ids or {}) do for k = #t, 1, -1 do if t[k][1] == cancelling.id then table.remove(t, k) end end end

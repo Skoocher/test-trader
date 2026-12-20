@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.21.0.
+For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.22.0.
 
 You get two things:
 
@@ -217,6 +217,11 @@ One **Trades** page holds every trade: buy now and sell within a day, 3 days or 
 - Price, profit each and profit in all, as before. **Clear** resets them all.
 
 It's sorted by profit a day, so a quick small trade can beat a slow big one. The sort menu has the other orders.
+
+**Buy and List.** Each line has three buttons:
+- **Check:** is the price still there?
+- **Buy:** two clicks, as on My list. The first asks the auction house for the real total for the number in **How many**, the second (**Confirm**) buys. If the real price is over the trade's limit, nothing is bought and it says so. Daily-cycle trades warn you if it isn't their cheap hour yet. Each purchase goes under Investments with the trade's target and deadline. Gear and other goods that don't stack can't be bought from here: use the game's Browse tab.
+- **List:** shows once you have some in your bags. It opens the Sell panel at the trade's price and listing length; then you click **Post**. If they're in the bank, the button says **Take out** instead.
 
 **Hover over a line for when to do it**, in three steps:
 1. **Buy**: now, when you're next on, or for a daily-cycle trade, at the hour it's usually cheapest. If that hour is outside your playtimes, the cheapest hour you're on, as long as it still pays.
@@ -436,6 +441,8 @@ This tab, in game and on the dashboard, lists goods you bought to resell, or mad
 The totals show the gold invested, what it is worth today and the profit expected at the targets.
 
 - Purchases are recorded when you empty your mail with the addon on. Goods you bought for yourself aren't counted.
+- **Big purchases** often arrive in several letters, each showing the total for the whole purchase. The addon takes the real amount and total from the game's "You won an auction for ...x65 for 14g 28s 99c" line, or adds up the letters, and gives each letter its share. Version 1.22 corrected older purchases recorded with the whole total on every letter, once, at login, and said in chat how many. `/mkt repair undo` puts them back as they were.
+- **Remove** on a line takes it off this page, after a second click on **Sure?**. **Settings** has **Clear investment history** for all of them, which also asks first. Either way they leave this page only: your gold records and weekly report still count them. Anything you buy afterwards shows up as usual.
 - Anything sold, sold to a vendor, disenchanted or no longer held on any character is taken off, oldest first.
 - Crafted goods count at what their ingredients cost.
 - **The dashboard** reads this from your trades file and values it at the latest prices.
@@ -794,6 +801,7 @@ Open `config.json` on GitHub and press the pencil. Prices are in copper: 1 silve
 - `crafting`: `"all"`, or a list such as `["alchemy", "tailoring"]`. A shorter list makes the dashboard quicker.
 - `item_ids`: add this if an item can't be found, for example `"item_ids": {"Death Lotus": 123456},`
 - `house_id`: 110 Alliance, 113 Horde, 116 Blackwater (all PvP).
+- `compare_with_house_id`: `0` (the setting now) means no **Other house** trades. Set it to `116` to compare with Blackwater again: buy there and sell at your own house. You have to collect the goods there in person, and the gap can close while you travel.
 
 ## If something goes wrong
 

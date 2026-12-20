@@ -521,6 +521,7 @@ function ns.TradeSteps(x)
         local back = ns.NextActive(start + 3600)
         if not back or back > now + days * 86400 + 86400 then fits = false end
     end
+    x.listHours = length
     local tonight = c and x.kind == "Daily cycle" and buyAt and dayKey(buyAt) == dayKey(now) and c[2] < tonumber(date("%H", buyAt)) or false
     if tonight then out[#out + 1] = "|cff8fd0aeBuy today, sell tomorrow.|r" end
     return out, fits, buyAt, tonight
