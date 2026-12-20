@@ -266,6 +266,41 @@ function ns.Totals(seconds)
     return r
 end
 
+-- Keeps the saved file small: records over 90 days old become monthly totals (money in and out, sales, failed listings).
+-- Kept as they are: purchases still held as investments, and each character's newest gear line.
+ns.KEEP_DAYS = 90
+function ns.Tidy()
+    local cutoff = now() - ns.KEEP_DAYS * 86400
+    local open, newestGear = {}, {}
+    if ns.Investments then
+        local ok, I = pcall(ns.Investments)
+        if ok then for _, r in ipairs(I.rows) do if r.ts then open[r.ts .. ":" .. r.id] = true end end end
+    end
+    for k, line in ipairs(DB.log) do if line:sub(1, 2) == "G|" then local who = line:match("^G|%d+|([^|]*)"); newestGear[who or ""] = k end end
+    if type(DB.months) ~= "table" then DB.months = {} end
+    local keep, folded = {}, 0
+    for k, line in ipairs(DB.log) do
+        local f = { strsplit("|", line) }
+        local ts = tonumber(f[2]) or now()
+        local kind = f[1]
+        local stays = ts >= cutoff or (kind == "B" or kind == "V") and open[ts .. ":" .. (tonumber(f[4]) or 0)] or kind == "G" and newestGear[f[3] or ""] == k
+        if stays then keep[#keep + 1] = line
+        else
+            local m = date("%Y-%m", ts)
+            local t = DB.months[m] or { sales = 0, spent = 0, sold = 0, failed = 0 }
+            DB.months[m] = t
+            if kind == "S" then t.sales = t.sales + num(f[7]) - num(f[9]); t.sold = t.sold + 1
+            elseif kind == "W" then t.sales = t.sales + num(f[7])
+            elseif kind == "B" or kind == "V" then t.spent = t.spent + num(f[7])
+            elseif kind == "X" or kind == "C" then t.failed = t.failed + 1 end
+            folded = folded + 1
+        end
+    end
+    if folded > 0 then DB.log = keep end
+    if #DB.trace > 50 then while #DB.trace > 50 do table.remove(DB.trace, 1) end end
+    return folded
+end
+
 function ns.Export()
     local t = {}
     for _, list in ipairs({ DB.hold, DB.known, DB.source }) do for _, line in pairs(list) do t[#t + 1] = line end end
@@ -422,7 +457,7 @@ function on.ADDON_LOADED(name)
     if name ~= "MarketTrader" then return end
     MarketTraderDB = type(MarketTraderDB) == "table" and MarketTraderDB or {}
     DB = MarketTraderDB
-    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade", "queue", "sent", "spell", "made", "gather", "cool", "coolSpells", "coolGroup", "amount", "intent", "watch", "watchSaid", "lots", "legacy", "fav", "targets", "needs", "effect", "stationId", "kit", "cast", "thr", "cancelled", "ownedEnd", "investHide", "trace" }) do DB[k] = DB[k] or {} end
+    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade", "queue", "sent", "spell", "made", "gather", "cool", "coolSpells", "coolGroup", "amount", "intent", "watch", "watchSaid", "lots", "legacy", "fav", "targets", "needs", "effect", "stationId", "kit", "cast", "thr", "cancelled", "ownedEnd", "investHide", "trace", "mailSeen", "months", "lastOn" }) do DB[k] = DB[k] or {} end
     ns.DB = DB
     ns.SetupUI(); ns.ReadyUI(); ns.ReadyMail()
 
@@ -465,25 +500,28 @@ function on.ADDON_LOADED(name)
 end
 function on.PLAYER_LOGIN()
     if ns.ApplyTheme then pcall(ns.ApplyTheme) end
+    pcall(ns.Tidy)
     local ok, removed = pcall(ns.RepairPurchases)
     if ok and num(removed) > 0 then C_Timer.After(8, function() ns.Say(("removed %d purchase and return lines that were one letter read again as you emptied it. Type /mkt repair undo to put them back."):format(removed)) end) end
     char = clean(UnitName("player"))
     ns.char, ns.loginAt, ns.toldAway = char, now(), nil
+    local lastOn = DB.lastOn[char]
     ns.PlaceIcon(); pcall(ns.GatherSince); C_Timer.After(1, function() pcall(ns.AfterReload) end)
-    C_Timer.After(8, function() ns.Snapshot(); ns.Gear(); ns.Tabs(); pcall(ns.Hold); pcall(ns.TellJobs); pcall(ns.TellNews); pcall(ns.TellCooldowns); pcall(ns.TellWatch); pcall(ns.ReadLegacy); pcall(ns.CheckTargets) end)
-    local age = (now() - (ns.PricesFrom())) / HOUR
-    if MarketTrader_Data.ts == 0 then ns.Say("no prices yet. Install the addon from your dashboard.")
-    elseif age > 6 then ns.Say(("prices are %d hours old. Run \"Update prices\" in the addon folder and /reload, or click Scan at the auction house."):format(age))
-    else ns.Say("type /mkt to see today's chances.") end
+    C_Timer.After(8, function()
+        if MarketTrader_Data.ts ~= 0 then local ok, line = pcall(ns.LoginSummary, lastOn); if ok then ns.Say(line) end end
+        ns.Snapshot(); ns.Gear(); ns.Tabs(); pcall(ns.Hold); pcall(ns.TellJobs); pcall(ns.TellNews); pcall(ns.TellCooldowns); pcall(ns.TellWatch); pcall(ns.ReadLegacy); pcall(ns.CheckTargets)
+    end)
+    if MarketTrader_Data.ts == 0 then ns.Say("no prices yet. Install the addon from your dashboard.") end
     local meta = C_AddOns and C_AddOns.GetAddOnMetadata
     local v = meta and plain(meta("MarketTrader", "Version"))
     if v and MarketTrader_Data.version and v ~= MarketTrader_Data.version then ns.Say(("version %s was installed while the game was running. Close the game completely and start it again."):format(MarketTrader_Data.version)) end
     local h = MarketTrader_Data.history
     if h and h[1] < h[2] then ns.Say(("older prices are still loading on your dashboard: %d of %d items so far. Run \"Update prices\" again later for better advice."):format(h[1], h[2])) end
 end
-function on.PLAYER_LOGOUT() ns.Snapshot(); pcall(ns.Gear) end
+function on.PLAYER_LOGOUT() ns.Snapshot(); pcall(ns.Gear); if char then DB.lastOn[char] = now() end end
 function on.MAIL_INBOX_UPDATE()
     ns.ScanMail(); pcall(ns.ScanMailGoods)
+    if ns.atMail and ns.AutoMailAgain then pcall(ns.AutoMailAgain) end
     if ns.atMail and not ns.toldAway then ns.toldAway = true; pcall(ns.TellAway, ns.loginAt) end      -- once the sale letters are read
     if ns.Watching() then ns.RefreshSoon() end
 end
@@ -500,12 +538,16 @@ function on.AUCTION_HOUSE_SHOW()
     C_Timer.After(2, function() if ns.atAuctionHouse then pcall(C_AuctionHouse.QueryOwnedAuctions, {}); pcall(ns.Hold); pcall(ns.ArriveAt, "auction"); pcall(ns.PrepareNext) end end)
 end
 function on.AUCTION_HOUSE_CLOSED() ns.atAuctionHouse = false; ns.DealClosed(); checking, cancelling, ns.ids, ns.sale = nil, nil, nil, nil; ns.ScanClosed(); ns.Snapshot(); ns.CloseSide() end
+function on.MODIFIER_STATE_CHANGED() if ns.TipShift then ns.TipShift() end end
+function on.GLOBAL_MOUSE_DOWN() if ns.ClickedSomewhere then pcall(ns.ClickedSomewhere) end end
 function on.PLAYER_REGEN_DISABLED() ns.Combat(true) end
 function on.PLAYER_REGEN_ENABLED() ns.Combat(false) end
 function on.DISPLAY_SIZE_CHANGED() if DB then ns.ApplyUI() end end
 function on.UI_SCALE_CHANGED() if DB then ns.ApplyUI() end end
 function on.MAIL_SHOW()
-    ns.atMail = true; ns.Remind(); pcall(ns.AutoMail)
+    ns.atMail, ns.mailRaised = true, nil; ns.Remind(); pcall(ns.AutoMail)
+    if type(DB.mailSeen) ~= "table" then DB.mailSeen = {} end
+    DB.mailSeen[char or "?"] = now()                                        -- for Today: what has ended since
     C_Timer.After(2, function()
         if not ns.atMail then return end
         pcall(ns.Hold); pcall(ns.ArriveAt, "mail"); pcall(ns.MailExpiry)

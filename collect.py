@@ -76,7 +76,7 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=
                             fee=round(analysis.fee(i, cat, cfg), 1), band=timed.band(pasts[i]), hold=d["min"] and timed.better_later(pasts[i], d["min"]) or None, **d) for i, d in info.items()],
                 books={i: ladder(books.get(i, ()), 8) for i in info},
                 ladders={i: ladder(books.get(i, ()), 8) for i in {c["id"] for c in calls + made + chances}},          # for the dashboard's "How many" boxes
-                chances=chances, score=score, timed=calls, practice=practice, workshop=made, made_score=made_score, crafts=crafts, depth=analysis.depth(cat, books, chances, crafts), vendor=cat["vendor"],
+                chances=chances, score=score, timed=calls, practice=practice, workshop=made, made_score=made_score, learnbook=workshop.learnbook(cat, pasts, made, cfg), crafts=crafts, depth=analysis.depth(cat, books, chances, crafts), vendor=cat["vendor"],
                 recipes=[[r["product"], r["qty"], r["reagents"]] for r in cat["recipes"]],
                 makes=[[r["product"], r["qty"], r.get("prof", "alchemy"), (r.get("learn") or {}).get("skill") or 0, int(r["transmute"]), r["reagents"]] for r in cat["recipes"]], professions=cfg["professions"], market=market,
                 plain=sorted(i for i in cat["plain"] if i in info), rules=dict(deal=cfg["deal_discount_percent"], margin=cfg["min_trade_margin_percent"], least=cfg["min_chance_profit_copper"], cheap=cfg["cheap_item_copper"], busy=cfg["min_sales_per_day_cheap"], slow=cfg["min_sales_per_day"],

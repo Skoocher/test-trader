@@ -162,7 +162,8 @@ def lessons(cat):
         known = [ref["items"][str(i)] for i in items or [] if str(i) in ref["items"]]
         best = next((k for k in known if k[1] != "Unknown"), None)
         where = "Unknown" if items is None else "Trainer" if not items else best[1] if best else "Unknown"
-        r["learn"] = {"skill": r.get("skill") or skill or None, "items": items or [], "from": where, "info": best[2] if best else "", "cost": best[3] if best and where == "Vendor" else 0}
+        r["learn"] = {"skill": r.get("skill") or skill or None, "items": items or [], "from": where, "info": best[2] if best else "", "cost": best[3] if best and where == "Vendor" else 0,
+                      "name": (best or (known[0] if known else [None]))[0]}
     return cat
 
 

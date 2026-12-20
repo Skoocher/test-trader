@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.24.1.
+For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.25.0.
 
 You get two things:
 
@@ -127,12 +127,14 @@ Do this on your gaming PC, after the first green tick.
 2. Do what it says at the end: usually just log in, or type `/reload` if you're already playing. If it installed a new version, close the game completely and start it again.
 
 **While you play**
+`/mkt` opens on **Today**: a checklist in the order you'd do things (mail, buying, crafting, the bank, listing, cooldowns, undercut auctions, overdue investments, alerts). Each line says what's waiting and has a button that takes you there. Lines with nothing waiting are ticked off.
+
 1. When **New prices** appears at the top of the window, press it to load them. Do this before you open the auction house, because the screen reloads.
 2. Open the auction house. The Sell panel opens beside it.
 3. Click **Scan** at the top of the window to get live prices. It takes about 10 to 30 seconds.
 4. Untick anything you want to keep, then click **Post** once for each ticked item.
-5. Open **Trades** in `/mkt` for what to buy and resell, filtered to how long you'll hold and when you play, and **Auctions** for what has been undercut.
-6. Going to the bank? Open **Bank** first and choose what to take out. It moves to your bags when you open the bank.
+5. Open **Trades** in `/mkt` for what to buy and resell, filtered to how long you'll hold and when you play, and **My goods > Auctions** for what has been undercut.
+6. Going to the bank? Open **My goods > Bank** first and choose what to take out. It moves to your bags when you open the bank.
 7. Want to craft for profit? Open **Crafting**, set how many and press **Add**. **My list** then gives each character its next step. For anything else you want to make, use **Shopping**.
 8. Empty your mail with this addon on, so your sales and purchases are recorded.
 9. Open **Investments** now and then. It shows what you're holding to sell, and what is due or overdue.
@@ -155,11 +157,19 @@ Double-click **Automatic updates.bat** to turn this on or off. It tells you whic
 
 With automatic updates off, **New prices** still appears. Run **Update prices.bat** first, then press it.
 
+**The pages.** Along the top: **Today**, **Trades**, **Crafting**, **Recipes**, **Shopping**, **My goods**, **Investments**, **Sell** and **Settings**. Some share a button, with smaller buttons under it. A shared button goes back to whichever of its pages you used last.
+- **Shopping**: Shopping list, Alerts (cheap ingredients you watch, and price targets), Kits
+- **My goods**: Stock, Bank, Auctions
+- **Investments**: Holding, Results
+- **Settings**: Settings, Export
+
+**Keys.** In the game's **Key Bindings > AddOns > Market Trader** you can set a key to post the prepared listing, one to skip it, and one to open or close the window. A key press counts as your click, so the game allows it for posting, one listing per press.
+
 **Commands**
 
 | Type | To |
 |---|---|
-| `/mkt` | Open or close the main window |
+| `/mkt` | Open or close the main window (it opens on Today) |
 | `/mkt sell` | Open the Sell panel |
 | `/mkt craft` | Open the crafting list |
 | `/mkt cooldowns` | See every character's cooldowns |
@@ -257,6 +267,8 @@ Open **Settings**, then **Thresholds**, to set what counts as good enough. Each 
 | | Share of your gold for one item | 25% |
 
 The tracker sends looser suggestions too, down to a 50% chance, a 3% margin and 10s of profit. So lowering a chance or profit shows more straight away, with no wait for the next update. Sales needed and the deal discount can only be raised: the tracker has already filtered with the standard ones.
+
+**Presets.** **Careful**, **Balanced** and **Bold** set every threshold at once (all but the value of your time). Careful asks for surer, bigger wins and puts less gold into one item; Bold takes thinner, riskier wins; Balanced is the standard. The one in use is highlighted, and you can still change any threshold after.
 
 **Value my time.** Unticked (standard), crafting time isn't counted: buying or making an in-between ingredient is chosen on price alone. Ticked, each minute of crafting counts at your rate, so a route that saves crafting can win even if it costs a little more. The amount is kept while unticked, and it is separate from **Gold an hour of crafting, at least**. Tooltips say which is in use.
 
@@ -381,9 +393,25 @@ Jobs already on your list say **Cheaper to buy right now** until they're started
 
 **Camp** lists the workstations your characters can make, with what one costs to make and sells for, and how many of your crafts need it. If you have a Greenhouse (or tick **I have a Greenhouse** in Settings), it also shows each seed tier: what a plant is worth against selling the seed. Yields are players' reports, planned on the low side, and the Greenhouse holds one seed for 15 minutes, once an hour.
 
+## Recipes
+
+The **Recipes** page lists recipes none of your characters knows yet that pay, for the professions they have, in two groups:
+- **Worth making** (green): it passes your crafting thresholds at today's prices.
+- **Sometimes worth making** (amber): not today, but it would have paid on 2 or more of the last 14 days at that day's prices, e.g. "5 of 14 days", with the weekday it mostly happens on in the tooltip. Its profit a craft is for a typical good day. Recipes that make under 10s a craft even on a good day aren't listed.
+
+For each one it shows who can learn it (or the skill needed), the profit a craft, where to get it and how many crafts pay it back:
+- **Vendor**: the price, and the vendor's name and zone in the tooltip. The zone comes from the game once a profession window has been opened.
+- **Auction house**: the cheapest copy at the last price update. When both are there, the cheaper is marked.
+- **Pays back in**: for each price, how many crafts at that profit pay for the recipe, e.g. "vendor: 4 crafts, auction house: 3 crafts".
+- Drops, quests and trainers say so. Trainer fees aren't known, so trainer recipes have no payback.
+
+Sort by fastest payback, most profit a craft or name, and filter by profession and by "can learn now" or "need more skill". **Search** shows a recipe for sale in the auction house window.
+
+On **Worth making** (Crafting), **How many** shows the suggested amount in grey when nobody knows the recipe yet, so there's no box to type in. The tooltip says what it's based on, e.g. "Suggests 115: what should sell within 3 days."
+
 ## Consumable kits
 
-Open **Kits** (or `/mkt kits`). Choose a class and spec, a tier and the raid. Raids and battlegrounds show side by side (they take turns in a narrow window).
+Open **Shopping > Kits** (or `/mkt kits`). Choose a class and spec, a tier and the raid. Raids and battlegrounds show side by side (they take turns in a narrow window).
 
 **What goes in a kit.** The lists come from four WoW Forever guides: RankedBoost's class pages, ConquestCapped's raid consumables guide, Icy Veins and Warcraft Tavern. They're in `Kits.lua` in the addon folder, with the sources, so you can change them. Where the guides disagree, both items are offered.
 - **The raid decides the flask.** In Hyjal Summit, the Barrow Deeps and on Mount Hyjal, melee, hunters and tanks use a Natural flask: their 2% only works there. Aggression is used for crit when you're hit capped, Accuracy if you're short of hit, Swiftness for haste, and Precision for tanks. Casters and healers keep their usual flask. In Onyxia's Lair it's Flask of the Titans, Supreme Power or Distilled Wisdom, with Chromatic Resistance as an option.
@@ -459,7 +487,7 @@ Watch the recipes you want to make, and you're told when their ingredients are c
 
 **Add a recipe**, whichever is handiest:
 - Press **Watch** on any craft under **Crafting > Worth making** or **Search**.
-- On the **Watch list**, type a craft's name in **Add a craft** and press Watch.
+- Under **Shopping > Alerts > Cheap ingredients**, type a craft's name in **Add a craft** and press Watch.
 - Type `/mkt watch Major Healing Potion` in chat.
 - Or find a craft under **Shopping** and press **Watch**.
 
@@ -526,7 +554,9 @@ The starting averages for herbs, veins and the better beasts come from what play
 
 ## The Mail panel
 
-It opens beside the game's mailbox, the same way the Sell panel opens beside the auction house. The game's own mailbox works as normal next to it. To open it by hand instead, untick **Open the Mail panel with the mailbox** in Settings, and type `/mkt mail` when you want it.
+It opens beside the game's mailbox, the same way the Sell panel opens beside the auction house. If you folded it to a tab, it still opens when there's gold or goods worth taking.
+
+**Gold.** First, the gold waiting in letters (sales, refunds, outbid money) and how much in all. **Take all the gold** takes it from every letter, one after another. The game's own mailbox works as normal next to it. To open it by hand instead, untick **Open the Mail panel with the mailbox** in Settings, and type `/mkt mail` when you want it.
 
 **Take.** Only what is worth taking out now:
 - ingredients for crafts on this character's list
@@ -557,6 +587,10 @@ It can only show a bank you have opened with the addon on.
 ## Listing in batches (the Sell panel)
 
 The panel opens beside the auction house by itself. You can also type `/mkt sell`. To open it by hand instead, untick **Open the Sell panel with the auction house** in Settings.
+
+**Compact.** Press **Compact** above the Up next list (or tick **Compact Sell panel** in Settings) for a small panel: just the item, one price line, **Post** and **Skip**, and the list. Hover the item for the advice, what you paid, the choices and what you'd get back. **Full view** puts it back.
+
+**Before you over-list.** If the amount would make more listed across all your characters than usually sells in the listing time, it says so under what you'd get back, e.g. "That makes 400 listed across your characters (300 already), but about 120 usually sell in 24 hours."
 
 It has three parts, divided by lines:
 - **Now listing:** the item being prepared, how many are in your bags, and the advice. While it fetches the live price it says **Checking [item]...**, and the boxes stay empty, so you never see the last item's figures. For goods you bought, a line says what you paid and when, and the target and sell-by date, e.g. "Paid 21s 98c each, 3 days ago. Target 32s 97c by Wed 23, on track". It turns amber once the sell-by date has passed. Several purchases count oldest first, as on the Investments page; hover the item's line for each one.
@@ -654,6 +688,8 @@ Open **Shopping** in `/mkt`.
 - **Scroll**: long lists scroll with the mouse wheel, three rows at a time, or by dragging the bar on their right. The line at the bottom says which rows you're seeing.
 - **Collapse**: press **-** to shrink a window to a small tab at the edge. Click the tab to open it again, or drag it up, down or to the other side. The number on **MT** is how many auctions are undercut; on **Sell** it is how many goods are good to list now. A collapsed window stays collapsed next time you play.
 - **Close**: press **x** or Escape.
+- **Back**: sends the window behind the game's own windows (bags, auction house, mailbox, character sheet). Click anywhere on it to bring it forward again. Tick **Keep Market Trader behind game windows** in Settings to make that the standard: the windows come forward while you use them and go back when you click somewhere else.
+- **Tooltips**: show the first three lines. Hold **Shift** for the rest, or tick **Always show full tooltips** in Settings.
 - **Colours**: title bars, borders, scroll bars and the chosen buttons take the logged-in character's class colour, darkened so the text stays easy to read.
 
 Open **Settings** in `/mkt`, or type `/mkt settings`, to change:
@@ -666,12 +702,13 @@ Open **Settings** in `/mkt`, or type `/mkt settings`, to change:
 - the chat line, sound and icon mark when a batch has sold
 - showing the icon, and locking it in place
 - what herbs, ore veins and beasts are worth when you hover over them, each with its own tick
+- keeping the windows behind game windows, full tooltips, and the compact Sell panel
 
 Settings are shared by the characters on your account. If a window goes missing, type `/mkt reset`. That also puts the settings back to normal, but keeps your trades.
 
 ## Your auctions and stock
 
-Open **My stock** on the dashboard, or **Auctions** and **Stock** in `/mkt`.
+Open **My stock** on the dashboard, or **My goods** (Stock, Bank, Auctions) in `/mkt`.
 
 - **My auctions** lists every character's auctions with undercut ones first, how many cheaper units are ahead of yours, and whether to leave it or relist.
 - **Who holds what** lists your tradeable goods by character: bags, bank, mailbox and on auction. You can search it or pick one character. In game, **Stock** shows the same list, and you can search it by item or character. Also in game, hovering over an item shows who holds it.
@@ -735,11 +772,11 @@ Crafting costs cover ingredients only. Thread, dye and flux use Classic vendor p
 
 ## Price targets
 
-Under **Shopping > Targets**, type an item and the most you'd pay, then **Set**. Or type `/mkt target Black Lotus 7g`. When the price gets there:
+Under **Shopping > Alerts > Price targets**, type an item and the most you'd pay, then **Set**. Or type `/mkt target Black Lotus 7g`. When the price gets there:
 - a line in chat,
 - a red mark on the coin icon until you've seen it (clicking the icon opens your targets),
 - a line on the item's tooltip,
-- the item at the top of Targets with a **Search** button that shows it in the auction house window, ready for you to buy,
+- the item at the top of Price targets with a **Search** button that shows it in the auction house window, ready for you to buy,
 - an alert on the dashboard's Home page, once you've added your trades file.
 
 Prices come from the hourly file, a scan, or a live check, whichever is newest.
@@ -773,6 +810,10 @@ Your trades, gear lists and watched items are saved in one browser. To move them
 
 - Profession cooldowns on each character.
 - Your price targets, favourites, kit choices, Master Chef and Bartering ranks, which workstation each recipe needs, and what each consumable does.
+
+**Keeping the file small.** At each login, records over 90 days old are folded into monthly totals: money in and out, sales, and expired or cancelled listings. **Investments > Results** shows those months under **Earlier months**. Purchases you still hold as investments, and each character's newest gear, are kept as they are. The dashboard's My gold only sees the last 90 days in detail from then on.
+
+**When you log in**, one chat line sums up what happened since this character was last on: sales read from the mail, listings that ended, investments past their sell-by date, and how old the prices are.
 
 Purchases are credited to whichever strategy was recommending the item when you bought it. Otherwise they count as your own pick. If you typed an amount on a suggestion, its target price and sell-by date are kept for **My investments**.
 

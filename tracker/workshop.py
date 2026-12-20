@@ -76,3 +76,67 @@ def find(cat, info, books, pasts, cfg):
                    allow=lot["allow"], hours=lot["hours"], batch=lot["batch"], std=std, odds=odds, margin=round((lot["after"] / each - 1) * 100))
         if i not in out or (row["std"], row["profit"]) > (out[i]["std"], out[i]["profit"]): out[i] = row
     return sorted(out.values(), key=lambda c: -c["profit"])
+
+
+def sometimes(r, pasts, cat, cfg, days=14, cache=None):
+    """On how many of the last 14 days one craft would have paid at that day's middle prices, which weekday it mostly was,
+    and the profit a craft on a typical good day. None without enough history."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    cache = {} if cache is None else cache
+
+    def daily(i):
+        if i not in cache:
+            p = pasts.get(i)
+            if not p or not p.ok: cache[i] = None
+            else:
+                out = []
+                for d in range(days, 0, -1):
+                    hrs = sorted(x for x in p.price[len(p.price) - d * 24: len(p.price) - (d - 1) * 24] if x)
+                    out.append(hrs[len(hrs) // 2] if hrs else None)
+                cache[i] = out
+        return cache[i]
+
+    prod = daily(r["product"])
+    if not prod: return None
+    parts = []
+    for x, q in r["reagents"]:
+        v = cat["vendor"].get(x)
+        if v: parts.append(([v] * days, q)); continue
+        d = daily(x)
+        if not d: return None
+        parts.append((d, q))
+    cut, margin = 1 - cfg["auction_house_cut_percent"] / 100, cfg["min_craft_margin_percent"] / 100
+    good, weekdays = [], []
+    p = pasts[r["product"]]
+    tz = ZoneInfo(cfg.get("timezone") or "UTC")
+    for k in range(days):
+        if prod[k] is None or any(pp[k] is None for pp, _ in parts): continue
+        cost = sum(pp[k] * q for pp, q in parts)
+        value = prod[k] * cut * r["qty"]
+        if value - cost > 0 and value >= cost * (1 + margin):
+            good.append(value - cost)
+            ts = p.start + (p.n - (days - k) * 24 + 12) * 3600
+            weekdays.append(datetime.fromtimestamp(ts, tz).weekday())
+    if not good: return dict(days=0, of=days, good=0, weekday=-1)
+    good.sort()
+    common = max(set(weekdays), key=weekdays.count)
+    return dict(days=len(good), of=days, good=round(good[len(good) // 2]), weekday=common if weekdays.count(common) >= 2 else -1)
+
+
+def learnbook(cat, pasts, made, cfg):
+    """For the Recipes page: recipes worth making today or on 2 or more of the last 14 days, with where to get each one
+    (vendor and its price, the cheapest copy on the auction house, or a drop, quest or trainer)."""
+    now = {c["id"] for c in made}
+    out, cache = {}, {}
+    names = cat.get("names", {})
+    for r in cat["recipes"]:
+        i, l = r["product"], r.get("learn") or {}
+        if i in out or i in cat["vendor"] or i in cat.get("plain", ()): continue
+        s = sometimes(r, pasts, cat, cfg, cache=cache)
+        if i not in now and not (s and s["days"] >= 2): continue
+        s = s or dict(days=0, of=14, good=0, weekday=-1)
+        item = l.get("name") or next((names.get(x) for x in l.get("items") or [] if names.get(x)), None)
+        out[i] = dict(source=l.get("from") or "Unknown", info=l.get("info") or "", cost=l.get("cost") or 0, auction=l.get("auction") or 0, prof=r.get("prof", "alchemy"),
+                      skill=l.get("skill") or 0, item=item, **s)
+    return out

@@ -1,0 +1,5 @@
+<Bindings>
+	<Binding name="MARKETTRADER_POST" header="MARKETTRADER" category="ADDONS">MarketTrader_PostKey()</Binding>
+	<Binding name="MARKETTRADER_SKIP" category="ADDONS">MarketTrader_SkipKey()</Binding>
+	<Binding name="MARKETTRADER_TOGGLE" category="ADDONS">MarketTrader_Toggle()</Binding>
+</Bindings>

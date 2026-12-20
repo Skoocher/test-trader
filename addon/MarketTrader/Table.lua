@@ -42,9 +42,7 @@ function ns.Table(parent, cols, o)
     local function tip(r)
         if not r.x or not o.tip then return end
         local title, lines = o.tip(r.x)
-        GameTooltip:SetOwner(r, "ANCHOR_CURSOR"); GameTooltip:SetText(title)
-        for _, l in ipairs(lines or {}) do if l ~= "" then GameTooltip:AddLine(l, 1, 1, 1, true) end end
-        GameTooltip:Show()
+        ns.ShowTip(r, "ANCHOR_CURSOR", title, lines)
     end
     local function row(i)
         local r = T.rows[i]
@@ -114,7 +112,7 @@ function ns.Table(parent, cols, o)
             local r = row(i)
             r:ClearAllPoints(); r:SetPoint("TOPLEFT", x, top - (i - 1) * high); r:SetSize(w, high)
             for k, f in ipairs(r.cells) do
-                f:SetShown(shown[k] and k ~= boxCol or false)
+                f:SetShown(shown[k] and (k ~= boxCol or cols[k].plain) or false)
                 if shown[k] then f:ClearAllPoints(); f:SetPoint("TOPLEFT", xs[k][1] - x, -1 * t); f:SetSize(xs[k][2], (ROW - 2) * t) end
             end
             local at = w
@@ -144,6 +142,9 @@ function ns.Table(parent, cols, o)
                 if r.box then
                     local n = o.box(x)
                     r.box:SetShown(n ~= nil and (not boxCol or T.shown[boxCol]) or false)
+                    if boxCol and cols[boxCol].plain then                                    -- no box: the number as text
+                        r.cells[boxCol]:SetShown(n == nil and T.shown[boxCol] or false); r.cells[boxCol]:SetText(n == nil and cols[boxCol].plain(x) or "")
+                    end
                     if n and not r.box:HasFocus() then r.box:SetText(tostring(n)) end
                 end
                 for k, b in ipairs(o.buttons or {}) do

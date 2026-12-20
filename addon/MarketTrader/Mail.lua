@@ -61,8 +61,31 @@ end
 local function bags(id) local x = ns.AllStock()[id]; local w = x and x.who[ns.char]; return w and w[1] or 0 end
 
 -- { take = { {id, n, why} }, send = { step }, keep = { {id, n, why, warn} } }
+-- Letters with gold in them (sales, refunds, outbid money): { n, total }.
+local function goldLetters()
+    local n, total = 0, 0
+    for i = 1, num((GetInboxNumItems())) do
+        local _, _, _, _, money, cod = GetInboxHeaderInfo(i)
+        if num(money) > 0 and num(cod) == 0 then n, total = n + 1, total + num(money) end
+    end
+    return n, total
+end
+ns.GoldLetters = goldLetters
+-- One click takes the gold from every letter, one letter at a time so the mailbox keeps up.
+function ns.TakeGold()
+    local list = {}
+    for i = num((GetInboxNumItems())), 1, -1 do
+        local _, _, _, _, money, cod = GetInboxHeaderInfo(i)
+        if num(money) > 0 and num(cod) == 0 then list[#list + 1] = i end
+    end
+    local n, total = goldLetters()
+    for k, i in ipairs(list) do C_Timer.After(.35 * (k - 1), function() if ns.atMail ~= false then pcall(TakeInboxMoney, i) end end) end
+    return n > 0 and ("Taking %s from %d %s."):format(ns.Money(total), n, n == 1 and "letter" or "letters") or "No gold waiting."
+end
+
 function ns.MailPlan()
     local out, taken, mail = { take = {}, send = {}, keep = {} }, {}, inMail()
+    out.gold, out.goldTotal = goldLetters()
     local invest = {}
     if ns.Investments then for _, r in ipairs(ns.Investments().rows) do invest[r.id] = true end end
     -- Cancelled at the auction house a moment ago: first out, to relist.
@@ -170,6 +193,10 @@ local function rowsFor(plan)
             toggle = function() m.keep = not m.keep end }
         return out
     end
+    if plan.gold > 0 then
+        head("Gold", { "Take all the gold", function() say(ns.TakeGold()) end })
+        out[#out + 1] = { title = ns.Money(plan.goldTotal) .. " in " .. plan.gold .. (plan.gold == 1 and " letter" or " letters"), why = "Sales, refunds and outbid money." }
+    end
     if #plan.take > 0 then
         head("Take", { "Take all of these", function() local g = {}; for _, r in ipairs(plan.take) do g[#g + 1] = { r.id, r.n } end ns.MailTake(g) end })
         for _, r in ipairs(plan.take) do out[#out + 1] = { title = r.n .. " " .. ns.GoodName(r.id), why = r.why, act = { "Take", function() ns.MailTake({ { r.id, r.n } }) end } } end
@@ -254,7 +281,7 @@ function ns.DrawMail()
     first = math.min(math.max(1, first), math.max(1, #list - f.n + 1))
     f.scroll.set(first, #list, f.n)
     f.note:SetText(said or view == "settings" and "Choose who gets what. Ingredients go to whoever makes the craft, and only what it needs." or
-        ("%d to take, %d %s to send, %d kept in the post."):format(#plan.take, #plan.send, #plan.send == 1 and "letter" or "letters", #plan.keep))
+        (plan.gold > 0 and ns.Money(plan.goldTotal) .. " of gold, " or "") .. ("%d to take, %d %s to send, %d kept in the post."):format(#plan.take, #plan.send, #plan.send == 1 and "letter" or "letters", #plan.keep))
     local hidden = ask and math.ceil((96 * ns.TextScale() + 16) / (ROW * ns.TextScale())) or 0       -- rows the question box covers
     for i = 1, f.n do
         local r, x = f.row(i), list[first - 1 + i]
@@ -279,7 +306,15 @@ end
 function ns.AutoMail()
     if not ns.DB.ui.mailDock then return end
     view, said, first, ask = "mail", nil, 1, nil
-    if ns.IsCollapsed("mail") then ns.Tabs() else ns.Open("mail") end
+    local ok, plan = pcall(ns.MailPlan)
+    local useful = ok and (plan.gold > 0 or #plan.take > 0)
+    if ns.IsCollapsed("mail") and not useful then ns.Tabs() else ns.Open("mail") end            -- something worth taking: open, even if you'd folded it
+end
+-- The letters arrive a moment after the mailbox opens: if there's gold or goods worth taking, open a folded panel then.
+function ns.AutoMailAgain()
+    if not ns.DB.ui.mailDock or ns.mailRaised or not ns.IsCollapsed("mail") then return end
+    local ok, plan = pcall(ns.MailPlan)
+    if ok and (plan.gold > 0 or #plan.take > 0) then ns.mailRaised = true; view, said, first, ask = "mail", nil, 1, nil; ns.Open("mail") end
 end
 function ns.CloseMail() ask = nil; if ns.IsCollapsed("mail") then ns.Tabs() else ns.Close("mail") end end
 function ns.OpenMail() view, said, first = "mail", nil, 1; ns.Open("mail") end
@@ -289,5 +324,5 @@ function ns.ReadyMail()
         return "Click to open. Drag to move."
     end)
     local refresh = ns.Refresh
-    function ns.Refresh(...) refresh(...); pcall(ns.DrawMail) end
+    function ns.Refresh(...) return ns.MemoScope(function(...) refresh(...); pcall(ns.DrawMail) end, ...) end
 end

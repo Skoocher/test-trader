@@ -350,3 +350,104 @@ class Release124(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Release125(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # 65: with nobody knowing the recipe there's no box, so How many shows the suggestion as text.
+    def test_amount_without_a_box(self):
+        self.x("""NS.Open('main'); F = CreateFrame('Frame', nil, UIParent); T2 = NS.Table(F, { { 'item', 'Item', wide = 80, keep = 99, get = function(x) return x.name end },
+                { 'n', 'How many', wide = 50, keep = 9, box = true, plain = function(x) return tostring(x.units) end } },
+            { name = 'probe', box = function(x) return x.can and x.units or nil end, typed = function() end })
+            T2.layout(0, 0, 400, 200, 1); T2.fill({ { name = 'A', units = 115 }, { name = 'B', units = 7, can = true } }, 0)""")
+        self.assertEqual(self.e("T2.rows[1].cells[2].text"), "115"); self.assertTrue(self.e("T2.rows[1].cells[2]:IsShown()")); self.assertFalse(self.e("T2.rows[1].box:IsShown()"))
+        self.assertFalse(self.e("T2.rows[2].cells[2]:IsShown()")); self.assertTrue(self.e("T2.rows[2].box:IsShown()"))
+
+    # 75: tooltips show three lines, the rest while Shift is held or with full tooltips ticked.
+    def test_short_tooltips(self):
+        tip = "(function() NS.ShowTip(UIParent, nil, 'Title', { 'one', 'two', { 'three', 1, 0, 0 }, '', 'four', 'five' }); return GameTooltip:Text() end)()"
+        self.x("SHIFT = false"); self.assertEqual(self.e(tip), "Title\none\ntwo\nthree\nHold Shift for 2 more lines.")
+        self.x("SHIFT = true"); self.assertEqual(self.e(tip), "Title\none\ntwo\nthree\nfour\nfive")
+        self.x("SHIFT = false; MarketTraderDB.ui.fullTips = true"); self.assertNotIn("Hold Shift", self.e(tip))
+
+    # 78: Back sends a window behind the game's own; a click on it brings it forward. Or keep them all behind.
+    def test_send_to_the_back(self):
+        self.x("NS.Open('main'); F = MarketTraderFrame"); self.assertEqual(self.e("NS.LayerOf('main')"), "HIGH")
+        self.x("F.backBtn.scripts.OnClick()"); self.assertEqual(self.e("NS.LayerOf('main')"), "LOW")
+        self.x("F.scripts.OnMouseDown()"); self.assertEqual(self.e("NS.LayerOf('main')"), "HIGH")
+        self.x("MarketTraderDB.ui.behind = true; NS.ApplyLayers()"); self.assertEqual(self.e("NS.LayerOf('main')"), "LOW")
+        self.x("NS.Close('main'); NS.Open('main')"); self.assertEqual(self.e("NS.LayerOf('main')"), "HIGH")        # just opened: in front
+        self.x("MOUSE = nil; fire('GLOBAL_MOUSE_DOWN')"); self.assertEqual(self.e("NS.LayerOf('main')"), "LOW")
+        self.x("MOUSE = F; fire('GLOBAL_MOUSE_DOWN')"); self.assertEqual(self.e("NS.LayerOf('main')"), "HIGH")       # using it
+        self.x("MOUSE = nil; fire('GLOBAL_MOUSE_DOWN')"); self.assertEqual(self.e("NS.LayerOf('main')"), "LOW")      # clicked elsewhere
+
+    # 74: records over 90 days old become monthly totals; purchases still held stay as they are.
+    def test_old_records_become_monthly_totals(self):
+        old = "T - 100 * 86400"
+        self.x(f"""MarketTraderDB.log = {{ 'S|' .. ({old}) .. '|Alch|704|Eel|10|5000|0|250', 'X|' .. ({old}) .. '|Alch|704|Eel|5', 'B|' .. ({old}) .. '|Alch|704||20|400|timed3|60|' .. (T + 86400),
+            'B|' .. ({old} + 5) .. '|Alch|702||1|900|deal|950|' .. ({old} + 86400), 'S|' .. (T - 60) .. '|Alch|704|Eel|1|500|0|25' }}
+            NS.Investments = function() return {{ rows = {{ {{ ts = {old}, id = 704 }} }} }} end; N = NS.Tidy()""")
+        self.assertEqual(self.e("N"), 3); self.assertEqual(self.e("#MarketTraderDB.log"), 2)
+        m = self.e("(function() for k, v in pairs(MarketTraderDB.months) do return k .. ':' .. v.sales .. ':' .. v.spent .. ':' .. v.sold .. ':' .. v.failed end end)()")
+        self.assertEqual(m.split(":")[1:], ["4750", "900", "1", "1"])
+        self.x("NS.OpenTab('Results')"); self.assertIn("Earlier months", self.e("MarketTraderFrame.Results.body.text"))
+
+    # 73: while the windows redraw, the sell list is worked out once and shared; outside a redraw it's fresh each time.
+    def test_worked_out_once_per_redraw(self):
+        self.x("NS.MemoScope(function() A, B = NS.SellList(), NS.SellList() end)"); self.assertTrue(self.e("A == B"))
+        self.assertFalse(self.e("NS.SellList() == NS.SellList()"))
+        self.x("NS.MemoScope(function() A = NS.SellList(); NS.SetSkip(704, true); B = NS.SellList() end)"); self.assertFalse(self.e("A == B"))     # a change starts afresh
+
+    # 68: fewer buttons along the top; pages that share one get smaller buttons under it.
+    def test_grouped_pages(self):
+        self.x("NS.Open('main'); F = MarketTraderFrame")
+        self.assertTrue(self.e("F.Today:IsShown()"))                                               # Today comes first
+        tops = [self.e(f"F.groups['{g}'] ~= nil") for g in ("Today", "Trades", "Crafting", "Recipes", "Shopping", "My goods", "Investments", "Sell", "Settings")]
+        self.assertTrue(all(tops)); self.assertFalse(self.e("(pcall(find, 'Stock'))"))
+        self.x("F.groups['My goods'].scripts.OnClick()"); self.assertTrue(self.e("F.Stock:IsShown()")); self.assertTrue(self.e("F.subs['My goods/Bank']:IsShown()"))
+        self.x("F.subs['My goods/Bank'].scripts.OnClick()"); self.assertTrue(self.e("F.Bank:IsShown()"))
+        self.x("F.groups['Today'].scripts.OnClick(); F.groups['My goods'].scripts.OnClick()"); self.assertTrue(self.e("F.Bank:IsShown()"))     # back where you were
+        self.x("F.groups['Shopping'].scripts.OnClick(); F.subs['Shopping/Alerts'].scripts.OnClick()"); self.assertTrue(self.e("F.Shopping.watch"))
+        self.assertIn("Cheap ingredients", self.e("F.Shopping.watching.text")); self.assertTrue(self.e("F.Shopping.aiming:IsShown()"))
+        self.x("F.subs['Shopping/Shopping list'].scripts.OnClick()"); self.assertFalse(self.e("F.Shopping.watch")); self.assertFalse(self.e("F.Shopping.aiming:IsShown()"))
+        self.x("F.groups['Investments'].scripts.OnClick(); F.subs['Investments/Results'].scripts.OnClick()"); self.assertTrue(self.e("F.Results:IsShown()"))
+
+    # 67: Today lists the steps in order, with what's waiting; nothing waiting is ticked off.
+    def test_today(self):
+        self.x("NS.AddJob(700, 5); NS.Open('main')")
+        keys = [x["key"] for x in self.e("NS.TodayList()").values()]
+        self.assertEqual(keys, ["mail", "buy", "craft", "bank", "list", "cool", "under", "invest", "alerts"])
+        rows = {x["key"]: x for x in self.e("NS.TodayList()").values()}
+        self.assertGreater(rows["buy"]["n"] + rows["craft"]["n"] + rows["bank"]["n"], 0)
+        self.assertEqual(rows["under"]["n"], 0); self.assertEqual(rows["under"]["why"], "None undercut.")
+        self.x("NS.OpenTab('Today')"); self.assertIn("steps have something waiting", self.e("MarketTraderFrame.Today.note.text"))
+        self.assertIn("ReadyCheck-Ready", self.e("(function() for _, r in ipairs(MarketTraderFrame.Today.rows) do if r.row and r.row.n == 0 then return r.title.text end end end)()"))
+
+    # 66: the Recipes page: worth making today (green) or sometimes (amber), where to get it, and payback for each price.
+    def test_recipes_page(self):
+        self.x("""MarketTraderDB.prof.Alch.alchemy = 300
+            MarketTrader_Data.learnbook = { [701] = { 'Vendor', 'Kendor', 20000, 15000, 5, 14, 1, 5000, 'alchemy', 250, 'Recipe: Herb Thing' }, [703] = { 'Drop', 'Random drop', 0, 0, 1, 14, -1, 9000, 'alchemy', 200 } }
+            R = NS.RecipeRows({})""")
+        self.assertEqual(self.e("#R"), 1)                                                          # once in 14 days isn't enough
+        r = self.e("R[1]")
+        self.assertEqual((r.id, r.group, r.state, r.byVendor, r.byAuction, r.weekday, r.item), (701, "sometimes", "learn", 4, 3, "Tuesdays", "Recipe: Herb Thing"))
+        self.assertEqual(self.e("NS.RecipeWhere(R[1])"), "Vendor 2g, auction house 1g 50s (cheaper)"); self.assertEqual(self.e("NS.RecipePayback(R[1])"), "vendor: 4 crafts, auction house: 3 crafts")
+        self.assertEqual(self.e("#NS.RecipeRows({ state = 'skill' })"), 0); self.assertEqual(self.e("#NS.RecipeRows({ prof = 'cooking' })"), 0)
+        self.x("NS.OpenTab('Recipes')"); self.assertIn("1 sometimes worth making", self.e("MarketTraderFrame.Recipes.note.text"))
+
+    # 72: presets set every threshold at once.
+    def test_presets(self):
+        self.assertEqual(self.e("NS.PresetOf()"), "balanced")
+        self.assertEqual(self.e("NS.ApplyPreset('careful')"), "Careful settings in use."); self.assertEqual((self.e("NS.T('chance')"), self.e("NS.T('craftMargin')"), self.e("MarketTraderDB.ui.sure")), (80, 20, 95))
+        self.assertEqual(self.e("NS.PresetOf()"), "careful"); self.x("NS.SetT('chance', 75)"); self.assertIsNone(self.e("NS.PresetOf()"))
+        self.x("NS.ApplyPreset('bold')"); self.assertEqual((self.e("NS.T('chance')"), self.e("NS.T('deal')")), (60, 15))           # never under what the tracker sends
+        self.x("NS.ApplyPreset('balanced')"); self.assertEqual(self.e("NS.PresetOf()"), "balanced")
+
+    # 76: one line at login on what happened since this character was last on.
+    def test_login_summary(self):
+        self.x("""MarketTraderDB.log = { 'S|' .. (T - 3600) .. '|Alch|704|Eel|10|5000|0|250', 'S|' .. (T - 90000) .. '|Alch|704|Eel|1|500|0|25' }
+            MarketTraderDB.ownedEnd = { [NS.char] = { ['704:600'] = T - 1800, ['702:900'] = T + 3600 } }""")
+        line = self.e(f"NS.LoginSummary(T - 14 * 3600)")
+        self.assertTrue(line.startswith("Since you were last on (14 hours): sold 1 for 47s 50c, 1 of your listings ended (the mailbox has the results)"), line)
+        self.assertTrue(line.endswith("Type /mkt for today's list."))

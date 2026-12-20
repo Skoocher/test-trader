@@ -59,13 +59,14 @@ class Windows(unittest.TestCase):
             MarketTrader_Data.crafts = {}; for i = 1, 14 do MarketTrader_Data.crafts[i] = { 13463 + i, 1, 120, 900000, 1499999, 7, 9999999, 88, 'Make it now but hold it: it is 12% under its usual price. It usually reaches a better price within a week (88% of the times it was this low). Ingredients are 12% cheaper than usual.', 'alchemy', 300, 1 } end
             NS.AddJob(13465, 20); NS.AddJob(13466, 500); MarketTraderDB.queue[1].made = 40; for i = 1, 9 do NS.Watch(13463 + i, true) end; NS.WatchPurpose(13465); MarketTraderDB.queue[1].cost = 700000; for i = 1, 9 do NS.Log('B', 13463 + i, 'A rather long name of goods', 20, 9000000, i % 2 == 0 and 'timed3' or 'deal', 1600000, T + (i - 5) * 86400) end; MarketTraderDB.cool = { Tester = { [1] = { name = "Transmute: Elemental Earth to Water", ready = T - 5, product = 13465 }, [2] = { name = "Mooncloth", ready = T + 200000, product = 13466 } }, Bankalt = { [3] = { name = "Transmute: Arcanite", ready = T + 900, product = 13467 } } }""")
         self.lua.execute("while NS.SearchBusy() and #LATE > 0 do table.remove(LATE, 1)() end; NS.Prepare(NS.SellList()[1]); fire('COMMODITY_SEARCH_RESULTS_UPDATED', NS.sale.id)"); self.assertEqual(self.ev("NS.sale.stage"), "ready")   # earlier searches had no answer here
+        self.lua.execute("""MarketTrader_Data.learnbook = {}; for i = 1, 14 do MarketTrader_Data.learnbook[13463 + i] = { 'Vendor', 'A very long vendor name, Some Long Zone Name', 200000 + i, i % 2 == 0 and 150000 or 0, 5, 14, i % 7, 90000 + i, 'cooking', 400, 'Recipe: A rather long name of goods' } end""")
         self.lua.execute("""MarketTraderDB.ui.greenhouse = true; for i = 1, 9 do NS.SetTarget(13463 + i, 1000000 + i) end; MarketTraderDB.prof.Tester.cooking = 300; MarketTraderDB.stationId['Iron Oven'] = 13470
             MarketTraderDB.needs[13465] = 'Iron Oven'; MarketTraderDB.hold.Samplebank = 'H|' .. (T - 7200) .. '|Samplebank|13464:40:A rather long name of goods|13465:30:x|13466:20:y||'""")
         bad = []
         self.lua.execute("T = MarketTrader_Data.ts + 7200; NS.FreshButtons()"); self.assertTrue(self.ev("MarketTraderFrame.fresh:IsShown() and MarketTraderSideFrame.fresh:IsShown()"))      # the widest title bar
         for text, (w, h), scale in itertools.product((80, 100, 125, 150), ((340, 390), (500, 420), (640, 540), (1000, 700)), (60, 100)):
             self.lua.execute(f"local u = MarketTraderDB.ui; u.text, u.main.w, u.main.h, u.main.scale, u.sell.w, u.sell.h = {text}, {w}, {h}, {scale}, {min(w, 600)}, {h}; NS.ApplyUI()")
-            for page in ("Trades", "Crafting", "Crafting list", "Crafting cooldowns", "Crafting search", "Crafting camp", "Crafting ask", "Bank", "Investments", "Auctions", "Stock", "Watch list", "Targets", "Shopping", "Kits", "Results", "Export", "Settings", "Settings thresholds"):
+            for page in ("Today", "Recipes", "Trades", "Crafting", "Crafting list", "Crafting cooldowns", "Crafting search", "Crafting camp", "Crafting ask", "Bank", "Investments", "Auctions", "Stock", "Watch list", "Targets", "Shopping", "Kits", "Results", "Export", "Settings", "Settings thresholds"):
                 self.lua.execute(f"MarketTraderFrame.Shopping.watch, MarketTraderFrame.Shopping.aim = {'true' if page == 'Watch list' else 'false'}, {'true' if page == 'Targets' else 'false'}")
                 if page in ("Watch list", "Targets"): page = "Shopping"
                 if page.startswith("Settings"): self.lua.execute(f"MarketTraderFrame.Settings.view = '{'thr' if page.endswith('thresholds') else 'general'}'"); page = "Settings"
@@ -115,7 +116,7 @@ class Windows(unittest.TestCase):
 
     def test_bigger_window_shows_more_rows(self):
         count = "(function() local n = 0; for _, r in ipairs(MarketTraderFrame.Trades.table.rows) do if r:IsVisible() then n = n + 1 end end return n end)()"
-        self.lua.execute("NS.Open('main')"); a = self.ev(count)
+        self.lua.execute("NS.OpenTab('Trades')"); a = self.ev(count)
         self.lua.execute("MarketTraderFrame.grip.scripts.OnMouseDown(); MarketTraderFrame:SetSize(700, 740); tick(MarketTraderFrame, 2)"); b = self.ev(count)
         self.lua.execute("MarketTraderFrame.grip.scripts.OnMouseUp()")
         self.assertGreater(b, a); self.assertEqual((self.ev("MarketTraderDB.ui.main.w"), self.ev("MarketTraderDB.ui.main.h")), (700, 740))
@@ -180,7 +181,7 @@ class Windows(unittest.TestCase):
         self.lua.execute("MarketTrader_Data.ts = TS + 3600;" + again); self.assertIn("new prices loaded, 21 min old", " ".join(self.ev("SAID").values())); self.assertIsNone(self.ev("MarketTraderDB.tried")); self.lua.execute("wait(82)"); self.assertEqual(list(self.ev(seen).values()), [False, False])
 
     def test_strategy_drop_down(self):
-        self.lua.execute("NS.Open('main'); MarketTraderFrame.Trades.kind.scripts.OnClick(); click('Disenchant (15)')")
+        self.lua.execute("NS.OpenTab('Trades'); MarketTraderFrame.Trades.kind.scripts.OnClick(); click('Disenchant (15)')")
         self.assertEqual(self.ev("(function() for _, r in ipairs(MarketTraderFrame.Trades.table.rows) do if r:IsVisible() and r.x.kind ~= 'Disenchant' then return r.x.kind end end end)()"), None)
         self.assertGreater(self.ev("(function() local n = 0; for _, r in ipairs(MarketTraderFrame.Trades.table.rows) do if r:IsVisible() then n = n + 1 end end return n end)()"), 0)
         self.assertIn("Disenchant", self.ev("MarketTraderFrame.Trades.kind.text"))

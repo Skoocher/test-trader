@@ -27,6 +27,20 @@ function ns.Timing(id, cost)
     return { now = false, price = plan.price, text = (state == 3 and "Wait. " or "Hold. ") .. why }
 end
 
+-- Does one of the tracker's crafts pass your thresholds today? Also gives what the Crafting page shows with it.
+function ns.CraftPasses(c)
+    local t = ns.Timing(c[1], c[4])
+    local odds, slow = c[14] or c[8], c[12] == 1
+    local sell = c[6] == 1 and t.price or c[5]
+    local margin = num(c[4]) > 0 and ((sell or c[5]) * cut() / c[4] - 1) * 100 or 100
+    local each = c[3] > 0 and c[7] / c[3] or 0
+    local hour = ns.PerHour(c[1], each, c[2])
+    local strict = c[14] ~= nil                                   -- newer data has looser suggestions too, for your thresholds to pick from
+    local ok = (c[6] > 1 or not (t.loss or t.later)) and (not strict or (odds >= (slow and c[6] == 1 and ns.T("coolChance") or ns.T("craftChance")) and margin >= ns.T("craftMargin")
+        and c[7] >= ns.T("craftLeast") and (slow or hour >= ns.T("craftHour"))))
+    return ok and true or false, t, odds, slow, sell, hour
+end
+
 -- What the tracker found worth making, for recipes your characters have. Favourites come first.
 function ns.Crafts()
     local out, fav, only = {}, ns.DB.fav or {}, ns.DB.ui.favOnly
@@ -34,15 +48,8 @@ function ns.Crafts()
         local state, who, has = ns.RecipeState(c[10], c[1], c[11])
         local want = ns.DB.ui.recipes
         if (want == "all" or want == "learn" and state == "learn" or want ~= "learn" and (state == "known" or state == "unread")) and (not only or fav[c[1]]) then
-            local t = ns.Timing(c[1], c[4])
-            local odds, slow = c[14] or c[8], c[12] == 1
-            local sell = c[6] == 1 and t.price or c[5]
-            local margin = num(c[4]) > 0 and ((sell or c[5]) * cut() / c[4] - 1) * 100 or 100
-            local each = c[3] > 0 and c[7] / c[3] or 0
-            local hour = ns.PerHour(c[1], each, c[2])
-            local strict = c[14] ~= nil                                   -- newer data has looser suggestions too, for your thresholds to pick from
-            if (c[6] > 1 or not (t.loss or t.later)) and (not strict or (odds >= (slow and c[6] == 1 and ns.T("coolChance") or ns.T("craftChance")) and margin >= ns.T("craftMargin")
-                and c[7] >= ns.T("craftLeast") and (slow or hour >= ns.T("craftHour")))) then
+            local ok, t, odds, slow, sell, hour = ns.CraftPasses(c)
+            if ok then
                 local x = { id = c[1], name = ns.GoodName(c[1]), makes = c[2], units = c[3], cost = c[4], sell = sell, days = c[6], profit = c[7], hit = c[8], why = c[9], prof = c[10], skill = c[11], slow = slow, allow = c[13], state = state, who = who, has = has, at = k,
                     hour = hour, timing = t, odds = odds }
                 -- Master Chef: the same ingredients give a little more food, planned at 60% of the real chance.

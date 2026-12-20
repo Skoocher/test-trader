@@ -82,6 +82,34 @@ function ns.SetT(k, v)
     ns.DB.thr[k] = math.max(floorOf(k), math.min(t[6], v))
 end
 function ns.ThreshDefault(k) return DEFAULT[k][4] end
+-- Presets: Careful asks for surer, bigger wins; Bold takes thinner, riskier ones. Balanced is the standard settings.
+-- Your time value is left as it is.
+ns.PRESETS = {
+    careful = { craftHour = 300000, craftMargin = 20, craftChance = 80, coolChance = 75, craftLeast = 10000, chance = 80, least = 5000, deal = 20, busy = 150, slow = 15, hold = 15, quick = 8, maxSpend = 250000, keep = 50000, share = 15, sure = 95 },
+    balanced = { sure = 90 },
+    bold = { craftHour = 100000, craftMargin = 5, craftChance = 60, coolChance = 50, craftLeast = 2500, chance = 60, least = 1500, deal = 15, busy = 100, slow = 10, hold = 5, quick = 3, maxSpend = 1000000, keep = 10000, share = 40, sure = 80 },
+}
+function ns.ApplyPreset(name)
+    local p = ns.PRESETS[name]
+    if not p then return end
+    for _, t in ipairs(THRESH) do if t[1] ~= "timeValue" then ns.SetT(t[1], p[t[1]]) end end
+    ns.DB.ui.sure = p.sure or 90
+    return ("%s settings in use."):format(name:sub(1, 1):upper() .. name:sub(2))
+end
+-- Which preset the settings match now, if any.
+function ns.PresetOf()
+    for name, p in pairs(ns.PRESETS) do
+        local same = (ns.DB.ui.sure or 90) == (p.sure or 90)
+        for _, t in ipairs(THRESH) do
+            if t[1] ~= "timeValue" then
+                local want = p[t[1]] or t[4]
+                want = math.max(floorOf(t[1]), math.min(t[6], want))
+                if ns.T(t[1]) ~= want then same = false end
+            end
+        end
+        if same then return name end
+    end
+end
 function ns.Raised(k) return ns.T(k) > floorOf(k) end
 -- Sells enough a day for its price? The tracker already checked its own minimum, so this only bites when you've raised yours.
 function ns.SellsEnough(id, price)

@@ -192,3 +192,88 @@ function ns.MailExpiry()
     ns.toldExpiry = true
     ns.Say(("%d %s with goods will be deleted in %s. Take what's in %s."):format(n, n == 1 and "letter" or "letters", soonest < 1 and "under a day" or soonest < 2 and "1 day" or ("%d days"):format(math.floor(soonest)), n == 1 and "it" or "them"))
 end
+
+---------------------------------------------------------------------------------------------------
+-- Today: one checklist in the order you'd do things. Each line says what's waiting and where to go; a line with
+-- nothing waiting is ticked off. { key, title, n, why, go = page or function, label }
+-- When you log in: one line on what happened since this character was last on.
+function ns.LoginSummary(since)
+    since = num(since)
+    local t, me = {}, ns.char or ""
+    if since > 0 then
+        local n, money = 0, 0
+        for _, line in ipairs(ns.DB.log) do
+            local f = { strsplit("|", line) }
+            if f[1] == "S" and num(tonumber(f[2])) >= since then n, money = n + 1, money + num(tonumber(f[7])) - num(tonumber(f[9])) end
+        end
+        if n > 0 then t[#t + 1] = ("sold %d for %s"):format(n, ns.Money(money)) end
+        local ended = 0
+        for _, at in pairs((ns.DB.ownedEnd or {})[me] or {}) do if at > since and at <= ns.now() then ended = ended + 1 end end
+        if ended > 0 then t[#t + 1] = ("%d of your listings ended (the mailbox has the results)"):format(ended) end
+    end
+    local late = 0
+    for _, x in pairs(ns.InvestIndex and ns.InvestIndex() or {}) do if x.late then late = late + 1 end end
+    if late > 0 then t[#t + 1] = ("%d investment%s past %s sell-by date"):format(late, late == 1 and "" or "s", late == 1 and "its" or "their") end
+    local hours = math.floor((ns.now() - (ns.PricesFrom())) / 3600)
+    t[#t + 1] = hours < 1 and "prices under an hour old" or ("prices %d hour%s old"):format(hours, hours == 1 and "" or "s")
+    local away = since > 0 and (ns.now() - since) / 3600 or nil
+    local head = away and (away >= 1 and ("Since you were last on (%d hours): "):format(math.floor(away)) or "Since you were last on: ") or ""
+    local text = head .. table.concat(t, ", ") .. "." .. (hours > 6 and " Run \"Update prices\" and /reload, or click Scan at the auction house." or "") .. " Type /mkt for today's list."
+    return text:sub(1, 1):upper() .. text:sub(2)
+end
+
+function ns.TodayList()
+    local out, me = {}, ns.char or ""
+    local function add(key, title, n, why, go, label) out[#out + 1] = { key = key, title = title, n = n, why = why, go = go, label = label or "Go" } end
+    local steps = {}
+    local ok, list = pcall(ns.Steps, me)
+    if ok then for _, s in ipairs(list) do steps[s.kind] = steps[s.kind] or {}; table.insert(steps[s.kind], s) end end
+    local function count(kind) return #(steps[kind] or {}) end
+    -- 1. The mailbox: listings that ended since your last visit, goods for crafts, purchases in the post.
+    local seen = num(ns.DB.mailSeen and ns.DB.mailSeen[me])
+    local ended = 0
+    for _, t in pairs((ns.DB.ownedEnd or {})[me] or {}) do if t > seen and t <= ns.now() then ended = ended + 1 end end
+    local posted = 0
+    for _, b in ipairs(ns.DB.transit or {}) do if b.char == me then posted = posted + 1 end end
+    local sold = #(ns.soldWaiting or {})
+    local bits = {}
+    if sold > 0 then bits[#bits + 1] = ("%d sold"):format(sold) end
+    if ended > 0 then bits[#bits + 1] = ("%d listing%s ended"):format(ended, ended == 1 and "" or "s") end
+    if posted > 0 then bits[#bits + 1] = ("%d purchase%s in the post"):format(posted, posted == 1 and "" or "s") end
+    if count("collect") > 0 then bits[#bits + 1] = "goods for your crafts" end
+    add("mail", "Collect your mail", sold + ended + posted + count("collect"), #bits > 0 and table.concat(bits, ", ") .. ". The Mail panel opens with the mailbox." or "Nothing known to be waiting.",
+        function() ns.OpenMail() end, "Mail panel")
+    -- 2. Buying: what My list still needs, from the auction house and vendors.
+    local buy = count("buy") + count("vendor")
+    add("buy", "Buy the shopping list", buy, buy > 0 and ("%d thing%s to buy for your crafts."):format(buy, buy == 1 and "" or "s") or "Nothing to buy for My list.", "Crafting")
+    -- 3. Crafting.
+    local crafts = 0
+    for _, s in ipairs(steps.craft or {}) do crafts = crafts + math.floor(s.n * s.job.per + 1e-9) end
+    add("craft", "Craft", count("craft"), count("craft") > 0 and ("%d item%s ready to make."):format(crafts, crafts == 1 and "" or "s") or "Nothing on My list can be made yet.", "Crafting")
+    -- 4. The bank.
+    local okP, kinds = pcall(ns.PullNeeds)
+    local fetch = math.max(count("fetch"), okP and num(kinds) or 0)
+    add("bank", "Take goods out of the bank", fetch, fetch > 0 and "Goods to sell or craft with are in the bank." or "Nothing needed from the bank.", "Bank")
+    -- 5. Listing.
+    local list2 = 0
+    for _, r in ipairs(ns.SellList()) do if r.ticked and not r.bank and not r.who then list2 = list2 + 1 end end
+    add("list", "List at the auction house", list2, list2 > 0 and ("%d item%s good to list now."):format(list2, list2 == 1 and "" or "s") or "Nothing in your bags is worth listing right now.",
+        function() ns.OpenSide() end, "Sell panel")
+    -- 6. Cooldowns.
+    local cool = num(select(2, pcall(ns.CooldownsReady)))
+    add("cool", "Cooldowns", cool, cool > 0 and ("%d ready to use."):format(cool) or "None ready.", "Crafting cooldowns")
+    -- 7. Your auctions.
+    local _, under = ns.Auctions()
+    add("under", "Undercut auctions", num(under), num(under) > 0 and ("%d of your auctions have cheaper ones listed."):format(under) or "None undercut.", "Auctions")
+    -- 8. Investments.
+    local late = 0
+    for _, x in pairs(ns.InvestIndex and ns.InvestIndex() or {}) do if x.late then late = late + 1 end end
+    add("invest", "Investments past their sell-by", late, late > 0 and ("%d to sell or rethink."):format(late) or "All on track.", "Investments")
+    -- 9. Alerts.
+    local hits = #(ns.TargetsUnseen and ns.TargetsUnseen() or {})
+    local cheap = 0
+    local okW, rows = pcall(ns.WatchRows)
+    if okW then for _, x in ipairs(rows) do if x.alert then cheap = cheap + 1 end end end
+    add("alerts", "Alerts", hits + cheap, hits + cheap > 0 and ("%s%s%s."):format(hits > 0 and hits .. " price target" .. (hits == 1 and "" or "s") .. " reached" or "", hits > 0 and cheap > 0 and ", " or "", cheap > 0 and cheap .. " cheap ingredient" .. (cheap == 1 and "" or "s") or "") or "Nothing new.", "Alerts")
+    return out
+end

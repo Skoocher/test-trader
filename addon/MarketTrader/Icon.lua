@@ -112,3 +112,34 @@ clock:SetScript("OnUpdate", function(_, t)
     if new ~= last then last = new; icon.dot:SetShown(new); ns.FreshButtons() end
     icon.cd:SetShown(#ns.ReadyNow() > 0); icon.sold:SetShown(#(ns.soldWaiting or {}) > 0); icon.target:SetShown(#ns.TargetsUnseen() > 0)
 end)
+
+---------------------------------------------------------------------------------------------------
+-- Speed: while the windows redraw, the sell list, investments, auctions and the mail plan are each worked out once and
+-- shared, instead of again for every panel and badge that asks. Anything that changes them starts afresh.
+function ns.MemoScope(fn, ...)
+    if ns.memo then return fn(...) end
+    ns.memo = {}
+    local ok, err = pcall(fn, ...)
+    ns.memo = nil
+    if not ok then error(err, 0) end
+end
+function ns.Changed() if ns.memo then ns.memo = {} end end
+for _, name in ipairs({ "SellList", "Investments", "InvestIndex", "MailPlan", "Auctions" }) do
+    local f = ns[name]
+    if f then
+        ns[name] = function(...)
+            local m = ns.memo
+            if not m then return f(...) end
+            local key = name .. ":" .. tostring((...))
+            local hit = m[key]
+            if not hit then hit = { f(...) }; m[key] = hit end
+            return unpack(hit)
+        end
+    end
+end
+for _, name in ipairs({ "Prepare", "PrepareNext", "SetSkip", "SkipSale", "Post", "Posted", "Choose", "Log", "AddJob", "SetT", "HideInvestment", "ClearInvestments", "CraftInsteadSale", "CheckSaleStillHere", "Hold" }) do
+    local f = ns[name]
+    if f then ns[name] = function(...) ns.Changed(); return (function(...) ns.Changed(); return ... end)(f(...)) end end
+end
+local refresh = ns.Refresh
+function ns.Refresh(...) return ns.MemoScope(refresh, ...) end

@@ -813,3 +813,30 @@ class Release123(unittest.TestCase):
     def test_forever_names_win(self):
         cat = catalog.build(collect.config(), {"9206": "Elixir of Greater Strength", "3391": "Elixir of Ogre Strength"})
         self.assertEqual(cat["names"][9206], "Elixir of Greater Strength"); self.assertEqual(cat["names"][3391], "Elixir of Ogre Strength")
+
+
+class Release125(unittest.TestCase):
+    """The Recipes page: recipes worth making today, or on some of the last 14 days, and where to get them."""
+    NOW = 1797379200
+    def book(self, price, herb=100, made=()):
+        from tracker import timed, workshop
+        row = lambda p: lambda k: [self.NOW - k * H, p(k), p(k), p(k), 900, 9, 40, 5, 0, 0]
+        rows = {1: [row(lambda k: herb)(k) for k in range(28 * 24, -1, -1)], 2: [row(price)(k) for k in range(28 * 24, -1, -1)]}
+        cat = dict(vendor={}, sells={}, plain=(), names={}, recipes=[dict(product=2, qty=1, reagents=[[1, 2]], transmute=False, prof="alchemy",
+                   learn=dict(skill=150, items=[3], **{"from": "Vendor"}, info="Kendor Kabonka", cost=20000, auction=15000, name="Recipe: Potion"))])
+        return workshop.learnbook(cat, timed.ready(rows, self.NOW), [dict(id=i) for i in made], {**CFG, "timezone": "Europe/London"})
+
+    def test_sometimes_worth_making(self):
+        # Pays on 4 of the last 14 days (every fourth day the potion sells for 5s, otherwise 2s), never today.
+        b = self.book(lambda k: 500 if (k // 24) % 4 == 1 else 200)[2]
+        self.assertEqual((b["days"], b["of"], b["source"], b["info"], b["cost"], b["auction"], b["item"]), (4, 14, "Vendor", "Kendor Kabonka", 20000, 15000, "Recipe: Potion"))
+        self.assertEqual(b["good"], round(500 * .95 - 200))                                      # a good day: 4s 75c back, 2s of herbs
+        self.assertEqual(self.book(lambda k: 200), {})                                            # never pays: not listed
+        self.assertEqual(self.book(lambda k: 200, made=(2,))[2]["days"], 0)                       # worth making today counts on its own
+
+    def test_exported_for_the_addon(self):
+        from tracker import addon
+        from tests import test_addon
+        s = dict(test_addon.SUMMARY, learnbook={2: dict(source="Vendor", info='Kendor "K"', cost=20000, auction=0, days=3, of=14, weekday=2, good=250, prof="alchemy", skill=150, item=None)})
+        text = addon.data_lua(s)
+        self.assertIn('learnbook={\n[2]={"Vendor","Kendor \\"K\\"",20000,0,3,14,2,250,"alchemy",150,false},', text)

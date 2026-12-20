@@ -1,7 +1,7 @@
 -- The windows themselves: size, transparency, text size, snapping to an edge, and collapsing to a small tab.
 local _, ns = ...
 local SNAP = 30
-local DEFAULT = { mailDock = true, text = 100, back = 90, away = 100, lock = false, snap = true, fit = true, mine = true, recipes = "known", combat = false, tips = true, herbs = true, veins = true, beasts = true, icon = true, iconLock = false, chat = true, chime = true, below = false, sure = 90, soldChat = true, soldSound = true, soldIcon = true }
+local DEFAULT = { mailDock = true, text = 100, back = 90, away = 100, lock = false, snap = true, fit = true, mine = true, recipes = "known", combat = false, tips = true, herbs = true, veins = true, beasts = true, icon = true, iconLock = false, chat = true, chime = true, below = false, sure = 90, soldChat = true, soldSound = true, soldIcon = true, fullTips = false, behind = false, compactSell = false }
 local SHAPE = { main = { w = 640, h = 540, minW = 340, minH = 390, x = 0, label = "MT", title = "Market Trader" },
                 sell = { w = 350, h = 700, minW = 340, minH = 520, x = 300, label = "Sell", title = "Sell panel", dock = "AH" },
                 mail = { w = 360, h = 560, minW = 340, minH = 400, x = 300, label = "Mail", title = "Mail panel", dock = "MAIL" } }
@@ -21,6 +21,31 @@ function ns.SetupUI()
         W[k] = W[k] or { key = k }
     end
 end
+-- Tooltips: the first few lines, and the rest while Shift is held (or always, if you ticked that in Settings).
+-- Lines are text, or { text, r, g, b } for a coloured one; empty lines are skipped.
+ns.TIP_SHORT = 3
+local hover
+function ns.ShowTip(owner, anchor, title, lines)
+    hover = { owner, anchor, title, lines }
+    GameTooltip:SetOwner(owner, anchor or "ANCHOR_CURSOR"); GameTooltip:SetText(title)
+    local full = ns.DB.ui.fullTips or (IsShiftKeyDown and IsShiftKeyDown())
+    local n, more = 0, 0
+    for _, l in ipairs(lines or {}) do
+        local words, r, g, b = l, 1, 1, 1
+        if type(l) == "table" then words, r, g, b = l[1], l[2] or 1, l[3] or 1, l[4] or 1 end
+        if words and words ~= "" then
+            n = n + 1
+            if full or n <= ns.TIP_SHORT then GameTooltip:AddLine(words, r, g, b, true) else more = more + 1 end
+        end
+    end
+    if more > 0 then GameTooltip:AddLine(("Hold Shift for %d more line%s."):format(more, more == 1 and "" or "s"), .55, .55, .55) end
+    GameTooltip:Show()
+end
+-- Pressing or letting go of Shift over a tooltip of ours redraws it.
+function ns.TipShift()
+    if hover and GameTooltip:IsShown() and GameTooltip:GetOwner() == hover[1] then ns.ShowTip(unpack(hover)) else hover = nil end
+end
+
 function ns.Chime() if ns.DB.ui.chime and PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.IG_QUEST_LIST_COMPLETE or 878) end end
 function ns.Say(msg) if ns.DB.ui.chat then print("|cff8fd0aeMarket Trader|r: " .. msg) end end
 local function set(w) return ns.DB.ui[w.key] end
@@ -187,7 +212,7 @@ function ns.Window(key, name, layout)
     local w, f = W[key], CreateFrame("Frame", name, UIParent)
     w.frame, w.layout = f, layout
     f:Hide()
-    f:SetFrameStrata("HIGH"); f:SetToplevel(true); f:SetClampedToScreen(true); f:SetMovable(true); f:SetResizable(true); f:SetDontSavePosition(true)
+    f:SetFrameStrata("HIGH"); w.layer = "HIGH"; f:SetToplevel(true); f:SetClampedToScreen(true); f:SetMovable(true); f:SetResizable(true); f:SetDontSavePosition(true)
     f:EnableMouse(true); f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", function() if not ns.DB.ui.lock then w.moving = true; f:StartMoving() end end)
     f:SetScript("OnDragStop", function() dropped(w) end)
@@ -205,6 +230,10 @@ function ns.Window(key, name, layout)
     f.close = ns.Button(f, "x", function() ns.Close(key) end)
     f.fold = ns.Button(f, "-", function() ns.Collapse(key) end)
     f.scan = ns.Button(f, "Scan", function() ns.Scan() end)
+    f.backBtn = ns.Button(f, "Back", function() w.sentBack = true; ns.Layer(key) end)
+    f.backBtn:SetScript("OnEnter", function() ns.ShowTip(f.backBtn, "ANCHOR_BOTTOM", "Send to the back", { "Puts this window behind the game's own windows. Click anywhere on it to bring it forward again." }) end)
+    f.backBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    f:SetScript("OnMouseDown", function() ns.Raise(key) end)
     f.fresh = ns.Button(f, "New prices", function() ns.LoadPrices() end); f.fresh.face:SetColorTexture(ns.Face()); f.fresh:Hide()
     f.fresh:SetScript("OnEnter", ns.NewPricesTip); f.fresh:SetScript("OnLeave", function() GameTooltip:Hide() end)
     f.grip = CreateFrame("Button", nil, f); f.grip:SetSize(16, 16); f.grip:SetFrameLevel(f:GetFrameLevel() + 20)
@@ -235,7 +264,8 @@ local function dress(w)
     f.close:ClearAllPoints(); f.close:SetSize(b, b); f.close:SetPoint("TOPRIGHT", -3, -3)
     f.fold:ClearAllPoints(); f.fold:SetSize(b, b); f.fold:SetPoint("TOPRIGHT", -6 - b, -3)
     f.title:ClearAllPoints(); f.title:SetPoint("LEFT", f.bar, "LEFT", 8, 0); f.title:SetPoint("RIGHT", f.fresh:IsShown() and f.fresh or f.scan, "LEFT", -6, 0)
-    f.scan:ClearAllPoints(); f.scan:SetSize(44 * t, b); f.scan:SetPoint("TOPRIGHT", -12 - 2 * b, -3)
+    f.backBtn:ClearAllPoints(); f.backBtn:SetSize(38 * t, b); f.backBtn:SetPoint("TOPRIGHT", -9 - 2 * b, -3)
+    f.scan:ClearAllPoints(); f.scan:SetSize(44 * t, b); f.scan:SetPoint("TOPRIGHT", -13 - 2 * b - 38 * t, -3)
     f.fresh:ClearAllPoints(); f.fresh:SetSize(72 * t, b); f.fresh:SetPoint("RIGHT", f.scan, "LEFT", -4, 0)
 end
 function ns.FreshButtons()
@@ -339,12 +369,43 @@ end
 
 ---------------------------------------------------------------------------------------------------
 
+-- In front of or behind the game's windows. Behind: sent back with its Back button, or always with "Keep Market Trader
+-- behind game windows" ticked, coming forward while you use it (a click on it) until you click somewhere else.
+local function layerOf(w) return (w.sentBack or ns.DB.ui.behind and not w.raised) and "LOW" or "HIGH" end
+function ns.Layer(key)
+    local w = W[key]
+    if not w.frame then return end
+    local want = layerOf(w)
+    if want ~= w.layer then w.layer = want; w.frame:SetFrameStrata(want) end
+    if want == "HIGH" and w.frame.Raise then w.frame:Raise() end
+end
+function ns.Raise(key)
+    local w = W[key]
+    if not w then return end
+    w.sentBack, w.raised = nil, true
+    ns.Layer(key)
+end
+-- A click anywhere: windows you aren't clicking on go behind again, if you keep them behind.
+function ns.ClickedSomewhere()
+    for _, key in ipairs(ORDER) do
+        local w = W[key]
+        local f = w.frame
+        if f and f:IsShown() then
+            if f:IsMouseOver() then if w.sentBack or ns.DB.ui.behind then ns.Raise(key) end
+            elseif ns.DB.ui.behind and w.raised then w.raised = nil; ns.Layer(key) end
+        end
+    end
+end
+function ns.ApplyLayers() for _, key in ipairs(ORDER) do W[key].raised = nil; ns.Layer(key) end end
+function ns.LayerOf(key) return W[key] and W[key].layer end
+
 function ns.Open(key)
     local w = W[key]
     if not w.frame then w.build() end
     set(w).collapsed, hidden = nil, false
     w.frame.fresh:SetShown(ns.NewPrices())
-    place(w); dress(w); w.layout(w.frame); w.frame:SetAlpha(1); w.frame:Show()
+    w.raised = true                                                               -- just opened: in front until you click elsewhere
+    place(w); dress(w); w.layout(w.frame); w.frame:SetAlpha(1); w.frame:Show(); ns.Layer(key)
     ns.Tabs(); ns.Refresh()
 end
 function ns.Close(key)

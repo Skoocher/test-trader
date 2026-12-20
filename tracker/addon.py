@@ -221,6 +221,9 @@ def data_lua(s, ver=""):
     lines += ["book={"]                                  # cheapest price levels: price, units, price, units...
     for i, levels in s.get("books", {}).items():
         if levels: lines.append(f"[{i}]={{{','.join(f'{p},{q}' for p, q in levels)}}},")
+    lines += ["},", "learnbook={"]                                # where to learn a recipe: from, details, vendor price, auction price, good days, of days, weekday, good-day profit, profession, skill, recipe item
+    for i, b in sorted((s.get("learnbook") or {}).items(), key=lambda x: int(x[0])):
+        lines.append(f"[{i}]={{{quote(b['source'])},{quote(b['info'])},{num(b['cost'])},{num(b['auction'])},{b['days']},{b['of']},{b['weekday']},{num(b['good'])},{quote(b['prof'])},{num(b['skill'])},{quote(b['item']) if b.get('item') else 'false'}}},")
     lines += ["},", "recipes={"]                                # makes, how many, profession, skill, has a cooldown, {ingredient, how many, ...}
     used = set()
     for p, n, prof, skill, slow, parts in s.get("makes", []):

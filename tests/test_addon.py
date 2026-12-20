@@ -256,7 +256,7 @@ class Addon(unittest.TestCase):
         self.lua.execute("MarketTraderDB.prof.Alt = { enchanting = 225 }"); self.assertEqual(self.lua.eval("shown()"), "9000,7000,6000")
         self.lua.execute("NS.Snapshot(); fire('PLAYER_LOGOUT')"); self.assertEqual(self.lua.eval("MarketTraderDB.hold.Tester:match('[^|]*$')"), "tailoring:300")
         self.lua.execute("MarketTraderDB.ui.mine = false"); self.assertEqual(self.lua.eval("shown()"), "9000,8000,7000,6000")
-        self.lua.execute("MarketTraderDB.ui.mine = true; SlashCmdList.MARKETTRADER(); MarketTraderFrame.Trades.kind.scripts.OnClick(); click('Tailoring (2)')"); self.assertEqual(self.lua.eval("MarketTraderFrame.Trades.kind.text"), "Tailoring")
+        self.lua.execute("MarketTraderDB.ui.mine = true; NS.OpenTab('Trades'); MarketTraderFrame.Trades.kind.scripts.OnClick(); click('Tailoring (2)')"); self.assertEqual(self.lua.eval("MarketTraderFrame.Trades.kind.text"), "Tailoring")
 
     WINDOW = """function GetProfessions() return 1 end; function GetProfessionInfo() return 'Tailoring', 'i', 260, 300, 1, 1, 197 end
         LIST = { [501] = { 13463, true }, [502] = { 99, false, "|cFFFFD200Vendor:|r Nergal|n|cFFFFD200Zone:|r Un'Goro Crater|n|cFFFFD200Cost:|r 1|TInterface\\\\MoneyFrame\\\\UI-GoldIcon:0|t 60|TInterface\\\\MoneyFrame\\\\UI-SilverIcon:0|t" }, [503] = { 0, true } }
@@ -281,7 +281,7 @@ class Addon(unittest.TestCase):
         self.lua.execute(self.WINDOW + """; MONEY = 10 ^ 9; local function c(id, skill, from) return { 'craft', id, 1000, 1500, 20, 9000 + id, 'Tailoring: pays.', 'Medium', { [99] = 5 }, 0, 'tailoring', skill, from } end
             MarketTrader_Data.chances = { c(13463, 200, 'Trainer'), c(99, 250, 'Drop'), c(8925, 300, 'Trainer'), { 'deal', 13463, 1000, 1500, 20, 6000, 'w', 'Low' } }
             function shown() local t = {}; for _, c in ipairs(NS.Shown()) do t[#t + 1] = c[1] .. c[2] end table.sort(t); return table.concat(t, ',') end
-            function why(id) for _, r in ipairs(MarketTraderFrame.Trades.table.rows) do if r:IsVisible() and r.x.id == id and not r.x.can then return r.x.why end end end; SlashCmdList.MARKETTRADER()""")
+            function why(id) for _, r in ipairs(MarketTraderFrame.Trades.table.rows) do if r:IsVisible() and r.x.id == id and not r.x.can then return r.x.why end end end; NS.OpenTab('Trades')""")
         self.assertEqual(self.lua.eval("shown()"), "craft13463,craft8925,craft99,deal13463"); self.assertIn("Open Tester's Tailoring window", self.lua.eval("why(99)"))       # not checked yet
         self.lua.execute("fire('TRADE_SKILL_SHOW')"); self.assertEqual(self.lua.eval("shown()"), "craft13463,deal13463"); self.assertIn("Tester knows this. Profit about", self.lua.eval("why(13463)"))
         self.lua.execute("click('Recipes I know'); click('Recipes I can learn')"); self.assertEqual(self.lua.eval("shown()"), "craft99,deal13463")
@@ -419,6 +419,37 @@ class Addon(unittest.TestCase):
         self.silk(log="B|1797379000|Tester|14227|Ironweb Spider Silk|400|4000000|"); self.lua.execute("LIVE = { { unitPrice = 7300, quantity = 300 } }"); self.prepare()
         fast = [c for c in self.lua.eval("NS.sale.choices").values() if c["key"] == "fast"]
         self.assertTrue(fast and fast[0]["profit"] < 0)
+
+    # 70: a key press posts the prepared listing, the same as clicking Post; another skips it.
+    def test_keys_post_and_skip(self):
+        self.silk(); self.prepare(); self.lua.execute("MarketTrader_PostKey()"); self.assertEqual(self.posts(), ["14227x100@7299/2"])
+        self.lua.execute("BAGS = { { itemID = 14227, stackCount = 100 }, { itemID = 13463, stackCount = 5 } }; NS.ShowSale(); NS.sale = nil; NS.Prepare(NS.SellList()[1]); MarketTrader_SkipKey()")
+        self.assertTrue(self.lua.eval("NS.sessionSkip[14227] or NS.sessionSkip[13463]"))
+        self.lua.execute("fire('AUCTION_HOUSE_CLOSED'); SAID = {}; MarketTrader_PostKey()"); self.assertEqual(len(self.posts()), 1); self.assertIn("open the auction house first", self.lua.eval("SAID[1]"))
+
+    # 71: the Mail panel puts the gold first, and one click takes it from every letter.
+    def test_mail_gold_first(self):
+        self.lua.execute("""TAKEN = {}; function TakeInboxMoney(i) TAKEN[#TAKEN + 1] = i end
+            MAIL = { { subject = 'Sold', money = 120000, expires = T + 86400 * 20 }, { subject = 'x', items = { 13463, 5 }, expires = T + 86400 * 20 }, { subject = 'Outbid', money = 5000, expires = T + 86400 * 20 } }
+            fire('MAIL_SHOW'); fire('MAIL_INBOX_UPDATE'); P = NS.MailPlan()""")
+        self.assertEqual((self.lua.eval("P.gold"), self.lua.eval("P.goldTotal")), (2, 125000))
+        self.assertTrue(self.lua.eval("MarketTraderMailFrame and MarketTraderMailFrame:IsShown() or NS.IsOpen('mail')"))
+        self.assertEqual(self.lua.eval("NS.TakeGold()"), "Taking 12g 50s from 2 letters."); self.assertEqual(list(self.lua.eval("TAKEN").values()), [3, 1])      # last first, so the numbers don't shift
+
+    # 69: the compact Sell panel shows the item, one price line, Post and Skip; hovering the item shows the rest.
+    def test_compact_sell_panel(self):
+        self.silk(); self.lua.execute("MarketTraderDB.ui.compactSell = true; NS.OpenSide(); NS.ApplyUI()"); self.prepare()
+        self.lua.execute("V = MarketTraderSideFrame; NS.Refresh()")
+        self.assertFalse(self.lua.eval("V.note:IsShown()")); self.assertFalse(self.lua.eval("V.choice[1]:IsShown()")); self.assertTrue(self.lua.eval("V.post:IsShown() and V.price:IsShown()"))
+        self.lua.execute("V.hover.scripts.OnEnter()"); self.assertIn("Ironweb Spider Silk", self.lua.eval("GameTooltip:Text()"))
+        self.lua.execute("V.compact.scripts.OnClick()"); self.assertTrue(self.lua.eval("V.note:IsShown()")); self.assertFalse(self.lua.eval("MarketTraderDB.ui.compactSell"))
+
+    # 77: listing more than usually sells in the listing time, across your characters, is pointed out first.
+    def test_warns_before_over_listing(self):
+        self.silk(); self.lua.execute("MarketTraderDB.owned = { Alt = { '14227:300:7400', 0, T - 60 } }"); self.prepare()
+        self.lua.execute("V = MarketTraderSideFrame; V.qty.text = '100'; NS.ShowSum()")
+        self.assertIn("That makes 400 listed across your characters (300 already)", self.lua.eval("V.sum.text"))
+        self.lua.execute("MarketTraderDB.owned = {}; V.qty.text = '5'; NS.ShowSum()"); self.assertNotIn("listed across", self.lua.eval("V.sum.text"))
 
     # A lone listing far above the usual price is no reason to suggest it: buyers don't pay ten times the going rate.
     def test_higher_price_stays_near_what_sells(self):
@@ -830,7 +861,7 @@ class Addon(unittest.TestCase):
         self.lua.execute("UnitClass = function() return nil end; NS.ApplyTheme()"); self.assertEqual([round(x, 2) for x in self.lua.eval("{ NS.Face() }").values()], [.16, .40, .31, .95])     # unknown: the old green
 
     def test_wrong_vendor_price_is_flagged(self):
-        self.lua.execute("SlashCmdList.MARKETTRADER(); OUT = ''; for _, r in ipairs(MarketTraderFrame.Trades.table.rows) do if r.x then OUT = OUT .. r.x.why .. '/' end end")
+        self.lua.execute("NS.OpenTab('Trades'); OUT = ''; for _, r in ipairs(MarketTraderFrame.Trades.table.rows) do if r.x then OUT = OUT .. r.x.why .. '/' end end")
         self.assertIn("a vendor really pays 25c", self.lua.eval("OUT"))
 
     def test_window_tooltip_and_live_check(self):
@@ -838,7 +869,7 @@ class Addon(unittest.TestCase):
             LINES = {}; TIP({ AddDoubleLine = function(_, a, b) LINES[#LINES + 1] = a .. ": " .. b end }, { id = 13463 })""")
         self.assertIn("Still there: 7 at or below 12s", self.lua.eval("MSG"))
         self.assertEqual(self.lua.eval("LINES[2]"), "Cheapest / usual: 10s / 15s")
-        self.assertIn("type /mkt", self.lua.eval("SAID[1]"))
+        self.assertIn("Type /mkt", self.lua.eval("SAID[1]"))
 
 
 if __name__ == "__main__": unittest.main()

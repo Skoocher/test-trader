@@ -35,6 +35,23 @@ function ns.PaidEach(id, holding)
     if got > 0 then return cost / got end
 end
 
+-- Over-listing: how many of this item all your characters have listed, against how many usually sell in the listing time.
+-- Returns a warning, or nil.
+function ns.OverListed(id, qty, hours)
+    local d = ns.Item(id)
+    if not d or num(d.rate) <= 0 or num(qty) <= 0 then return end
+    local listed = 0
+    for _, own in pairs(ns.DB.owned or {}) do
+        if own[3] and ns.now() - own[3] < 86400 then
+            for i, n in (own[1] or ""):gmatch("(%d+):(%d+):%d+") do if tonumber(i) == id then listed = listed + tonumber(n) end end
+        end
+    end
+    local sells = d.rate / 24 * hours
+    if listed + qty <= math.max(1, sells) then return end
+    return ("That makes %d listed across your characters%s, but about %d usually sell in %d hours. The rest may expire and lose the deposit."):format(listed + qty,
+        listed > 0 and (" (%d already)"):format(listed) or "", math.floor(sells + .5), hours)
+end
+
 function ns.Listed(id)
     local units, lowest = 0, nil
     for i, n, p in ((ns.DB.owned[ns.char] or { "" })[1]):gmatch("(%d+):(%d+):(%d+)") do

@@ -124,3 +124,60 @@ function ns.RecipeState(prof, product, skill)
     if low then return "skill", low, best end
     return "none"
 end
+
+---------------------------------------------------------------------------------------------------
+-- The Recipes page: recipes none of your characters know yet that are worth making, today or on some days, where to get
+-- each one (a vendor, the auction house, both, or a drop or quest), and how many crafts pay its price back.
+-- MarketTrader_Data.learnbook[product] = { from, info, vendor cost, auction price, good days, of days, weekday, profit a craft on a good day, profession, skill, recipe item's name }
+local DAYS = { [0] = "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays" }
+ns.RECIPE_LEAST = 1000                -- "sometimes": at least 10s profit a craft on a good day, or it isn't worth buying a recipe for
+local function payback(price, per) if price and price > 0 and per > 0 then return math.ceil(price / per) end end
+function ns.RecipeRows(F)
+    F = F or {}
+    local out, seen, book = {}, {}, MarketTrader_Data.learnbook or {}
+    local function add(id, group, per, b, prof, skill)
+        local state, who, has = ns.RecipeState(prof, id, skill)
+        if state ~= "learn" and state ~= "skill" and state ~= "unread" then return end
+        if F.prof and F.prof ~= prof then return end
+        if F.state == "learn" and state ~= "learn" or F.state == "skill" and state ~= "skill" then return end
+        b = b or {}
+        local vendor, auction = num(b[3]) > 0 and b[3] or nil, num(b[4]) > 0 and b[4] or nil
+        out[#out + 1] = { id = id, name = ns.GoodName(id), group = group, per = per, state = state, who = who, has = has, prof = prof, skill = num(skill),
+            from = b[1] or "Unknown", info = b[2] or "", vendor = vendor, auction = auction, days = num(b[5]), of = num(b[6]), weekday = DAYS[num(b[7])],
+            source = ns.SourceOf(id), byVendor = payback(vendor, per), byAuction = payback(auction, per), item = b[11] }
+        local r = out[#out]
+        r.fastest = math.min(r.byVendor or math.huge, r.byAuction or math.huge)
+        seen[id] = true
+    end
+    for _, c in ipairs(MarketTrader_Data.crafts or {}) do
+        if not seen[c[1]] and ns.CraftPasses(c) then add(c[1], "now", (c[3] > 0 and c[7] / c[3] or 0) * c[2], book[c[1]], c[10], c[11]) end
+    end
+    for id, b in pairs(book) do
+        if not seen[id] and num(b[5]) >= 2 and num(b[8]) >= ns.RECIPE_LEAST then add(id, "sometimes", b[8], b, b[9], b[10]) end
+    end
+    local by = F.sort or "payback"
+    table.sort(out, function(a, b)
+        if by == "name" then return a.name < b.name end
+        if by == "profit" and a.per ~= b.per then return a.per > b.per end
+        if by == "payback" and a.fastest ~= b.fastest then return a.fastest < b.fastest end
+        if a.group ~= b.group then return a.group == "now" end
+        return a.name < b.name
+    end)
+    return out
+end
+-- How to get one recipe, in a few words: "Vendor 2g, auction house 1g 20s (cheaper)".
+function ns.RecipeWhere(r)
+    local t = {}
+    if r.vendor then t[#t + 1] = "Vendor " .. ns.Money(r.vendor) .. (r.auction and r.vendor <= r.auction and " (cheaper)" or "") end
+    if r.auction then t[#t + 1] = "auction house " .. ns.Money(r.auction) .. (r.vendor and r.auction < r.vendor and " (cheaper)" or "") end
+    if #t == 0 then return r.from == "Trainer" and "Trainer" or r.from == "Drop" and "Drop" or r.from == "Quest" and "Quest" or "Not known yet" end
+    t[1] = t[1]:sub(1, 1):upper() .. t[1]:sub(2)
+    return table.concat(t, ", ")
+end
+function ns.RecipePayback(r)
+    local t = {}
+    if r.vendor then t[#t + 1] = r.per > 0 and ("vendor: %d craft%s"):format(r.byVendor, r.byVendor == 1 and "" or "s") or "vendor: never at today's prices" end
+    if r.auction then t[#t + 1] = r.per > 0 and ("auction house: %d craft%s"):format(r.byAuction, r.byAuction == 1 and "" or "s") or "auction house: never at today's prices" end
+    if #t == 0 then return r.from == "Trainer" and "trainer fee not known" or "no price" end
+    return table.concat(t, ", ")
+end
