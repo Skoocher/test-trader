@@ -538,6 +538,7 @@ end
 function on.BAG_UPDATE_DELAYED()                         -- keep the Sell panel in step with your bags
     pcall(ns.DisenchantCheck)
     if ns.atBank then pcall(ns.ScanBank) end
+    if ns.atAuctionHouse and ns.CheckSaleStillHere then pcall(ns.CheckSaleStillHere) end
     if ns.SideOpen() or ns.IsCollapsed("sell") or ns.Watching() then ns.RefreshSoon() end
 end
 function on.SKILL_LINES_CHANGED() if ns.char then pcall(ns.ReadProfessions) end end

@@ -171,17 +171,21 @@ local function moneyBox(parent, typed)
         m.box[3]:EnableMouse(not off); m.box[3]:SetAlpha(off and .35 or 1); m.coin[3]:SetAlpha(off and .35 or 1)
         if off then m.box[3]:ClearFocus(); m.filling = true; m.box[3]:SetText(""); m.filling = false end
     end
+    -- Silver and copper boxes hold two digits; gold takes the rest. The box frame's border reaches 5 pixels outside it.
     function m:SetSize(w, h)
         m:SetWidth(w); m:SetHeight(h)
-        local icon, x = math.max(10, h * .55), 0
-        for i, share in ipairs({ .42, .29, .29 }) do
-            local seg = w * share
+        local icon, pad = math.max(10, h * .6), 7
+        local small = math.max(22, h * 1.25)
+        local gold = math.max(28, w - 2 * small - 3 * (icon + pad) - 5)
+        local x = 5
+        for i, bw in ipairs({ gold, small, small }) do
             local b = m.box[i]
-            b:ClearAllPoints(); b:SetPoint("TOPLEFT", m, "TOPLEFT", x + 5, 0); b:SetWidth(math.max(14, seg - icon - 8)); b:SetHeight(h)
-            m.coin[i]:ClearAllPoints(); m.coin[i]:SetPoint("LEFT", b, "RIGHT", 1, 0); m.coin[i]:SetSize(icon, icon)
-            x = x + seg
+            b:ClearAllPoints(); b:SetPoint("TOPLEFT", m, "TOPLEFT", x, 0); b:SetWidth(bw); b:SetHeight(h)
+            m.coin[i]:ClearAllPoints(); m.coin[i]:SetPoint("LEFT", b, "RIGHT", 2, 0); m.coin[i]:SetSize(icon, icon)
+            x = x + bw + icon + pad
         end
     end
+    function m:Needs(h) return 28 + 2 * math.max(22, h * 1.25) + 3 * (math.max(10, h * .6) + 7) + 5 end
     m:SetSize(120, 20)
     return m
 end
@@ -439,7 +443,7 @@ function fitSettings(p, width, height, t)
             local function high(f) return f.GetStringHeight and f:GetStringHeight() or f:GetHeight() end
             at(r.label, 8, -y - 4 * t); r.label:SetWidth(labelW - 4 - (r.tick and 22 * t or 0))
             if r.tick then r.tick:ClearAllPoints(); r.tick:SetPoint("TOPLEFT", 8 + labelW - 22 * t, -y); r.tick:SetSize(20 * t, 20 * t) end
-            r.box:ClearAllPoints(); r.box:SetPoint("TOPLEFT", 8 + labelW, -y); r.box:SetSize((r.t[8] == "money" and 120 or 80) * t, 20 * t)
+            r.box:ClearAllPoints(); r.box:SetPoint("TOPLEFT", 8 + labelW, -y); r.box:SetSize(r.t[8] == "money" and r.box:Needs(20 * t) + 10 or 80 * t, 20 * t)
             r.reset:ClearAllPoints(); r.reset:SetPoint("TOPLEFT", 14 + labelW + 80 * t, -y); r.reset:SetSize(46 * t, 20 * t)
             y = y + math.max(22 * t, high(r.label) + 8 * t)
             local note = r.note:GetText()
@@ -628,16 +632,22 @@ local function build()
     g.tall, g.moreText, g.boxes = 88, "Take out", {}
     g.note:SetMaxLines(3)
     local F = ns.DB.trade
+    -- The four money filters open from the Prices button, over the list, so the header stays short.
+    g.pop = CreateFrame("Frame", nil, g); g.pop:SetFrameStrata("DIALOG"); g.pop:Hide()
+    g.pop.bg = g.pop:CreateTexture(nil, "BACKGROUND"); g.pop.bg:SetAllPoints(); g.pop.bg:SetColorTexture(.08, .08, .09, .97)
+    g.pop.edge = g.pop:CreateTexture(nil, "BORDER"); g.pop.edge:SetPoint("TOPLEFT", -1, 1); g.pop.edge:SetPoint("BOTTOMRIGHT", 1, -1); g.pop.edge:SetColorTexture(ns.Edge())
+    g.pop:EnableMouse(true)
     local function price(key, label)
-        local b = moneyBox(g, function(words)
+        local b = moneyBox(g.pop, function(words)
             F[key] = ns.ParseMoney(words); page = 1
             said = words:find("%S") and not F[key] and "Type prices like 50s, 2g or 1g 20s." or nil
             ns.Refresh()
         end)
-        b.label = text(g, "small"); b.label:SetText(label); g.boxes[key] = b
+        b.label = text(g.pop, "small"); b.label:SetText(label); g.boxes[key] = b
         return b
     end
-    price("low", "Price"); price("high", "to"); price("each", "Profit each"); price("total", "In all")
+    price("low", "Price, at least"); price("high", "Price, at most"); price("each", "Profit each, at least"); price("total", "Profit in all, at least")
+    g.pop.done = button(g.pop, "Done", function() g.pop:Hide(); ns.Refresh() end)
     local HOLDS = { { "Any length" }, { "Within a day", 1 }, { "Within 3 days", 3 }, { "Within a week", 7 } }
     local CHANCES = { { "Any chance" }, { "60% or better", 60 }, { "70% or better", 70 }, { "80% or better", 80 } }
     g.kind = button(g, "", function()
@@ -666,6 +676,7 @@ local function build()
         ns.Menu(g.recipes, RECIPES, ns.DB.ui.recipes, function(v) ns.DB.ui.recipes = v; page = 1; ns.Refresh() end)
     end)
     g.fits = tickBox(g, "Fits my playtimes", function(v) F.fits, page, said = v or nil, 1, nil; ns.Refresh() end)
+    g.prices = button(g, "", function() g.pop:SetShown(not g.pop:IsShown()); ns.Refresh() end)
     g.sort = button(g, "", function() ns.Menu(g.sort, ns.SORTS, F.sort or "perDay", function(v) F.sort = v; page = 1; ns.Refresh() end) end)
     g.clear = button(g, "Clear", function()
         for key, b in pairs(g.boxes) do F[key] = nil; b:SetText(""); b:ClearFocus() end
@@ -680,21 +691,25 @@ local function build()
             at(o[1], x, y); o[1]:SetSize(bw, 20 * t); x = x + bw + 4
         end
         y = y - 24 * t
-        x = 14
-        for _, o in ipairs({ { "low", 30, 96 }, { "high", 14, 96 }, { "each", 62, 96 }, { "total", 34, 96 } }) do
-            local b = g.boxes[o[1]]
-            local need = (o[2] + o[3] + 6) * t + 4
-            if x > 14 and x + need > w - 12 then x, y = 14, y - 24 * t end
-            at(b.label, x, y - 5 * t); b:ClearAllPoints(); b:SetPoint("TOPLEFT", x + o[2] * t + 4, y); b:SetSize(o[3] * t, 20 * t)
-            x = x + need
-        end
-        y = y - 24 * t
+        local set = 0
+        for _, k in ipairs({ "low", "high", "each", "total" }) do if F[k] then set = set + 1 end end
+        g.prices:SetText(set > 0 and ("Prices (%d set)"):format(set) or "Prices...")
         at(g.sort, 12, y); g.sort:SetSize(108 * t, 20 * t)
         at(g.clear, 16 + 108 * t, y); g.clear:SetSize(44 * t, 20 * t)
-        local left = 20 + 152 * t
+        at(g.prices, 20 + 152 * t, y); g.prices:SetSize(80 * t, 20 * t)
+        local left = 24 + 232 * t
         if w - 12 - left >= 130 * t then placeTick(g.fits, left, y + 1, w - 12 - left, t)
         else y = y - 24 * t; placeTick(g.fits, 12, y + 1, w - 26, t) end
         y = y - 24 * t
+        local p, lw = g.pop, 140 * t
+        local bw = g.boxes.low:Needs(20 * t) + 10
+        p:ClearAllPoints(); p:SetPoint("TOPLEFT", g.prices, "BOTTOMLEFT", 0, -2); p:SetSize(math.min(w - 24, lw + bw + 20), 4 * 24 * t + 34 * t)
+        for i, k in ipairs({ "low", "high", "each", "total" }) do
+            local b = g.boxes[k]
+            at(b.label, 8, -8 - (i - 1) * 24 * t - 3 * t); b.label:SetWidth(lw)
+            b:ClearAllPoints(); b:SetPoint("TOPLEFT", p, "TOPLEFT", 12 + lw, -8 - (i - 1) * 24 * t); b:SetSize(bw, 20 * t)
+        end
+        p.done:ClearAllPoints(); p.done:SetPoint("BOTTOMRIGHT", -8, 6); p.done:SetSize(56 * t, 20 * t)
         at(g.note, 14, y - 1, -12)
         return -y + 42 * t
     end
@@ -1098,8 +1113,8 @@ local function build()
         local y = -26 * t
         if o.aim then
             at(o.aimLabel, 14, y - 5 * t); o.aimName:ClearAllPoints(); o.aimName:SetPoint("TOPLEFT", 14 + 36 * t, y); o.aimName:SetPoint("TOPRIGHT", -14, y); o.aimName:SetHeight(20 * t)
-            at(o.aimAt, 14, y - 29 * t); o.aimPrice:ClearAllPoints(); o.aimPrice:SetPoint("TOPLEFT", 14 + 76 * t, y - 24 * t); o.aimPrice:SetSize(112 * t, 20 * t)
-            o.aimAdd:ClearAllPoints(); o.aimAdd:SetPoint("TOPLEFT", 14 + 194 * t, y - 24 * t); o.aimAdd:SetSize(44 * t, 20 * t)
+            at(o.aimAt, 14, y - 29 * t); o.aimPrice:ClearAllPoints(); o.aimPrice:SetPoint("TOPLEFT", 14 + 76 * t, y - 24 * t); o.aimPrice:SetSize(o.aimPrice:Needs(20 * t), 20 * t)
+            o.aimAdd:ClearAllPoints(); o.aimAdd:SetPoint("TOPLEFT", 14 + 76 * t + o.aimPrice:Needs(20 * t) + 6, y - 24 * t); o.aimAdd:SetSize(44 * t, 20 * t)
             at(o.note, 14, y - 48 * t, -12)
             return 114 * t
         end
@@ -1226,9 +1241,12 @@ local function layoutSide(v)
     end
     at(v.amount, 14, -y - 5 * t); v.qty:ClearAllPoints(); v.qty:SetPoint("LEFT", v.amount, "RIGHT", 10, 0); v.qty:SetSize(46 * t, 22)
     v.each:ClearAllPoints(); v.each:SetPoint("LEFT", v.qty, "RIGHT", 8, 0)
-    v.price:ClearAllPoints(); v.price:SetPoint("LEFT", v.each, "RIGHT", 10, 0); v.price:SetSize(104 * t, 22)
-    v.time:ClearAllPoints(); v.time:SetPoint("LEFT", v.price, "RIGHT", 6, 0); v.time:SetSize(58 * t, 22 * t)
-    y = y + 26 * t
+    local pw = v.price:Needs(22) + 10
+    v.price:ClearAllPoints(); v.price:SetPoint("LEFT", v.each, "RIGHT", 10, 0); v.price:SetSize(pw, 22)
+    v.time:ClearAllPoints(); v.time:SetSize(58 * t, 22 * t)
+    local used = 14 + (v.amount:GetStringWidth() or 42) + 10 + 46 * t + 8 + (v.each:GetStringWidth() or 26) + 10 + pw
+    if used + 6 + 58 * t <= w - 12 then v.time:SetPoint("LEFT", v.price, "RIGHT", 6, 0); y = y + 26 * t
+    else y = y + 26 * t; v.time:SetPoint("TOPLEFT", 14, -y); y = y + 26 * t end                -- no room: its own line
     at(v.least, 14, -y - 2 * t); v.slide:ClearAllPoints(); v.slide:SetPoint("TOPLEFT", 14 + 14 * t, -y); v.slide:SetSize(w - 28 - 66 * t, 16 * t)
     at(v.most, w - 14 - 46 * t, -y - 2 * t)
     y = y + 20 * t

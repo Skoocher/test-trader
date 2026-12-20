@@ -420,6 +420,23 @@ class Addon(unittest.TestCase):
         fast = [c for c in self.lua.eval("NS.sale.choices").values() if c["key"] == "fast"]
         self.assertTrue(fast and fast[0]["profit"] < 0)
 
+    # A lone listing far above the usual price is no reason to suggest it: buyers don't pay ten times the going rate.
+    def test_higher_price_stays_near_what_sells(self):
+        self.silk(log="X|1|Tester|0|x"); self.lua.execute("LIVE = { { unitPrice = 7300, quantity = 30 }, { unitPrice = 103900, quantity = 5 } }"); self.prepare()
+        self.assertTrue(all(c["price"] <= 7000 * 1.3 for c in self.lua.eval("NS.sale.choices").values()), [(c["key"], c["price"]) for c in self.lua.eval("NS.sale.choices").values()])
+        self.assertLess(self.lua.eval("NS.SellChance(14227, 103899, 100, 24, { { 7300, 30 } })"), .1)
+
+    # Just listed: the bags take a moment to catch up, so the same goods aren't offered again, and a post can't ask for more than is left.
+    def test_just_listed_goods_are_not_offered_again(self):
+        self.silk(); self.lua.execute("BAGS = { { itemID = 14227, stackCount = 100 } }; MarketTraderDB.batch[14227] = 200"); self.prepare()
+        self.lua.execute("NS.Post('100', '73s')"); self.assertEqual(self.posts(), ["14227x100@7300/2"])
+        self.lua.execute("fire('AUCTION_HOUSE_AUCTION_CREATED', 1)")                      # the bags still show 100
+        self.assertEqual([r.id for r in self.lua.eval("NS.SellList()").values()], []); self.assertEqual(self.lua.eval("NS.sale.stage"), "idle")
+        self.lua.execute("BAGS = { { itemID = 14227, stackCount = 30 } }; NS.SellList()"); self.assertIsNone(self.lua.eval("NS.pendingPost[14227]"))   # caught up
+        self.prepare(); self.lua.execute("BAGS[1].stackCount = 10; C_AuctionHouse.GetAvailablePostCount = function() return 100 end; NS.Post('30', '73s')")
+        self.assertEqual(len(self.posts()), 1); self.assertIn("Only 10 Ironweb Spider Silk left", self.lua.eval("NS.sale.note"))
+        self.lua.execute("BAGS = {}; fire('BAG_UPDATE_DELAYED')"); self.assertIsNone(self.lua.eval("NS.sale"))
+
     # Reliability: never the last item's figures, a refused listing says why, no answer means back to ready, and Skip moves on.
     def test_listing_is_reliable(self):
         self.silk(); self.lua.execute("BAGS[3] = { itemID = 13463, stackCount = 5 }; MarketTrader_Data.items[13463][2] = 2000"); self.prepare()

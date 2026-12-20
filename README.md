@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.24.0.
+For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.24.1.
 
 You get two things:
 
@@ -214,7 +214,7 @@ One **Trades** page holds every trade: buy now and sell within a day, 3 days or 
 - **Chance**: 60%, 70% or 80% or better. Where there is no measured chance, low risk counts as 80% and medium as 65%.
 - **Recipes**: the ones you know, can learn, or all.
 - **Fits my playtimes**: only trades you can buy and list while you're on (see **My playtimes** below).
-- Price, profit each and profit in all, as before. **Clear** resets them all.
+- Price, profit each and profit in all: click **Prices...** to open them, over the list, and **Done** to close. The button says how many are set. **Clear** resets them all.
 
 It's sorted by profit a day, so a quick small trade can beat a slow big one. The sort menu has the other orders.
 
@@ -572,12 +572,13 @@ It has three parts, divided by lines:
   - **Most profit:** the highest price still likely to sell, at least your Trades chance, 70% as standard.
   - **Quick profit:** the lowest price that still makes your Quick profit margin, 5% as standard under Thresholds, or just under the cheapest listing if that's higher. It uses the shortest listing that should sell.
   - **Fastest:** just under the cheapest listing, shown only when Quick profit isn't already likely to sell. A loss shows in amber.
-- **For everything else:** **Higher price**, when a higher price is still likely to sell and brings in at least 3% more after the cut and the extra deposit.
+- **For everything else:** **Higher price**, when a higher price is still likely to sell and brings in at least 3% more after the cut and the extra deposit It never goes above 1.3 times the usual price, however few are listed below it: one odd listing at 10g doesn't mean buyers pay 10g.
 
 **When something goes wrong:**
 - **Searches wait their turn.** An answer for another item is ignored. A search with no answer is asked again once. If there's still nothing, it says **No live price: this is the last update's price**.
 - **A refused listing says why.** If the game refuses it (for example, not enough gold for the deposit), the panel shows the game's message and stays ready for another try.
 - **No answer means back to ready.** If nothing answers within 10 seconds, it goes back to ready and says so. It also waits for the auction house to be ready before each post or search.
+- **Just listed.** The bags take a moment to update after a post, so goods you've just listed aren't offered again in the meantime. If the amount typed is more than your bags still hold, it says how many are left and posts nothing. A prepared item that leaves your bags is dropped.
 - **A record is kept.** The last 50 listing steps are saved: searches, answers, clicks and the game's error messages. `/mkt trace` shows the last ten in chat, and your saved data file has them all.
 
 1. **A tick list.** One short line per item. Everything good to list now starts ticked. Untick anything you want to keep: it stays unticked until you log out or `/reload`, and the addon won't suggest taking it from the bank or the post, or tell you to list more of it. **N skipped: bring back** ticks them all again. The top says how many are ticked and what they'd bring in after the cut. Hover over a line for the advice, how long a listing would run, and when it usually sells.

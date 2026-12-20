@@ -45,7 +45,11 @@ end
 
 function ns.Batch(id) return ns.DB.batch[id] or DEFAULT_BATCH end
 
-local function eachSlot(fn)
+local eachSlot
+-- How many are in this character's bags, slot by slot, as the Sell panel counts them.
+local function bagCount(id) local n = 0; eachSlot(function(c) if c.itemID == id then n = n + num(c.stackCount) end end); return n end
+ns.BagCount = bagCount
+function eachSlot(fn)
     for bag = 0, (Enum.BagIndex and Enum.BagIndex.ReagentBag or 5) do
         for slot = 1, num(C_Container.GetContainerNumSlots(bag)) do
             local c = C_Container.GetContainerItemInfo(bag, slot)
@@ -173,6 +177,7 @@ end
 
 -- Goods you unticked in the Sell panel: kept until you log out or /reload. No listing, no fetching from the bank or post, no "list more".
 ns.sessionSkip = ns.sessionSkip or {}
+ns.pendingPost = ns.pendingPost or {}                                -- just listed, until the bags catch up
 function ns.Skipped(id) return ns.sessionSkip[id] and true or false end
 function ns.SetSkip(id, on)
     ns.sessionSkip[id] = on and true or nil
@@ -234,6 +239,10 @@ function ns.SellList(all)
         if r.state == NOW and not bank and ns.CraftInstead then local ok, c = pcall(ns.CraftInstead, id, qty); r.craft = ok and c or nil end
         r.ticked = r.state == NOW and not r.skipped and r.qty > 0 or nil
         out[#out + 1] = r
+    end
+    for id, p in pairs(ns.pendingPost) do                                         -- just listed: the bags may not have caught up yet
+        if (have[id] or 0) < p.bags or ns.now() - p.at > 30 then ns.pendingPost[id] = nil
+        elseif have[id] then have[id] = have[id] - p.qty; if have[id] <= 0 then have[id] = nil end end
     end
     for id, qty in pairs(have) do row(id, qty) end
     for id in pairs(MarketTrader_Data.items) do
@@ -424,6 +433,9 @@ function ns.SellChance(id, price, qty, hours, levels)
     if rate <= 0 then return nil end
     local ahead = 0
     for _, l in ipairs(levels or {}) do if l[1] < price then ahead = ahead + l[2] end end
+    -- Buyers thin out above the usual price: past 1.5 times it, sales fall away fast, however few are listed below.
+    local usual = d and num(d.usual) or 0
+    if usual > 0 and price > usual * DEAR then rate = rate * (usual * DEAR / price) ^ 4 end
     return math.min(.97, chanceOf(rate / 24 * .75 * hours, ahead + qty))
 end
 -- The choices: with what you paid known, Most profit, Quick profit and Fastest; otherwise the usual price and, when it's
@@ -453,12 +465,14 @@ function ns.Choices(s)
     local d = ns.Item(s.id)
     if d and d.usual > 0 then tries[#tries + 1] = d.usual end
     if s.target and s.target > 0 then tries[#tries + 1] = s.target end
-    for _, p in ipairs(tries) do
+    -- Never above a price it has really sold at: 1.3 times the usual (or the cheapest listing, with no usual yet), or your target.
+    local ceiling = (d and d.usual > 0 and d.usual or cheapest or 0) * 1.3
+    for _, p in ipairs(tries) do if p > ceiling and p ~= s.target then p = nil end if p then
         for _, k in ipairs({ 2, 3 }) do
             local c = ns.SellChance(s.id, p, qty, ns.LIST_HOURS[k], levels)
             if c and c >= likely and (not best or p > best[1]) then best = { p, k } end
         end
-    end
+    end end
     out[#out + 1] = option("usual", "Suggested", s.plainPrice or s.price, s.plainDuration or s.duration)
     local usual = out[1]
     if s.paid then
@@ -509,8 +523,15 @@ function ns.Post(qtyText, priceText)
     if not loc then return tell("That item is no longer in your bags.", "idle") end
     local most = num(C_AuctionHouse.GetAvailablePostCount(loc))
     if qty > most then return tell(("You can list at most %d."):format(most)) end
+    local inBags = bagCount(s.id)
+    if ns.pendingPost[s.id] and inBags >= ns.pendingPost[s.id].bags then inBags = inBags - ns.pendingPost[s.id].qty end
+    if inBags < qty then
+        ns.Trace("post", ("only %d in bags"):format(math.max(0, inBags)))
+        if inBags <= 0 then ns.sale = nil; ns.RefreshSoon(); return tell("That item is no longer in your bags.", "idle") end
+        return tell(("Only %d %s left in your bags: change the amount, then click Post."):format(inBags, s.name))
+    end
     if s.stage == "confirm" and (qty ~= s.qty or price ~= s.price) then s.stage = "ready" end
-    s.qty, s.price = qty, price
+    s.qty, s.price, s.bagsAtPost = qty, price, inBags
     if C_AuctionHouse.IsThrottledMessageSystemReady and C_AuctionHouse.IsThrottledMessageSystemReady() == false then
         return tell("The auction house is still busy with the last request. Click Post again in a moment.")
     end
@@ -543,11 +564,23 @@ function ns.Posted(id)
     own[1] = (own[1] ~= "" and own[1] .. "," or "") .. id .. ":" .. s.qty .. ":" .. s.price
     ns.DB.owned[ns.char] = own
     pcall(ns.ListedBatch, id, s.name, s.qty, s.price, s.duration)
+    ns.pendingPost[id] = { qty = s.qty, bags = num(s.bagsAtPost) > 0 and s.bagsAtPost or bagCount(id), at = ns.now() }
     if ns.DB.cancelled then ns.DB.cancelled[id] = nil end
     local done = ("Listed %d %s at %s."):format(s.qty, s.name, ns.Money(s.price))
     tell(done .. " Click another item to go on.", "idle")
     if ns.Refresh then ns.Refresh() end
     ns.PrepareNext(done)
+end
+
+-- When your bags change: an item prepared but no longer there is dropped, and a smaller pile shrinks the amount.
+function ns.CheckSaleStillHere()
+    local s = ns.sale
+    if not s or not s.id or s.who or not (s.stage == "ready" or s.stage == "confirm" or s.stage == "checking") then return end
+    local n = bagCount(s.id)
+    local p = ns.pendingPost[s.id]
+    if p and n >= p.bags then n = n - p.qty end
+    if n <= 0 then ns.Trace("bags", s.name .. " gone"); ns.sale = nil; ns.PrepareNext(); return true end
+    if n < num(s.have) then s.have = n; if num(s.qty) > n then s.qty = n; s.fresh = true end end
 end
 
 -- Lines up the first thing that's ready to list, so the panel is filled in when you arrive and after each post. It never posts.
