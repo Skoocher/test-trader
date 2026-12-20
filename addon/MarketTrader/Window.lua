@@ -3,7 +3,7 @@ local _, ns = ...
 local SNAP = 30
 local DEFAULT = { mailDock = true, text = 100, back = 90, away = 100, lock = false, snap = true, fit = true, mine = true, recipes = "known", combat = false, tips = true, herbs = true, veins = true, beasts = true, icon = true, iconLock = false, chat = true, chime = true, below = false, sure = 90, soldChat = true, soldSound = true, soldIcon = true }
 local SHAPE = { main = { w = 640, h = 540, minW = 340, minH = 390, x = 0, label = "MT", title = "Market Trader" },
-                sell = { w = 350, h = 640, minW = 340, minH = 450, x = 300, label = "Sell", title = "Sell panel", dock = "AH" },
+                sell = { w = 350, h = 700, minW = 340, minH = 520, x = 300, label = "Sell", title = "Sell panel", dock = "AH" },
                 mail = { w = 360, h = 560, minW = 340, minH = 400, x = 300, label = "Mail", title = "Mail panel", dock = "MAIL" } }
 local ORDER, W, Font, hidden = { "main", "sell", "mail" }, {}, {}, false
 ns.Font, ns.Shape = Font, SHAPE

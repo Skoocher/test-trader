@@ -52,6 +52,7 @@ local THRESH = {
     { "busy", "Sales needed", "Goods under 20s: sold a day, at least", 100, 100, 5000, 10, "n" },
     { "slow", "Sales needed", "Goods 20s or more: sold a day, at least", 10, 10, 1000, 1, "n" },
     { "hold", "Listing", "Hold when the price is under its usual by", 10, 3, 50, 1, "pct" },
+    { "quick", "Listing", "Quick profit: margin at least", 5, 0, 50, 1, "pct" },
     { "maxSpend", "Gold", "Most to spend on one item", 500000, 10000, 100000000, 10000, "money" },
     { "keep", "Gold", "Gold kept back", 20000, 0, 10000000, 10000, "money" },
     { "share", "Gold", "Share of your gold for one item", 25, 5, 100, 5, "pct" },

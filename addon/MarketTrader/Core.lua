@@ -133,18 +133,6 @@ end
 function ns.ScanMail()
     local t, used = now(), {}
     for k = #DB.seen, 1, -1 do if DB.seen[k][2] < t - 86400 then table.remove(DB.seen, k) end end
-    -- One purchase can arrive in several letters, each showing the total for the whole purchase. Letters for the same item with the
-    -- same total are counted together, so each takes its share.
-    local together = {}
-    for i = 1, num((GetInboxNumItems())) do
-        local kind, name, _, bid, buyout = GetInboxInvoiceInfo(i)
-        if plain(kind) == "buyer" then
-            local id, qty = attachments(i)
-            id = id or ns.IdFromName(plain(name))
-            local key = tostring(id) .. ":" .. (num(bid) > 0 and num(bid) or num(buyout))
-            together[key] = (together[key] or 0) + qty
-        end
-    end
     for i = 1, num((GetInboxNumItems())) do
         local _, _, _, subject, money, _, days, items = GetInboxHeaderInfo(i)
         subject, money, items = plain(subject), num(money), num(items)
@@ -162,12 +150,8 @@ function ns.ScanMail()
             if qty == 0 then qty = math.max(1, num(count)) end
             id = id or ns.IdFromName(name)
             local paid = num(bid) > 0 and num(bid) or num(buyout)
-            local whole = math.max(together[tostring(id) .. ":" .. paid] or qty, num(count))           -- how many that total paid for
-            local d = ns.Item(id)
-            local usual = d and (num(d.usual) > 0 and d.usual or num(d.min)) or 0
-            if usual > 0 and whole > qty and not (paid / qty >= usual * 1.5 and paid / whole <= usual * 2.5) then whole = qty end   -- two real purchases at the same total
-            if isNew(table.concat({ "B", id, qty, paid }, "|"), expires, used) then
-                if whole > qty then paid = math.floor(paid * qty / whole + .5) end
+            -- A letter is known by its item, price and expiry, not by how many are left in it: taking a stack out is not a new purchase.
+            if isNew(table.concat({ "B", id, paid }, "|"), expires, used) then
                 local i = ns.IntentFor(id)
                 local strat, sell, by = i and i.kind or ns.Strategy(id), i and i.sell or 0, i and i.by or 0
                 local best                               -- the price agreed at the auction house is the most reliable
@@ -187,7 +171,7 @@ function ns.ScanMail()
             local pulled = not gone and subjectName(subject, AUCTION_REMOVED_MAIL_SUBJECT)
             if gone or pulled then
                 local id, qty = attachments(i)
-                if isNew(table.concat({ "X", id or 0, qty, subject }, "|"), expires, used) then
+                if isNew(table.concat({ "X", id or 0, subject }, "|"), expires, used) then
                     if gone then unlist(id, qty) end      -- a cancelled one was already taken off when you cancelled it
                     ns.Log(gone and "X" or "C", id or 0, ((gone or pulled):gsub("%s+%(%d+%)$", "")), qty)
                 end
@@ -313,10 +297,47 @@ end
 ---------------------------------------------------------------------------------------------------
 -- Live check: asks the auction house for one item's current prices.
 
-local checking
+-- A record of the listing steps: what was searched, what came back, each click and each game error (the last 50).
+function ns.Trace(kind, text)
+    if type(DB.trace) ~= "table" then DB.trace = {} end
+    table.insert(DB.trace, ("%s %s %s"):format(date("%H:%M:%S", now()), kind, tostring(text or "")))
+    while #DB.trace > 50 do table.remove(DB.trace, 1) end
+end
+-- Searches wait their turn: one at a time, each answer matched to its own item, asked again once if nothing comes back, and
+-- never sent while the auction house is still busy with the last request. done(levels), or done(nil) when there was no answer.
+local queue, checking = {}, nil
+local function ready() return not (C_AuctionHouse.IsThrottledMessageSystemReady and C_AuctionHouse.IsThrottledMessageSystemReady() == false) end
+local pump
+local function send(req)
+    checking = req
+    req.tries = req.tries + 1
+    ns.Trace("search", ns.GoodName and ns.GoodName(req.id) or req.id)
+    C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(req.id), { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }, false)
+    C_Timer.After(5, function()
+        if checking ~= req then return end
+        if req.tries < 2 then send(req); return end                       -- asked again once
+        ns.Trace("search", "no answer for " .. (ns.GoodName and ns.GoodName(req.id) or req.id))
+        checking = nil
+        for _, d in ipairs(req.done) do pcall(d, nil) end
+        pump()
+    end)
+end
+function pump()
+    if checking or #queue == 0 then return end
+    if not ready() then C_Timer.After(.5, pump); return end
+    send(table.remove(queue, 1))
+end
 function ns.Levels(id, done)
-    checking = { id = id, levels = done }
-    C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(id), { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }, false)
+    if checking and checking.id == id then table.insert(checking.done, done); return end
+    for _, q in ipairs(queue) do if q.id == id then table.insert(q.done, done); return end end
+    queue[#queue + 1] = { id = id, done = { done }, tries = 0 }
+    pump()
+end
+function ns.SearchBusy() return checking ~= nil or #queue > 0 end
+-- You moved on to another item: stop waiting for the old one's answer.
+function ns.CancelSearch(id)
+    for k = #queue, 1, -1 do if queue[k].id == id then table.remove(queue, k) end end
+    if checking and checking.id == id then checking = nil; pump() end
 end
 function ns.Check(id, limit, done)
     if not ns.atAuctionHouse then return done("Open the auction house first.") end
@@ -325,6 +346,7 @@ function ns.Check(id, limit, done)
     ns.Levels(id, function(levels)
         if answered then return end
         answered = true
+        if not levels then return done("No answer. Search for it in the auction house window.") end
         local units = 0
         for _, l in ipairs(levels) do if l[1] <= limit then units = units + l[2] end end
         local cheapest = levels[1] and levels[1][1]
@@ -352,9 +374,11 @@ local function answered(id)
     ns.Live(id, levels); ns.SearchAnswer(id, levels)
     if ns.Watching() then ns.RefreshSoon() end
     if not checking or checking.id ~= id then return end
-    local done = checking.levels
+    local req = checking
     checking = nil
-    done(levels)
+    ns.Trace("answer", ("%s: %d prices, cheapest %s"):format(ns.GoodName and ns.GoodName(id) or id, #levels, levels[1] and ns.Money(levels[1][1]) or "none"))
+    for _, d in ipairs(req.done) do pcall(d, levels) end
+    pump()
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -398,7 +422,7 @@ function on.ADDON_LOADED(name)
     if name ~= "MarketTrader" then return end
     MarketTraderDB = type(MarketTraderDB) == "table" and MarketTraderDB or {}
     DB = MarketTraderDB
-    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade", "queue", "sent", "spell", "made", "gather", "cool", "coolSpells", "coolGroup", "amount", "intent", "watch", "watchSaid", "lots", "legacy", "fav", "targets", "needs", "effect", "stationId", "kit", "cast", "thr", "cancelled", "ownedEnd", "investHide" }) do DB[k] = DB[k] or {} end
+    for _, k in ipairs({ "log", "seen", "transit", "owned", "batch", "gear", "bank", "mail", "hold", "names", "prof", "known", "source", "vendor", "pull", "trade", "queue", "sent", "spell", "made", "gather", "cool", "coolSpells", "coolGroup", "amount", "intent", "watch", "watchSaid", "lots", "legacy", "fav", "targets", "needs", "effect", "stationId", "kit", "cast", "thr", "cancelled", "ownedEnd", "investHide", "trace" }) do DB[k] = DB[k] or {} end
     ns.DB = DB
     ns.SetupUI(); ns.ReadyUI(); ns.ReadyMail()
 
@@ -441,8 +465,8 @@ function on.ADDON_LOADED(name)
 end
 function on.PLAYER_LOGIN()
     if ns.ApplyTheme then pcall(ns.ApplyTheme) end
-    local ok, fixed = pcall(ns.RepairPurchases)
-    if ok and num(fixed) > 0 then C_Timer.After(8, function() ns.Say(("corrected %d purchase lines where one purchase came in several letters. Type /mkt repair undo to put them back."):format(fixed)) end) end
+    local ok, removed = pcall(ns.RepairPurchases)
+    if ok and num(removed) > 0 then C_Timer.After(8, function() ns.Say(("removed %d purchase and return lines that were one letter read again as you emptied it. Type /mkt repair undo to put them back."):format(removed)) end) end
     char = clean(UnitName("player"))
     ns.char, ns.loginAt, ns.toldAway = char, now(), nil
     ns.PlaceIcon(); pcall(ns.GatherSince); C_Timer.After(1, function() pcall(ns.AfterReload) end)
@@ -555,55 +579,49 @@ function ns.WonMessage(msg)
     DB.transit[#DB.transit + 1] = { id = id, qty = qty, paid = paid, strat = i and i.kind or ns.Strategy(id), sell = i and i.sell, by = i and i.by, char = char, at = now(), chat = true }
 end
 
--- Purchases recorded before 1.22 could carry a whole purchase's total on every letter. Once: letters for the same item with the
--- same total within 2 hours share it by how many each held. The original lines are kept so /mkt repair undo puts them back.
-function ns.RepairPurchases()
-    if DB.repaired122 then return 0 end
-    DB.repaired122 = true
-    local all, open, fixed, backup = {}, {}, 0, {}
-    for k, line in ipairs(DB.log) do
+-- Before 1.23 a letter could be recorded again each time a stack was taken out of it (65, then 45, 25 and 5 left), and the 1.22
+-- repair then shared the price over all of those. Once: put back what 1.22 changed, then keep only the first reading of each
+-- letter, the same item at the same price within 15 minutes with fewer left each time. /mkt repair undo puts it all back.
+local function firstReadings(lines, kind, priced)
+    local open, drop = {}, {}
+    for k, line in ipairs(lines) do
         local f = { strsplit("|", line) }
-        if f[1] == "B" and num(tonumber(f[7])) > 0 then
-            local key, ts, n = f[3] .. "|" .. f[4] .. "|" .. f[7], num(tonumber(f[2])), num(tonumber(f[6]))
+        if f[1] == kind then
+            local key = f[3] .. "|" .. f[4] .. (priced and "|" .. tostring(f[7]) or "")
+            local ts, n = num(tonumber(f[2])), num(tonumber(f[6]))
             local g = open[key]
-            if g and ts - g.last <= 7200 then g.rows[#g.rows + 1] = k; g.n = g.n + n; g.last = ts
-            else g = { rows = { k }, n = n, last = ts, paid = num(tonumber(f[7])) }; open[key] = g; all[#all + 1] = g end
+            if g and ts - g.last <= 900 and n < g.n then drop[k] = true; g.n, g.last = n, ts
+            else open[key] = { n = n, last = ts } end
         end
     end
-    -- Two real purchases at the same total stay as they are: only merge when the letters' own prices are far above the market's
-    -- and the shared price is in line with it (or, with no price to go by, when the amounts differ, as split letters do).
-    local function looksSplit(g)
-        local f = { strsplit("|", DB.log[g.rows[1]]) }
-        local d = ns.Item(num(tonumber(f[4])))
-        local usual = d and (num(d.usual) > 0 and d.usual or num(d.min)) or 0
-        local most, differ = 0, false
-        for _, k in ipairs(g.rows) do
-            local n = num(tonumber(({ strsplit("|", DB.log[k]) })[6]))
-            most = math.max(most, g.paid / math.max(1, n))
-            if n ~= num(tonumber(f[6])) then differ = true end
-        end
-        if usual > 0 then return most >= usual * 1.5 and g.paid / g.n <= usual * 2.5 end
-        return differ
+    return drop
+end
+function ns.RepairPurchases()
+    if DB.repaired123 then return 0, 0 end
+    DB.repaired123 = true
+    local before = {}
+    for k, line in ipairs(DB.log) do before[k] = line end
+    local put = 0
+    for _, x in ipairs(DB.repairBackup or {}) do                 -- 1.22's changes, back as they were
+        if DB.log[x[1]] and DB.log[x[1]]:sub(1, 2) == "B|" then DB.log[x[1]] = x[2]; put = put + 1 end
     end
-    for _, g in ipairs(all) do
-        if #g.rows > 1 and g.n > 0 and looksSplit(g) then
-            for _, k in ipairs(g.rows) do
-                local f = { strsplit("|", DB.log[k]) }
-                backup[#backup + 1] = { k, DB.log[k] }
-                f[7] = tostring(math.floor(g.paid * num(tonumber(f[6])) / g.n + .5))
-                DB.log[k] = table.concat(f, "|"); fixed = fixed + 1
-            end
-        end
-    end
-    DB.repairBackup = backup
-    return fixed
+    local dropB, dropX = firstReadings(DB.log, "B", true), firstReadings(DB.log, "X", false)
+    local keep, removed = {}, 0
+    for k, line in ipairs(DB.log) do if dropB[k] or dropX[k] then removed = removed + 1 else keep[#keep + 1] = line end end
+    if put == 0 and removed == 0 then return 0, 0 end
+    DB.log = keep
+    DB.repairBefore = before
+    DB.repairBackup = nil
+    return removed, put
 end
 function ns.UndoRepair()
-    local b = DB.repairBackup
-    if not b or #b == 0 then return "There's nothing to undo." end
-    for _, x in ipairs(b) do if DB.log[x[1]] then DB.log[x[1]] = x[2] end end
-    DB.repairBackup = nil
-    return ("Put back %d purchase lines as they were."):format(#b)
+    local b = DB.repairBefore
+    if not b then return "There's nothing to undo." end
+    local last = 0
+    for _, line in ipairs(b) do last = math.max(last, num(tonumber(line:match("^%a|(%d+)")))) end
+    for _, line in ipairs(DB.log) do if num(tonumber(line:match("^%a|(%d+)"))) > last then b[#b + 1] = line end end   -- anything recorded since stays
+    DB.log, DB.repairBefore = b, nil
+    return "Put your purchase records back as they were before the repair."
 end
 function on.AUCTION_CANCELED(id)
     if cancelling and (num(id) == 0 or num(id) == cancelling.id) then
@@ -612,7 +630,15 @@ function on.AUCTION_CANCELED(id)
     end
     C_Timer.After(1, function() if ns.atAuctionHouse then pcall(C_AuctionHouse.QueryOwnedAuctions, {}) end end)
 end
+function on.UI_ERROR_MESSAGE(_, message)                     -- the game's red messages: a listing it refused says why here
+    if posting or (ns.sale and (ns.sale.stage == "posting" or ns.sale.stage == "confirm")) then
+        ns.Trace("error", message)
+        if ns.sale and ns.sale.stage == "posting" then posting = nil; ns.PostFailed(message) end
+    end
+end
+function on.AUCTION_HOUSE_THROTTLED_SYSTEM_READY() pump() end
 function on.AUCTION_HOUSE_SHOW_ERROR()
+    ns.Trace("error", "auction house error")
     posting = nil; ns.PostFailed()
     if cancelling then cancelling.say("The game refused to cancel that one. Nothing was changed."); cancelling = nil end
 end
@@ -629,6 +655,7 @@ function on.COMMODITY_PURCHASE_SUCCEEDED()
     if ns.Watching() then ns.RefreshSoon() end
 end
 function on.AUCTION_HOUSE_AUCTION_CREATED()
+    ns.Trace("listed", posting and (ns.GoodName(posting.id) .. " x" .. posting.qty) or "")
     if posting and now() - posting.at < 60 then
         local d = ns.Item(posting.id)
         ns.Log("P", posting.id, d and d.name or "", posting.qty, posting.unit, posting.deposit)
@@ -642,5 +669,5 @@ function on.AUCTION_HOUSE_BROWSE_RESULTS_ADDED() ns.BrowseAnswer() end
 function on.AUCTION_HOUSE_BROWSE_FAILURE() ns.BrowseFailed() end
 
 local f = CreateFrame("Frame")
-for e in pairs(on) do f:RegisterEvent(e) end
+for e in pairs(on) do pcall(f.RegisterEvent, f, e) end              -- an event this client lacks is skipped, not an error
 f:SetScript("OnEvent", function(_, e, ...) on[e](...) end)

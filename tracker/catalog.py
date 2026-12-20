@@ -51,8 +51,8 @@ def build(cfg, names=None, live=None):
     for i, n in sorted((names or {}).items(), key=lambda x: -int(x[0])):
         if n in needed: ids[n] = int(i)           # the live Forever list wins over the older IDs
     ids.update(cfg.get("item_ids", {}))           # your own overrides win over everything
-    name_of = {int(i): n for i, n in (names or {}).items()}
-    name_of.update({i: n for n, i in ids.items()})
+    name_of = {i: n for n, i in ids.items()}
+    name_of.update({int(i): n for i, n in (names or {}).items()})      # Forever's own names win: 9206 is Elixir of Greater Strength
 
     recipes, missing = [], set()
     if live:

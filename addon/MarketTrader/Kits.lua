@@ -49,7 +49,7 @@ local FLASK = {
     caster = { ony = { "Flask of Supreme Power", "Flask of Chromatic Resistance" }, nature = { "Flask of Supreme Power" } },
     healer = { ony = { "Flask of Distilled Wisdom", "Flask of Chromatic Resistance" }, nature = { "Flask of Distilled Wisdom" } },
 }
-local STRENGTH_PAIR = { { "Elixir of the Mongoose", "Elixir of Giants" }, { "Elixir of the Grizzly", "Elixir of Greater Agility" } }
+local STRENGTH_PAIR = { { "Elixir of the Mongoose", "Elixir of Greater Strength" }, { "Elixir of the Grizzly", "Elixir of Greater Agility" } }
 local WEAPON = { "Elemental Sharpening Stone", "Dense Sharpening Stone", "Dense Weightstone" }
 local ROLES = {
     strength = { label = "Strength melee", flask = "melee", slots = {
@@ -232,7 +232,6 @@ local function better(a, b)
 end
 local function idOf(name)
     local id = ns.IdFromName(name)
-    if id == 0 and name == "Elixir of Giants" then id = ns.IdFromName("Elixir of Greater Strength") end
     return id > 0 and id or nil
 end
 local function crafter(id)

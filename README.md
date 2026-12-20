@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.22.0.
+For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.23.0.
 
 You get two things:
 
@@ -250,6 +250,7 @@ Open **Settings**, then **Thresholds**, to set what counts as good enough. Each 
 | | Goods 20s or more: sold a day, at least | 10 |
 | Listing | How sure a batch should be to sell before it expires | 90% |
 | | Hold when the price is under its usual by | 10% |
+| | Quick profit: margin at least | 5% |
 | Gold | Most to spend on one item | 50g |
 | | Gold kept back | 2g |
 | | Share of your gold for one item | 25% |
@@ -441,7 +442,7 @@ This tab, in game and on the dashboard, lists goods you bought to resell, or mad
 The totals show the gold invested, what it is worth today and the profit expected at the targets.
 
 - Purchases are recorded when you empty your mail with the addon on. Goods you bought for yourself aren't counted.
-- **Big purchases** often arrive in several letters, each showing the total for the whole purchase. The addon takes the real amount and total from the game's "You won an auction for ...x65 for 14g 28s 99c" line, or adds up the letters, and gives each letter its share. Version 1.22 corrected older purchases recorded with the whole total on every letter, once, at login, and said in chat how many. `/mkt repair undo` puts them back as they were.
+- **One letter is one purchase**, however many stacks you take out of it. Before 1.23, a letter was recorded again each time you took a stack out (65, then 45, 25 and 5 left), so big purchases looked bigger and cheaper than they were. Version 1.23 corrects those records once, at login, and says in chat how many lines it removed. `/mkt repair undo` puts them back. The game's "You won an auction for ...x65 for 14g 28s 99c" line is also read, as a check on the real total.
 - **Remove** on a line takes it off this page, after a second click on **Sure?**. **Settings** has **Clear investment history** for all of them, which also asks first. Either way they leave this page only: your gold records and weekly report still count them. Anything you buy afterwards shows up as usual.
 - Anything sold, sold to a vendor, disenchanted or no longer held on any character is taken off, oldest first.
 - Crafted goods count at what their ingredients cost.
@@ -551,6 +552,24 @@ It can only show a bank you have opened with the addon on.
 ## Listing in batches (the Sell panel)
 
 The panel opens beside the auction house by itself. You can also type `/mkt sell`. To open it by hand instead, untick **Open the Sell panel with the auction house** in Settings.
+
+It has three parts, divided by lines:
+- **Now listing:** the item being prepared, how many are in your bags, and the advice. While it fetches the live price it says **Checking [item]...**, and the boxes stay empty, so you never see the last item's figures.
+- **Your listing:** the choices, amount, price, listing length, what you'd get back, then **Post** and **Skip**. **Skip** leaves this item for the session, like unticking it, and lines up the next one.
+- **Up next:** the tick list below.
+
+**Choices.** The usual suggestion is filled in, with up to three other choices beside it as buttons. Each shows its price, length and chance of selling. Hover for what you'd get back and the profit, and click one to fill it in.
+- **For goods you bought** (investments):
+  - **Most profit:** the highest price still likely to sell, at least your Trades chance, 70% as standard.
+  - **Quick profit:** the lowest price that still makes your Quick profit margin, 5% as standard under Thresholds, or just under the cheapest listing if that's higher. It uses the shortest listing that should sell.
+  - **Fastest:** just under the cheapest listing, shown only when Quick profit isn't already likely to sell. A loss shows in amber.
+- **For everything else:** **Higher price**, when a higher price is still likely to sell and brings in at least 3% more after the cut and the extra deposit.
+
+**When something goes wrong:**
+- **Searches wait their turn.** An answer for another item is ignored. A search with no answer is asked again once. If there's still nothing, it says **No live price: this is the last update's price**.
+- **A refused listing says why.** If the game refuses it (for example, not enough gold for the deposit), the panel shows the game's message and stays ready for another try.
+- **No answer means back to ready.** If nothing answers within 10 seconds, it goes back to ready and says so. It also waits for the auction house to be ready before each post or search.
+- **A record is kept.** The last 50 listing steps are saved: searches, answers, clicks and the game's error messages. `/mkt trace` shows the last ten in chat, and your saved data file has them all.
 
 1. **A tick list.** One short line per item. Everything good to list now starts ticked. Untick anything you want to keep: it stays unticked until you log out or `/reload`, and the addon won't suggest taking it from the bank or the post, or tell you to list more of it. **N skipped: bring back** ticks them all again. The top says how many are ticked and what they'd bring in after the cut. Hover over a line for the advice, how long a listing would run, and when it usually sells.
 2. It lists what is in your bags, with the things to list now at the top. Below them come goods that are good to sell now but sit elsewhere: this character's mailbox, then your other characters' bags, banks and mailboxes, most profitable first. Those say what to do (log on to Name and send it to your trading character, take it out of the bank first, and so on) and how old that information is. Only this character's bags can be posted from. **Goods of** at the top shows one character.

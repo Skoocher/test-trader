@@ -496,6 +496,7 @@ local function build()
         local x = r.row
         said = "Checking..."; p.note:SetText(said)
         ns.Levels(x.id, function(levels)
+            if not levels then return say(p)("No answer. Search for it in the auction house window.") end
             local ahead = 0
             for _, l in ipairs(levels) do if l[1] < x.price then ahead = ahead + l[2] end end
             said = x.name .. ": " .. (ahead > 0 and ("%d cheaper than yours. The cheapest is %s."):format(ahead, ns.Money(levels[1][1])) or "yours is still the cheapest.")
@@ -1098,40 +1099,65 @@ end
 ---------------------------------------------------------------------------------------------------
 -- The Sell panel: click an item, check it, click Post.
 
+-- The Sell panel in three parts: Now listing (the item and the advice), Your listing (amount, price, length, choices, Post and
+-- Skip), and Up next (the tick list). Dividers and headings keep them apart.
 local function layoutSide(v)
     local t, w, h = ns.TextScale(), v:GetWidth(), v:GetHeight()
-    local high, foot, head = 19 * t, 282 * t + 30, 46 * t                           -- foot: everything below the list; head: the character choice and the ticked total
-    at(v.who, 12, -v.barHeight - 4); v.who:SetSize(math.min(w - 24, 220 * t), 20 * t)
-    if v.top then
-        local skipW = v.skipped:IsShown() and math.min(130 * t, (w - 24) * .45) or 0
-        at(v.top, 14, -v.barHeight - 28 * t); v.top:SetWidth(w - 28 - skipW - (skipW > 0 and 6 or 0))
-        v.skipped:ClearAllPoints(); v.skipped:SetPoint("TOPRIGHT", -12, -v.barHeight - 25 * t); v.skipped:SetSize(math.max(skipW, 1), 18 * t)
+    local y = v.barHeight + 6
+    local function head(x, d) at(x, 12, -y); y = y + (d or 18) * t end
+    local function divider(line) line:ClearAllPoints(); line:SetPoint("TOPLEFT", 10, -y - 4 * t); line:SetPoint("TOPRIGHT", -10, -y - 4 * t); line:SetHeight(1); y = y + 10 * t end
+    -- 1. Now listing
+    head(v.h1)
+    at(v.name, 14, -y, -12); y = y + 20 * t
+    at(v.note, 14, -y, -12); v.note:SetHeight(58 * t); y = y + 60 * t
+    divider(v.line1)
+    -- 2. Your listing
+    head(v.h2)
+    local shown = 0
+    for _, b in ipairs(v.choice) do if b:IsShown() then shown = shown + 1 end end
+    if shown > 0 then
+        local cw = (w - 24 - (shown - 1) * 4) / shown
+        local k = 0
+        for _, b in ipairs(v.choice) do if b:IsShown() then at(b, 12 + k * (cw + 4), -y); b:SetSize(cw, 30 * t); k = k + 1 end end
+        y = y + 34 * t
     end
-    SELL_ROWS = math.max(1, math.floor((h - v.barHeight - 6 - head - foot) / high))
+    at(v.amount, 14, -y - 5 * t); v.qty:ClearAllPoints(); v.qty:SetPoint("LEFT", v.amount, "RIGHT", 10, 0); v.qty:SetSize(46 * t, 22)
+    v.each:ClearAllPoints(); v.each:SetPoint("LEFT", v.qty, "RIGHT", 8, 0)
+    v.price:ClearAllPoints(); v.price:SetPoint("LEFT", v.each, "RIGHT", 10, 0); v.price:SetSize(80 * t, 22)
+    v.time:ClearAllPoints(); v.time:SetPoint("LEFT", v.price, "RIGHT", 6, 0); v.time:SetSize(66 * t, 22 * t)
+    y = y + 26 * t
+    at(v.least, 14, -y - 2 * t); v.slide:ClearAllPoints(); v.slide:SetPoint("TOPLEFT", 14 + 14 * t, -y); v.slide:SetSize(w - 28 - 66 * t, 16 * t)
+    at(v.most, w - 14 - 46 * t, -y - 2 * t)
+    y = y + 20 * t
+    placeTick(v.below, 12, -y, w - 26, t); y = y + 24 * t
+    at(v.sum, 14, -y, -12); y = y + 30 * t
+    at(v.post, 12, -y); v.post:SetSize((w - 28) * .62, 24 * t)
+    v.skip:ClearAllPoints(); v.skip:SetPoint("TOPRIGHT", -12, -y); v.skip:SetSize((w - 28) * .38, 24 * t)
+    y = y + 28 * t
+    divider(v.line2)
+    -- 3. Up next
+    head(v.h3, 0)
+    v.auto:ClearAllPoints(); v.auto:SetPoint("TOPRIGHT", -12, -y + 2 * t); v.auto:SetSize(70 * t, 18 * t)
+    y = y + 20 * t
+    at(v.who, 12, -y); v.who:SetSize(math.min(w - 24, 220 * t), 20 * t)
+    y = y + 24 * t
+    local skipW = v.skipped:IsShown() and math.min(130 * t, (w - 24) * .45) or 0
+    at(v.top, 14, -y - 2 * t); v.top:SetWidth(w - 28 - skipW - (skipW > 0 and 6 or 0))
+    v.skipped:ClearAllPoints(); v.skipped:SetPoint("TOPRIGHT", -12, -y); v.skipped:SetSize(math.max(skipW, 1), 18 * t)
+    y = y + 22 * t
+    local high, foot = 19 * t, 22 * t
+    SELL_ROWS = math.max(1, math.floor((h - y - foot - 6) / high))
     local dealW = math.min(150 * t, (w - 40) * .48)
     for i = 1, SELL_ROWS do
         local r = v.row(i)
-        at(r, 12, -v.barHeight - 6 - head - (i - 1) * high, -22); r:SetHeight(high - 1)
+        at(r, 12, -y - (i - 1) * high, -22); r:SetHeight(high - 1)
         r.tick:ClearAllPoints(); r.tick:SetPoint("LEFT", 0, 0); r.tick:SetSize(16 * t, 16 * t)
         r.title:ClearAllPoints(); r.title:SetPoint("LEFT", 19 * t, 0); r.title:SetWidth(w - 40 - 19 * t - dealW - 4)
         r.deal:ClearAllPoints(); r.deal:SetPoint("RIGHT", -2, 0); r.deal:SetWidth(dealW)
     end
     for i = SELL_ROWS + 1, #v.rows do v.rows[i]:Hide() end
-    local y = -(h - foot)
-    at(v.pages, 14, y - 5 * t, -12)
-    v.scroll:ClearAllPoints(); v.scroll:SetPoint("TOPRIGHT", -2, -v.barHeight - 6 - head); v.scroll:SetHeight(math.max(10, -y - v.barHeight - 10 - head))
-    at(v.name, 14, y - 28 * t, -12); at(v.note, 14, y - 48 * t, -12); v.note:SetHeight(100 * t)
-    local row = y - 152 * t
-    at(v.amount, 14, row - 5 * t); v.qty:ClearAllPoints(); v.qty:SetPoint("LEFT", v.amount, "RIGHT", 10, 0); v.qty:SetSize(46 * t, 22)
-    v.each:ClearAllPoints(); v.each:SetPoint("LEFT", v.qty, "RIGHT", 8, 0)
-    v.price:ClearAllPoints(); v.price:SetPoint("LEFT", v.each, "RIGHT", 10, 0); v.price:SetSize(80 * t, 22)
-    v.time:ClearAllPoints(); v.time:SetPoint("LEFT", v.price, "RIGHT", 6, 0); v.time:SetSize(66 * t, 22 * t)
-    at(v.least, 14, row - 29 * t); v.slide:ClearAllPoints(); v.slide:SetPoint("TOPLEFT", 14 + 14 * t, row - 27 * t); v.slide:SetSize(w - 28 - 66 * t, 16 * t)
-    at(v.most, w - 14 - 46 * t, row - 29 * t)
-    placeTick(v.below, 12, row - 48 * t, w - 26, t)
-    at(v.sum, 14, row - 74 * t, -12)
-    v.post:ClearAllPoints(); v.post:SetPoint("BOTTOMLEFT", 22, 12); v.post:SetSize((w - 48) * .62, 24 * t)
-    v.auto:ClearAllPoints(); v.auto:SetPoint("BOTTOMRIGHT", -22, 12); v.auto:SetSize((w - 48) * .38 - 6, 24 * t)
+    v.scroll:ClearAllPoints(); v.scroll:SetPoint("TOPRIGHT", -2, -y); v.scroll:SetHeight(math.max(10, SELL_ROWS * high))
+    at(v.pages, 14, -(h - foot), -30)                                        -- clear of the scroll arrow
 end
 
 local function buildSide()
@@ -1164,6 +1190,26 @@ local function buildSide()
         end
         return r
     end
+    v.h1, v.h2, v.h3 = text(v, "title"), text(v, "title"), text(v, "title")
+    v.h1:SetText("Now listing"); v.h2:SetText("Your listing"); v.h3:SetText("Up next")
+    v.line1, v.line2 = v:CreateTexture(nil, "ARTWORK"), v:CreateTexture(nil, "ARTWORK")
+    v.line1:SetColorTexture(ns.Edge()); v.line2:SetColorTexture(ns.Edge())
+    v.choice = {}
+    for i = 1, 4 do
+        local b = button(v, "", function() local c = ns.sale and ns.sale.choices and ns.sale.choices[i]; if c then ns.Choose(c.key) end end)
+        b:SetScript("OnEnter", function()
+            local c = ns.sale and ns.sale.choices and ns.sale.choices[i]; if not c then return end
+            GameTooltip:SetOwner(b, "ANCHOR_TOP"); GameTooltip:SetText(c.label)
+            GameTooltip:AddLine(("%s each for %d hours."):format(ns.Money(c.price), ns.LIST_HOURS[c.duration]), 1, 1, 1)
+            if c.chance then GameTooltip:AddLine(("About %d%% chance it all sells before it ends."):format(math.floor(c.chance * 100 + .5)), 1, 1, 1) end
+            GameTooltip:AddLine(("About %s back after the cut, deposit %s."):format(ns.Money(math.floor(c.back)), ns.Money(c.deposit)), 1, 1, 1)
+            if c.profit then GameTooltip:AddLine(c.profit >= 0 and ("%s profit on what you paid."):format(ns.Money(math.floor(c.profit))) or ("|cffffb060Loses %s against what you paid.|r"):format(ns.Money(math.floor(-c.profit))), 1, 1, 1) end
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        b:Hide(); v.choice[i] = b
+    end
+    v.skip = button(v, "Skip", function() ns.SkipSale(); ns.Refresh() end)
     v.top = text(v, "small"); v.top:SetWordWrap(false)
     v.skipped = button(v, "", function() ns.Unskip(); ns.Refresh() end); v.skipped:Hide()
     v.prev = button(v, "Back", function() sidePage = sidePage - 1; ns.Refresh() end)
@@ -1283,14 +1329,32 @@ function ns.ShowSale()
     if not side then return end
     local v, s = side, ns.sale
     local id = s and s.id
-    v.name:SetText(id and s.name or "Click an item to prepare it")
     v.note:SetText(s and s.note or "It sets the price, amount and listing time. Nothing is listed until you click Post.")
     v.time:SetText(HOURS[id and s.duration or 2])
     local live = id and (s.stage == "ready" or s.stage == "confirm")
     if live then
         if s.fresh then s.fresh = nil; v.qty:SetText(tostring(s.qty)); v.price:SetText(ns.Money(s.price)); ns.SlideTo(s.qty); v.most:SetText(tostring(s.have)) end   -- keep anything you typed
         ns.ShowSum()
-    else v.sum:SetText("") end
+    else
+        v.sum:SetText("")
+        if not (s and s.stage == "posting") then v.qty:SetText(""); v.price:SetText("") end      -- never the last item's figures
+    end
+    v.name:SetText(id and (s.stage == "checking" and "|cffaaaaaaChecking|r " .. s.name .. "..." or s.name .. "  |cffaaaaaa" .. (s.have or 0) .. " in your bags|r") or "Click an item to prepare it")
+    local choices = live and s.choices or {}
+    local count = #choices > 1 and #choices or 0
+    local changed = false
+    for i, b in ipairs(v.choice) do
+        local c = i <= count and choices[i]
+        if b:IsShown() ~= (c and true or false) then changed = true end
+        b:SetShown(c and true or false)
+        if c then
+            b:SetText(("%s\n|cffaaaaaa%s, %dh%s|r"):format(c.label, ns.Money(c.price), ns.LIST_HOURS[c.duration], c.chance and (", %d%%"):format(math.floor(c.chance * 100 + .5)) or ""))
+            b.face:SetColorTexture(.24, .25, .27, .95)
+            if s.pick == c.key then b.face:SetColorTexture(ns.Face()) end
+        end
+    end
+    if changed and v.barHeight then layoutSide(v) end
+    v.skip:SetEnabled(id ~= nil and s.stage ~= "posting")
     for _, x in ipairs({ v.slide, v.least, v.most }) do x:SetShown(live and true or false) end
     v.below:SetChecked(ns.DB.ui.below)
     local left = 0
@@ -1642,6 +1706,7 @@ SlashCmdList.MARKETTRADER = function(msg)
     elseif msg:find("^%s*tip") then for _, line in ipairs(ns.TipReport()) do ns.Say(line) end
     elseif msg:find("^%s*version") then ns.Say("version " .. ns.Version() .. ".")
     elseif msg:find("^%s*repair%s+undo") then ns.Say(ns.UndoRepair()); ns.Refresh()
+    elseif msg:find("^%s*trace") then for k = math.max(1, #(ns.DB.trace or {}) - 9), #(ns.DB.trace or {}) do print("|cff8fd0aeMT|r " .. ns.DB.trace[k]) end
     elseif msg:find("kit") then tab, page, said = "Kits", 1, nil; ns.Open("main")
     elseif msg:find("sell") then ns.OpenSide()
     elseif msg:find("mail") then ns.OpenMail()

@@ -89,11 +89,11 @@ class Features(unittest.TestCase):
         self.assertIsNone(self.e("NS.Effect(701)"))                                              # not a consumable
         self.assertIn("E|", self.e("NS.Export()"))
 
-    KIT = """local names = { 'Flask of the Titans', 'Flask of Natural Aggression', 'Flask of Natural Precision', 'Flask of Supreme Power', 'Elixir of the Mongoose', 'Elixir of Giants',
+    KIT = """local names = { 'Flask of the Titans', 'Flask of Natural Aggression', 'Flask of Natural Precision', 'Flask of Supreme Power', 'Elixir of the Mongoose', 'Elixir of Greater Strength',
             'Elixir of the Grizzly', 'Elixir of Greater Agility', 'Distilled Firewater', 'Smoked Desert Dumplings', 'Steaming Stag Steak', 'Bear Bruscitti', 'Swiftstrike Steak',
             'Elemental Sharpening Stone', 'Dense Sharpening Stone', 'Major Frenzy Potion', 'Mighty Rage Potion', 'Thistle Tea', 'Snickerfang Jowl', 'Blasted Boar Lung', 'Scorpok Pincer', 'R.O.I.D.S.',
             'Free Action Potion', 'Major Healing Potion', 'Greater Arcane Elixir', 'Elixir of Fire Power', 'Elixir of the Owl', 'Lobster Stew', 'Sage\\'s Tea' }
-        local cost = { ['Elixir of the Mongoose'] = 4800, ['Elixir of Giants'] = 5900, ['Elixir of the Grizzly'] = 10500, ['Elixir of Greater Agility'] = 1600, ['Bear Bruscitti'] = 1100, ['Steaming Stag Steak'] = 2000,
+        local cost = { ['Elixir of the Mongoose'] = 4800, ['Elixir of Greater Strength'] = 5900, ['Elixir of the Grizzly'] = 10500, ['Elixir of Greater Agility'] = 1600, ['Bear Bruscitti'] = 1100, ['Steaming Stag Steak'] = 2000,
             ['Smoked Desert Dumplings'] = 2400, ['Snickerfang Jowl'] = 500, ['Blasted Boar Lung'] = 3300, ['Scorpok Pincer'] = 6300 }
         KID = {}; local items = {}; for k, v in pairs(MarketTrader_Data.items) do items[k] = v end
         for i, n in ipairs(names) do KID[n] = 900 + i; NAME[900 + i] = n; items[900 + i] = { n, cost[n] or 10000, cost[n] or 10000, 500, 500, 'Moving', 0 } end
@@ -116,7 +116,7 @@ class Features(unittest.TestCase):
     def test_kits_follow_the_guides_and_the_raid(self):
         self.x(self.KIT)
         fury = "{ class = 'WARRIOR', spec = 2, tier = 'best', raids = 2, hours = 3, raid = 'ony', set = {} }"
-        self.assertEqual(self.e(f"lines('pve', {fury})"), "Flask of the Titans, Elixir of the Mongoose, Elixir of Giants, Distilled Firewater, Bear Bruscitti, -Rumsey Rum Black Label, Elemental Sharpening Stone, Major Frenzy Potion, Mighty Rage Potion, -R.O.I.D.S.")
+        self.assertEqual(self.e(f"lines('pve', {fury})"), "Flask of the Titans, Elixir of the Mongoose, Elixir of Greater Strength, Distilled Firewater, Bear Bruscitti, -Rumsey Rum Black Label, Elemental Sharpening Stone, Major Frenzy Potion, Mighty Rage Potion, -R.O.I.D.S.")
         self.assertNotIn("Mighty Rage", self.e("lines('pve', { class = 'PALADIN', spec = 3, tier = 'best', raids = 2, hours = 3, raid = 'ony', set = {} })"))    # Warrior and Druid only
         cat = self.e("lines('pve', { class = 'DRUID', spec = 2, tier = 'best', raids = 2, hours = 3, raid = 'hyjal', set = {} })")
         self.assertTrue(cat.startswith("Flask of Natural Aggression")); self.assertIn("Thistle Tea", cat); self.assertIn("Mighty Rage Potion", cat)

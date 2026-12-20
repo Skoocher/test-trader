@@ -807,3 +807,9 @@ class Release121(unittest.TestCase):
         self.assertTrue(made and made[0]["units"] == 1)
         lua = addon.data_lua({**__import__("tests.test_addon", fromlist=["SUMMARY"]).SUMMARY, "workshop": [dict(c, odds=62)], "timed": [dict(days=1, id=13463, buy=1, cost=1, sell=2, units=1, hit=80, odds=71, falling=False, allow=0)]})
         self.assertIn(",62},", lua); self.assertIn("{1,13463,1,1,2,1,80,0,0,71},", lua)
+
+
+class Release123(unittest.TestCase):
+    def test_forever_names_win(self):
+        cat = catalog.build(collect.config(), {"9206": "Elixir of Greater Strength", "3391": "Elixir of Ogre Strength"})
+        self.assertEqual(cat["names"][9206], "Elixir of Greater Strength"); self.assertEqual(cat["names"][3391], "Elixir of Ogre Strength")

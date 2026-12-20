@@ -378,25 +378,63 @@ class Addon(unittest.TestCase):
             MAIL = { { kind = 'buyer', name = 'Dreamfoil', bid = 1, count = 200, items = { 13463, 200 }, expires = T + 2592000 }, { kind = 'buyer', name = 'Dreamfoil', bid = 1, count = 100, items = { 13463, 100 }, expires = T + 2592000 } }; fire('MAIL_INBOX_UPDATE')""")
         self.assertEqual([l.split("|")[6] for l in self.log("B")], ["20000", "10000"]); self.assertEqual(self.lua.eval("#MarketTraderDB.transit"), 0)
 
-    # Bought in the game's own window: each letter shows the whole purchase's total. The chat line, or the letters together, share it out.
-    def test_purchase_in_several_letters_shares_the_total(self):
-        letters = "MAIL = { { kind = 'buyer', name = 'Dreamfoil', bid = 142899, items = { 13463, 5 }, expires = T + 2592000 }, { kind = 'buyer', name = 'Dreamfoil', bid = 142899, items = { 13463, 25 }, expires = T + 2592000 }, { kind = 'buyer', name = 'Dreamfoil', bid = 142899, items = { 13463, 35 }, expires = T + 2592000 } }; fire('MAIL_INBOX_UPDATE')"
-        self.lua.execute(letters)
-        self.assertEqual([int(l.split("|")[6]) for l in self.log("B")], [10992, 54961, 76946])                  # 5, 25 and 35 of 65 for 14g 28s 99c
-        self.lua.execute("MarketTraderDB.log = {}; MarketTraderDB.seen = {}; fire('CHAT_MSG_SYSTEM', 'You won an auction for [Dreamfoil]x65 for 14g 28s 99c')")
+    # Your real case: one letter of 65 Elemental Fire for 14g 28s 99c, emptied a stack at a time. One purchase, not four.
+    def test_a_letter_emptied_stack_by_stack_is_one_purchase(self):
+        for left in (65, 45, 25, 5):
+            self.lua.execute(f"MAIL = {{ {{ kind = 'buyer', name = 'Dreamfoil', bid = 142899, items = {{ 13463, {left} }}, expires = T + 2592000 }} }}; fire('MAIL_INBOX_UPDATE')")
+        self.assertEqual(self.log("B"), [self.log("B")[0]]); self.assertEqual(self.log("B")[0].split("|")[5:7], ["65", "142899"])
+        # Two different letters at the same price are still two purchases.
+        self.lua.execute("MAIL = { { kind = 'buyer', name = 'Dreamfoil', bid = 30000, items = { 13463, 20 }, expires = T + 2592000 }, { kind = 'buyer', name = 'Dreamfoil', bid = 30000, items = { 13463, 20 }, expires = T + 2592000 } }; fire('MAIL_INBOX_UPDATE')")
+        self.assertEqual(len(self.log("B")), 3)
+        # The chat line gives the real total, however you bought it.
+        self.lua.execute("fire('CHAT_MSG_SYSTEM', 'You won an auction for [Dreamfoil]x65 for 14g 28s 99c')")
         self.assertEqual((self.lua.eval("MarketTraderDB.transit[1].qty"), self.lua.eval("MarketTraderDB.transit[1].paid")), (65, 142899))
-        self.lua.execute(letters); self.assertEqual(sum(int(l.split("|")[6]) for l in self.log("B")), 142899); self.assertEqual(self.lua.eval("#MarketTraderDB.transit"), 0)
 
-    def test_old_purchase_lines_are_repaired_once_and_can_be_undone(self):
-        self.lua.execute("""MarketTraderDB.repaired122 = nil
-            MarketTraderDB.log = { 'B|1797379000|Tester|13463|Dreamfoil|5|142899|deal|0|0', 'B|1797379300|Tester|13463|Dreamfoil|25|142899|deal|0|0', 'B|1797379600|Tester|13463|Dreamfoil|35|142899|deal|0|0',
-                'B|1797479000|Tester|13463|Dreamfoil|10|5000|deal|0|0' }
-            FIXED = NS.RepairPurchases()""")
-        self.assertEqual(self.lua.eval("FIXED"), 3); self.assertEqual([int(l.split("|")[6]) for l in self.log("B")], [10992, 54961, 76946, 5000])
-        self.assertEqual(self.lua.eval("NS.RepairPurchases()"), 0)                                              # only once
-        self.assertIn("Put back 3", self.lua.eval("NS.UndoRepair()")); self.assertEqual(self.log("B")[0].split("|")[6], "142899")
-        self.lua.execute("""MarketTraderDB.repaired122 = nil; MarketTraderDB.log = { 'B|1797379000|Tester|13463|Dreamfoil|20|30000|deal|0|0', 'B|1797379300|Tester|13463|Dreamfoil|20|30000|deal|0|0' }""")
-        self.assertEqual(self.lua.eval("NS.RepairPurchases()"), 0)                                              # two real purchases at 15s each, near its price
+    def test_old_rereadings_are_repaired_once_and_can_be_undone(self):
+        self.lua.execute("""MarketTraderDB.repaired123 = nil
+            MarketTraderDB.log = { 'B|1797725843|Zug|7068|Elemental Fire|65|66346|deal|3297|0', 'B|1797725844|Zug|7068|Elemental Fire|45|45932|deal|3297|0',
+                'B|1797725845|Zug|7068|Elemental Fire|25|25518|deal|3297|0', 'B|1797725846|Zug|7068|Elemental Fire|5|5104|deal|3297|0',
+                'B|1797726000|Zug|13463|Dreamfoil|20|30000|deal|0|0', 'B|1797726005|Zug|13463|Dreamfoil|20|30000|deal|0|0',
+                'X|1797726100|Zug|13467|Icecap|20', 'X|1797726102|Zug|13467|Icecap|12' }
+            MarketTraderDB.repairBackup = { { 1, 'B|1797725843|Zug|7068|Elemental Fire|65|142899|deal|3297|0' }, { 2, 'B|1797725844|Zug|7068|Elemental Fire|45|142899|deal|3297|0' },
+                { 3, 'B|1797725845|Zug|7068|Elemental Fire|25|142899|deal|3297|0' }, { 4, 'B|1797725846|Zug|7068|Elemental Fire|5|142899|deal|3297|0' } }
+            REMOVED = NS.RepairPurchases()""")
+        self.assertEqual(self.lua.eval("REMOVED"), 4)
+        self.assertEqual([l.split("|")[3] + ":" + l.split("|")[5] + ":" + l.split("|")[6] for l in self.log("B")], ["7068:65:142899", "13463:20:30000", "13463:20:30000"])   # two real buys of 20 stay
+        self.assertEqual(len(self.log("X")), 1); self.assertEqual(self.lua.eval("(NS.RepairPurchases())"), 0)
+        self.lua.execute("table.insert(MarketTraderDB.log, 'B|1797800000|Zug|13463|Dreamfoil|5|1000|deal|0|0')")
+        self.assertIn("as they were", self.lua.eval("NS.UndoRepair()")); self.assertEqual(len(self.log("B")), 7)                    # back, and the new one kept
+
+    # Choices: Suggested is filled in; an investment also gets Most profit, Quick profit and, when it's different, Fastest.
+    def test_listing_choices(self):
+        self.silk(); self.lua.execute("LIVE = { { unitPrice = 7300, quantity = 300 }, { unitPrice = 8000, quantity = 20 } }"); self.prepare()
+        keys = lambda: [c["key"] for c in self.lua.eval("NS.sale.choices").values()]
+        self.assertEqual(keys()[0], "usual"); self.assertIn("most", keys()); self.assertIn("quick", keys())
+        self.assertEqual(self.lua.eval("NS.sale.pick"), "usual"); self.assertEqual(self.lua.eval("NS.sale.price"), 7299)
+        self.lua.execute("NS.Choose('most')"); self.assertEqual((self.lua.eval("NS.sale.price"), self.lua.eval("NS.sale.duration")), (7999, 3))
+        self.assertEqual(self.lua.eval("MarketTraderSideFrame.price.text"), "79s 99c")
+        self.lua.execute("MarketTraderSideFrame.choice[1].scripts.OnClick()"); self.assertEqual(self.lua.eval("NS.sale.price"), 7299)          # back to Suggested
+        self.assertTrue(all(c["price"] >= 4000 * 1.05 / .95 for c in self.lua.eval("NS.sale.choices").values() if c["key"] == "quick"))
+        # A loss is shown as one: Fastest under what you paid.
+        self.silk(log="B|1797379000|Tester|14227|Ironweb Spider Silk|400|4000000|"); self.lua.execute("LIVE = { { unitPrice = 7300, quantity = 300 } }"); self.prepare()
+        fast = [c for c in self.lua.eval("NS.sale.choices").values() if c["key"] == "fast"]
+        self.assertTrue(fast and fast[0]["profit"] < 0)
+
+    # Reliability: never the last item's figures, a refused listing says why, no answer means back to ready, and Skip moves on.
+    def test_listing_is_reliable(self):
+        self.silk(); self.lua.execute("BAGS[3] = { itemID = 13463, stackCount = 5 }; MarketTrader_Data.items[13463][2] = 2000"); self.prepare()
+        self.assertEqual(self.lua.eval("MarketTraderSideFrame.price.text"), "72s 99c")
+        self.lua.execute("NS.Prepare(NS.SellList()[2])"); self.assertEqual(self.lua.eval("MarketTraderSideFrame.price.text"), "")
+        self.assertIn("Checking", self.lua.eval("MarketTraderSideFrame.name.text")); self.assertFalse(self.lua.eval("MarketTraderSideFrame.post.enabled"))
+        self.lua.execute("fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227)"); self.assertEqual(self.lua.eval("NS.sale.stage"), "checking")      # an answer for another item
+        self.prepare(); self.lua.execute("NS.Post(tostring(NS.sale.qty), '73s')"); self.assertEqual(self.lua.eval("NS.sale.stage"), "posting")
+        self.lua.execute("fire('UI_ERROR_MESSAGE', 0, 'Not enough money for the deposit.')")
+        self.assertEqual(self.lua.eval("NS.sale.stage"), "ready"); self.assertIn("Not listed: Not enough money for the deposit", self.lua.eval("NS.sale.note"))
+        self.lua.execute("NS.Post(tostring(NS.sale.qty), '73s'); LATE[#LATE]()")
+        self.assertEqual(self.lua.eval("NS.sale.stage"), "ready"); self.assertIn("didn't answer", self.lua.eval("NS.sale.note"))
+        self.lua.execute("MarketTraderSideFrame.skip.scripts.OnClick()"); self.assertTrue(self.lua.eval("NS.Skipped(14227)"))
+        trace = " ".join(self.lua.eval("MarketTraderDB.trace").values())
+        for bit in ("prepare Ironweb Spider Silk", "search", "post Ironweb Spider Silk", "error Not enough money", "skip Ironweb Spider Silk"): self.assertIn(bit, trace)
 
     def test_list_from_a_trade(self):
         self.silk()
@@ -409,9 +447,10 @@ class Addon(unittest.TestCase):
         self.assertEqual(self.lua.eval("#POSTS"), 0)                                            # still waits for your Post click
 
     def test_unanswered_live_check_does_not_get_stuck(self):
-        self.silk(); self.lua.execute("NS.Prepare(NS.SellList()[1]); LATE[#LATE]()")
-        self.assertEqual(self.lua.eval("NS.sale.stage"), "ready"); self.assertIn("may be out of date", self.lua.eval("NS.sale.note"))
+        self.silk(); self.lua.execute("NS.Prepare(NS.SellList()[1]); LATE[#LATE]()"); self.assertEqual(self.lua.eval("NS.sale.stage"), "checking")      # asked again once
+        self.lua.execute("LATE[#LATE]()"); self.assertEqual(self.lua.eval("NS.sale.stage"), "ready"); self.assertIn("No live price: this is the last update's price.", self.lua.eval("NS.sale.note"))
         self.prepare(); self.lua.execute("LATE[#LATE]()"); self.assertIn("Just below the cheapest, 73s.", self.lua.eval("NS.sale.note"))
+        self.assertFalse(self.lua.eval("NS.SearchBusy()"))
 
     def test_bank_stock_is_mentioned_beside_bag_stock(self):
         self.silk(); self.lua.execute("C_Item.GetItemCount = function(id, bank) return bank and 700 or 400 end")

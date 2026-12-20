@@ -330,7 +330,7 @@ function ns.Reprice()
         if plan.buy and plan.buy.cost <= num(GetMoney()) then note = note .. (" Or buy all %d for %s and sell at %s: about %s profit if they all sell. High risk."):format(plan.buy.units, ns.Money(plan.buy.cost), ns.Money(plan.buy.sell), ns.Money(plan.buy.gain)) end
         state, why = ns.Advice(d, plan.base)
     else
-        note = s.levels.late and "The live check didn't answer, so this price may be out of date. Click the item to try again." or "None listed by anyone else, so this is the usual price. Check it."
+        note = s.nolive and "|cffffb060No live price: this is the last update's price.|r Click the item to try again." or "None listed by anyone else, so this is the usual price. Check it."
     end
     if floor and s.price < floor then
         note = ("The price is %s, below your break-even of %s. Set to break-even; it may be better to wait."):format(ns.Money(s.price), ns.Money(floor)); s.price = floor
@@ -357,6 +357,9 @@ function ns.Reprice()
         note = ("The trade's price, %s, for %d hours. "):format(ns.Money(s.price), ns.LIST_HOURS[s.duration]) .. note
     end
     s.price = math.ceil(s.price / step()) * step()
+    s.plainPrice, s.plainDuration = s.price, s.duration
+    s.choices = ns.Choices(s)
+    s.pick = "usual"
     s.fresh, s.wake = true, true
     tell((s.done and s.done .. " Next: " or "") .. note, "ready")
 end
@@ -373,19 +376,107 @@ function ns.Prepare(row)
     if row.state == AWAY then ns.sale = { note = row.name .. " x" .. row.have .. ": " .. row.why, stage = "idle" }; return tell(ns.sale.note) end
     if row.bank then return ns.Fetch(row) end
     if not ns.atAuctionHouse then ns.sale = { note = "Open the auction house first.", stage = "idle" }; return tell(ns.sale.note) end
+    local old = ns.sale
+    if old and old.stage == "checking" and old.id and old.id ~= row.id then ns.CancelSearch(old.id) end
     if not ns.Location(row.id) then ns.sale = { note = row.name .. " isn't a stacking good. List it on the game's own Sell tab" .. (row.price > 0 and " at about " .. ns.Money(math.max(row.price, row.paid and ns.BreakEven(row.paid) or 0)) or "") .. ".", stage = "idle" }; return tell(ns.sale.note) end
     ns.sale = { id = row.id, name = row.name, qty = math.max(1, row.qty > 0 and row.qty or math.min(row.have, ns.Batch(row.id))), have = row.have,
         paid = row.paid, price = row.price, guess = row.price, listed = row.listed, duration = 2, stage = "checking", target = row.target, hours = row.hours }
     ns.sale.asked = ns.sale.qty
-    tell("Checking live prices...")
+    ns.Trace("prepare", row.name .. " x" .. ns.sale.qty)
+    tell("Checking live prices for " .. row.name .. "...")
     local this = ns.sale
     local function ready(levels)
-        if ns.sale ~= this or this.stage ~= "checking" then return end
-        this.levels, this.stage = levels, "ready"
+        if ns.sale ~= this or this.stage ~= "checking" then return end      -- an answer for an item you've moved on from
+        this.levels, this.stage, this.nolive = levels or {}, "ready", not levels
         ns.Reprice()
     end
     ns.Levels(row.id, ready)
-    C_Timer.After(6, function() ready({ late = true }) end)      -- the game sometimes drops a search when it is busy
+end
+
+-- Skip: leave this one for the session (like unticking it) and line up the next.
+function ns.SkipSale()
+    local s = ns.sale
+    if not s or not s.id then return end
+    ns.Trace("skip", s.name)
+    ns.SetSkip(s.id, true)
+end
+
+-- How likely a listing is to sell before it ends: everything cheaper goes first, and new sellers keep arriving, so three quarters
+-- of the usual sales count. Same model as the cancel advice.
+local function chanceOf(sales, need) if need <= 0 then return 1 end local x = sales / need; return x * x / (1 + x * x) end
+function ns.SellChance(id, price, qty, hours, levels)
+    local d = ns.Item(id)
+    local rate = d and num(d.rate) or 0
+    if rate <= 0 then return nil end
+    local ahead = 0
+    for _, l in ipairs(levels or {}) do if l[1] < price then ahead = ahead + l[2] end end
+    return math.min(.97, chanceOf(rate / 24 * .75 * hours, ahead + qty))
+end
+-- The choices: with what you paid known, Most profit, Quick profit and Fastest; otherwise the usual price and, when it's
+-- realistic, a Higher price. Each is { key, label, price, duration, chance, back, profit }.
+function ns.Choices(s)
+    if not s or not s.levels or not s.id then return {} end
+    local cutP = 1 - (MarketTrader_Data.cut or 5) / 100
+    local qty, levels, out = math.max(1, num(s.qty)), s.levels, {}
+    local function option(key, label, price, k)
+        price = math.max(1, math.floor(price))
+        local dep = num(C_AuctionHouse.CalculateCommodityDeposit(s.id, k, qty))
+        local c = ns.SellChance(s.id, price, qty, ns.LIST_HOURS[k], levels)
+        local back = qty * price * cutP
+        return { key = key, label = label, price = price, duration = k, chance = c, deposit = dep, back = back,
+            profit = s.paid and (back - s.paid * qty - dep) or nil }
+    end
+    local cheapest = levels[1] and levels[1][1]
+    local function shortest(price, want)                       -- the shortest listing that reaches the chance wanted
+        for k = 1, 3 do local c = ns.SellChance(s.id, price, qty, ns.LIST_HOURS[k], levels); if c and c >= want then return k end end
+        return 3
+    end
+    -- The highest price still likely to sell: try just under each level, and the usual and target prices.
+    local likely = ns.T and ns.T("chance") / 100 or .7
+    local best
+    local tries = {}
+    for _, l in ipairs(levels) do tries[#tries + 1] = l[1] - 1 end
+    local d = ns.Item(s.id)
+    if d and d.usual > 0 then tries[#tries + 1] = d.usual end
+    if s.target and s.target > 0 then tries[#tries + 1] = s.target end
+    for _, p in ipairs(tries) do
+        for _, k in ipairs({ 2, 3 }) do
+            local c = ns.SellChance(s.id, p, qty, ns.LIST_HOURS[k], levels)
+            if c and c >= likely and (not best or p > best[1]) then best = { p, k } end
+        end
+    end
+    out[#out + 1] = option("usual", "Suggested", s.plainPrice or s.price, s.plainDuration or s.duration)
+    local usual = out[1]
+    if s.paid then
+        local sure = (ns.DB.ui.sure or 90) / 100
+        local even = ns.BreakEven(s.paid)
+        if best and best[1] >= even and best[1] > usual.price then out[#out + 1] = option("most", "Most profit", best[1], best[2]) end
+        local floor = math.ceil(s.paid * (1 + (ns.T and ns.T("quick") or 5) / 100) / cutP + num(C_AuctionHouse.CalculateCommodityDeposit(s.id, 2, qty)) / qty / cutP)
+        local quick = math.max(floor, cheapest and cheapest - 1 or floor)
+        out[#out + 1] = option("quick", "Quick profit", quick, shortest(quick, sure))
+        if cheapest and cheapest - 1 < quick then
+            local f = option("fast", "Fastest", cheapest - 1, shortest(cheapest - 1, sure))
+            local q = out[#out]
+            if not (q.chance and q.chance >= sure) then out[#out + 1] = f end
+        end
+    elseif best then
+        local h = option("higher", "Higher price", best[1], best[2])
+        if (h.back - h.deposit) >= (usual.back - usual.deposit) * 1.03 then out[#out + 1] = h end
+    end
+    return out
+end
+function ns.Choose(key)
+    local s = ns.sale
+    if not s or not s.choices then return end
+    for _, c in ipairs(s.choices) do
+        if c.key == key then
+            s.pick, s.price, s.duration = key, c.price, c.duration
+            if s.stage == "confirm" then s.stage = "ready" end
+            s.fresh = true
+            ns.Trace("choose", c.label .. " " .. ns.Money(c.price) .. " " .. ns.LIST_HOURS[c.duration] .. "h")
+            ns.ShowSale()
+        end
+    end
 end
 
 function ns.Deposit(qty)
@@ -406,15 +497,26 @@ function ns.Post(qtyText, priceText)
     if qty > most then return tell(("You can list at most %d."):format(most)) end
     if s.stage == "confirm" and (qty ~= s.qty or price ~= s.price) then s.stage = "ready" end
     s.qty, s.price = qty, price
+    if C_AuctionHouse.IsThrottledMessageSystemReady and C_AuctionHouse.IsThrottledMessageSystemReady() == false then
+        return tell("The auction house is still busy with the last request. Click Post again in a moment.")
+    end
+    ns.Trace("post", ("%s x%d at %s, %dh"):format(s.name, qty, ns.Money(price), ns.LIST_HOURS[s.duration]))
+    local function watch()                                            -- no answer in 10 seconds: back to ready, nothing assumed
+        C_Timer.After(10, function()
+            if ns.sale == s and s.stage == "posting" then ns.Trace("post", "no answer"); tell("Not listed: the auction house didn't answer. Check your auctions, then click Post to try again.", "ready") end
+        end)
+    end
     if s.stage == "confirm" then
         C_AuctionHouse.ConfirmPostCommodity(loc, s.duration, qty, price)
-        return tell("Listing...", "posting")
+        watch()
+        return tell("Listing " .. s.name .. "...", "posting")
     end
     if C_AuctionHouse.PostCommodity(loc, s.duration, qty, price) then
         s.wake = true
         return tell("The game wants you to confirm this price. Check it, then click again.", "confirm")
     end
-    tell("Listing...", "posting")
+    watch()
+    tell("Listing " .. s.name .. "...", "posting")
 end
 
 -- Called when the game confirms a listing. Lines up the next item, but never posts it.
@@ -454,8 +556,10 @@ function ns.PrepareNext(done)
     end
 end
 
-function ns.PostFailed()
-    if ns.sale and ns.sale.stage == "posting" then tell("The game refused that listing. Nothing was posted. Click the item to try again.", "idle") end
+function ns.PostFailed(message)
+    if ns.sale and ns.sale.stage == "posting" then
+        tell(("Not listed%s. Nothing was posted: fix that, then click Post to try again."):format(message and ": " .. tostring(message):gsub("%.$", "") or ""), "ready")
+    end
 end
 
 ---------------------------------------------------------------------------------------------------
