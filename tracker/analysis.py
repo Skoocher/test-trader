@@ -144,6 +144,8 @@ def cheap_times(rows, now, tz):
         best, seen = min(ratio, key=ratio.get), None
         seen = [m[best] for m in each if best in m]
         out.update(week=[round(ratio[wd] * 1000) for wd in range(7)], wbest=best, weeks=len(seen), whits=sum(x < 1 for x in seen))
+        dear = max(ratio, key=ratio.get)                                   # and the dearest day, for selling
+        out.update(wdear=dear, dhits=sum(m[dear] > 1 for m in each if dear in m))
     each = []
     for v in (v for v in days.values() if len(v) >= 18):
         mid = median(p for _, p in v)

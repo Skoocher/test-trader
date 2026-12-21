@@ -57,6 +57,9 @@ local THRESH = {
     { "maxSpend", "Gold", "Most to spend on one item", 500000, 10000, 100000000, 10000, "money" },
     { "keep", "Gold", "Gold kept back", 20000, 0, 10000000, 10000, "money" },
     { "share", "Gold", "Share of your gold for one item", 25, 5, 100, 5, "pct" },
+    { "weekGap", "Timing", "Name a weekday when it's cheaper or dearer by", 8, 3, 30, 1, "pct" },
+    { "weekHeld", "Timing", "...and that held in this many of the last 4 weeks", 3, 2, 4, 1, "n" },
+    { "hourGap", "Timing", "Name the hours when they're better by", 5, 2, 30, 1, "pct" },
 }
 ns.THRESH = THRESH
 local DEFAULT = {}
@@ -497,6 +500,13 @@ function ns.SellsWhen(id)
     if dear then return ("best around %02d:00, %s."):format(c[2], dear) end
     return "at any time: no reliable daily pattern."
 end
+-- Is this one of its three busiest selling hours (local time)?
+function ns.SellsBestNow(id)
+    local c = MarketTrader_Data.cycle and MarketTrader_Data.cycle[id]
+    if not (c and num(c[5]) > 0) then return false end
+    local h = tonumber(date("%H", ns.now()))
+    return (h - c[4]) % 24 < 3
+end
 -- Listing now: does a listing of this many hours cover the busy hours and end while you're on?
 function ns.ListWhen(id, hours)
     local c = MarketTrader_Data.cycle and MarketTrader_Data.cycle[id]
@@ -505,6 +515,145 @@ function ns.ListWhen(id, hours)
     return ("A %d-hour listing ends %s%s%s."):format(hours, when(ends), ns.Active(ends) and ns.HasPlaytimes() and ", while you're on" or ns.HasPlaytimes() and ", while you're away" or "",
         c and (covers and " and covers its busy hours" or ", before its busy hours") or "")
 end
+---------------------------------------------------------------------------------------------------
+-- 90. When to buy and when to sell, for the Trades table: "Now", "03–05 tonight", "Tue 18–20", "within 3 days, best 20–23".
+-- A weekday only when it's clearly cheaper (or dearer) than the rest of the week, held in most of the last 4 weeks, beats
+-- the best hours, can be reached in time and while you're on, and is worth the wait. Hours only when they're clearly better
+-- and held on most days. Local time. tone: good (now), warn (outside your playtimes: the nearest time you're on that pays).
+local SHORTDAY = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
+local LONGDAY = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" }
+local function mean(t, from, to) local s, n = 0, 0; for k = from or 1, to or #t do s, n = s + t[k], n + 1 end return n > 0 and s / n or 0 end
+-- The best stretch of hours (start, end, gain): around the best hour, while within 1.5% of it, at most 4 hours.
+local function window(curve, dear)
+    local avg = mean(curve)
+    if avg <= 0 then return end
+    local b = 0
+    for h = 0, 23 do if (dear and curve[h + 1] > curve[b + 1]) or (not dear and curve[h + 1] < curve[b + 1]) then b = h end end
+    local gain = dear and curve[b + 1] / avg - 1 or 1 - curve[b + 1] / avg
+    local function close(h) return math.abs(curve[h % 24 + 1] - curve[b + 1]) <= curve[b + 1] * .015 end
+    local from, to = b, b
+    while to - from < 3 and close(from - 1) do from = from - 1 end
+    while to - from < 3 and close(to + 1) do to = to + 1 end
+    return from % 24, (to + 1) % 24, gain, b
+end
+local function hours(from, to) return ("%02d–%02d"):format(from, to) end
+-- The next time it's this hour from ts, and whether you're on for any of the window.
+local function nextAt(ts, hour) local t = date("*t", ts); return ts - (t.min * 60 + t.sec) + ((hour - t.hour) % 24) * 3600 end
+local function dayWord(at)
+    local now = ns.now()
+    local h = tonumber(date("%H", at))
+    local today, d = date("%Y-%m-%d", now), date("%Y-%m-%d", at)
+    if d == today then return h >= 18 and "tonight" or "today" end
+    if d == date("%Y-%m-%d", now + 86400) then return h < 6 and tonumber(date("%H", now)) >= 18 and "tonight" or "tmrw" end
+    return SHORTDAY[(tonumber(date("%w", at)) + 6) % 7 + 1]
+end
+local function weekday(ts) return (tonumber(date("%w", ts)) + 6) % 7 + 1 end
+-- Is any hour of the window [at, at + len hours) while you're on?
+local function onFor(at, len) for k = 0, math.max(0, len - 1) do if ns.Active(at + k * 3600) then return at + k * 3600 end end end
+function ns.TradeTiming(x)
+    local d, c = ns.Item(x.id), MarketTrader_Data.cycle and MarketTrader_Data.cycle[x.id]
+    local cheap = MarketTrader_Data.cheap and MarketTrader_Data.cheap[x.id]
+    local now, days = ns.now(), math.max(1, num(x.days))
+    local wg, wh, hg = ns.T("weekGap") / 100, ns.T("weekHeld"), ns.T("hourGap") / 100
+    local out = {}
+    local curve = d and d.curve
+    local heldDays = c and num(c[3]) or 0
+    for _, side in ipairs({ "buy", "sell" }) do
+        local dear = side == "sell"
+        local o = { lines = {} }
+        out[side] = o
+        -- Hours: clearly better, on most days.
+        local from, to, hgain, best
+        if curve and #curve == 24 then from, to, hgain, best = window(curve, dear) end
+        local hourOK = from and hgain >= hg and heldDays >= 50
+        if from and not hourOK then
+            o.lines[#o.lines + 1] = hgain < hg and ("No hours clearly %s: the best, %s, is only %d%% %s than the day's average."):format(dear and "dearer" or "cheaper", hours(from, to), math.floor(hgain * 100 + .5), dear and "dearer" or "cheaper")
+                or ("%s %s by %d%%, but that held on only %d%% of days."):format(dear and "Dearest" or "Cheapest", hours(from, to), math.floor(hgain * 100 + .5), heldDays)
+        elseif hourOK then
+            o.lines[#o.lines + 1] = ("%s %s: %d%% %s than the day's average, on %d%% of days."):format(dear and "Dearest" or "Cheapest", hours(from, to), math.floor(hgain * 100 + .5), dear and "dearer" or "cheaper", heldDays)
+        else o.lines[#o.lines + 1] = "Not enough history for a daily pattern." end
+        -- A weekday: clearly better than the rest of the week, held in most of the last 4 weeks, and better than the hours.
+        local wday, wgain
+        local week = cheap and cheap[4]
+        if week and #week == 7 then
+            local k = dear and cheap[9] or cheap[1]
+            local hits, weeks = dear and num(cheap[10]) or num(cheap[3]), num(cheap[2])
+            if k then
+                k = k + 1
+                local rest = 0
+                for j = 1, 7 do if j ~= k then rest = rest + week[j] end end
+                rest = rest / 6
+                wgain = rest > 0 and (dear and week[k] / rest - 1 or 1 - week[k] / rest) or 0
+                local name = LONGDAY[k]
+                if weeks < 4 then o.lines[#o.lines + 1] = ("%ss look %d%% %s, but there are only %d weeks of history (4 needed)."):format(name, math.floor(wgain * 100 + .5), dear and "dearer" or "cheaper", weeks)
+                elseif wgain < wg then o.lines[#o.lines + 1] = ("No weekday clearly %s: %ss are %d%% %s than the rest of the week."):format(dear and "dearer" or "cheaper", name, math.floor(wgain * 100 + .5), dear and "dearer" or "cheaper")
+                elseif hits < wh then o.lines[#o.lines + 1] = ("%ss are %d%% %s, but that held in only %d of the last %d weeks."):format(name, math.floor(wgain * 100 + .5), dear and "dearer" or "cheaper", hits, weeks)
+                elseif hourOK and wgain <= hgain then o.lines[#o.lines + 1] = ("%ss are %d%% %s, less than the best hours give."):format(name, math.floor(wgain * 100 + .5), dear and "dearer" or "cheaper")
+                else
+                    -- Reachable: buying, within a week (it's worth the wait only if the saving beats what the trade makes meanwhile);
+                    -- selling, within the hold time from now.
+                    local reach = dear and days or 7
+                    local at
+                    for j = 0, reach do local t = now + j * 86400; if weekday(t) == k then at = t; break end end
+                    local start
+                    if at then
+                        local t = date("*t", at)
+                        start = at - (t.hour * 3600 + t.min * 60 + t.sec) + (hourOK and from * 3600 or 0)
+                        if start < now then start = now end
+                    end
+                    local len = hourOK and ((to - from) % 24 == 0 and 24 or (to - from) % 24) or 24
+                    local on = start and onFor(start, len)
+                    local wait = start and math.max(0, (start - now) / 86400) or 0
+                    local worth = dear or num(x.expDay) <= 0 or wgain * num(x.spend) >= num(x.expDay) * wait
+                    if not at then o.lines[#o.lines + 1] = ("%ss are %d%% %s, but the next one is after the %d-day hold."):format(name, math.floor(wgain * 100 + .5), dear and "dearer" or "cheaper", days)
+                    elseif not on then o.lines[#o.lines + 1] = ("%ss are %d%% %s, but you're not on then."):format(name, math.floor(wgain * 100 + .5), dear and "dearer" or "cheaper")
+                    elseif not worth then o.lines[#o.lines + 1] = ("%ss are %d%% cheaper, but waiting %d days costs more than it saves."):format(name, math.floor(wgain * 100 + .5), math.ceil(wait))
+                    else
+                        wday = k
+                        o.lines[#o.lines + 1] = ("%s on %ss: %d%% %s than the rest of the week, in %d of the last %d weeks."):format(dear and "Dearest" or "Cheapest", name, math.floor(wgain * 100 + .5), dear and "dearer" or "cheaper", hits, weeks)
+                        o.at = start
+                    end
+                end
+            end
+        end
+        -- The words for the table.
+        local nowH = tonumber(date("%H", now))
+        local inWindow = hourOK and ((nowH - from) % 24 < ((to - from) % 24 == 0 and 24 or (to - from) % 24))
+        if wday then
+            local today = weekday(now) == wday
+            local label = hourOK and (today and hours(from, to) .. " " .. dayWord(nextAt(now, from)) or SHORTDAY[wday] .. " " .. hours(from, to)) or (today and "Today" or SHORTDAY[wday])
+            if today and (not hourOK or inWindow) then label = "Now" end
+            o.text, o.tone = label, label == "Now" and "good" or nil
+        elseif hourOK then
+            local at = inWindow and now or nextAt(now, from)
+            o.at = at
+            if inWindow then o.text, o.tone = "Now", "good"
+            elseif dear and days > 1 then o.text = ("within %d days, best %s"):format(days, hours(from, to))
+            else o.text = hours(from, to) .. " " .. dayWord(at) end
+        else
+            o.text = "Any time"
+        end
+        -- Outside your playtimes: the nearest time you're on that still pays.
+        if o.tone ~= "good" and ns.HasPlaytimes() and o.at and not onFor(o.at, hourOK and ((to - from) % 24 == 0 and 24 or (to - from) % 24) or 1) then
+            local alt
+            if curve and #curve == 24 then
+                local avg = mean(curve)
+                for k = 0, dear and days * 24 or 23 do
+                    local t = now + k * 3600
+                    local h = tonumber(date("%H", t))
+                    if ns.Active(t) and ((dear and curve[h + 1] > avg) or (not dear and curve[h + 1] < avg)) then alt = t; break end
+                end
+            end
+            o.tone = "warn"
+            if alt then
+                o.text = alt - now < 3600 and "Now" or ("%02d:00 %s"):format(tonumber(date("%H", alt)), dayWord(alt))
+                o.lines[#o.lines + 1] = ("|cffffb060The best time is while you're away. %s is the nearest time you're on that still pays.|r"):format(alt - now < 3600 and "Now" or date("%A %H:00", alt))
+            else o.lines[#o.lines + 1] = "|cffffb060The best time is while you're away, and no time you're on clearly pays more.|r" end
+        end
+    end
+    return out
+end
+
 -- { lines, fits = can you do it in your playtimes, buyAt = when to buy (nil = now), tonight = a buy-tonight, sell-tomorrow trade }
 function ns.TradeSteps(x)
     local c = MarketTrader_Data.cycle and MarketTrader_Data.cycle[x.id]

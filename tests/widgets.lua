@@ -175,6 +175,7 @@ function tick(f, n) for _ = 1, n or 1 do f.scripts.OnUpdate(f, .06) end end
 function find(label) for _, o in ipairs(ALL) do if (o.kind == "Button") and o.text and plain(o.text):find(label, 1, true) == 1 and o:IsVisible() then return o end end error("no visible button: " .. label) end
 function click(label) if NS and NS.IsPage and NS.IsPage(label) then NS.OpenTab(label); return true end local b = find(label); assert(b.enabled ~= false, label .. " is off"); b.scripts.OnClick(b); return true end
 function M:GetStringHeight() return #self:lines(self.w) * self:fontsize() * 1.2 end
+function M:GetTextWidth() local best = 0; for line in (PLAIN(self.text) .. "\n"):gmatch("(.-)\n") do best = math.max(best, WIDE(line, self:fontsize())) end return best end
 function M:GetStringWidth() return #(tostring(self.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) * 6 end
 function M:GetScript(e) return self.scripts and self.scripts[e] end
 function IsShiftKeyDown() return SHIFT ~= false end

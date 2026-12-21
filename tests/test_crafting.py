@@ -32,7 +32,7 @@ C_Item.GetItemCount = function(id, bank) return count(WHO, 0, 5, id) + (bank and
 GetMoney = function() return MONEY end
 -- the post
 function GetInboxNumItems() return #INBOX[WHO] end
-function GetInboxHeaderInfo(i) local m = INBOX[WHO][i]; return nil, nil, m.from, m.subject or "", 0, m.cod or 0, 29, #m.items end
+function GetInboxHeaderInfo(i) local m = INBOX[WHO][i]; return nil, nil, m.from, m.subject or "", 0, m.cod or 0, m.days or 29, #m.items end
 function GetInboxInvoiceInfo(i) local m = INBOX[WHO][i]; if m.bid then return "buyer", NAME[m.items[1][1]], "X", m.bid, m.bid, 0, 0, 0, 0, 0, m.items[1][2] end end
 function GetInboxItem(i, a) local x = INBOX[WHO][i] and INBOX[WHO][i].items[a]; if x then return NAME[x[1]], x[1], 0, x[2] end end
 function TakeInboxItem(i, a) local m = INBOX[WHO][i]; assert((m.cod or 0) == 0); local x = table.remove(m.items, a); assert(give(WHO, 0, x[1], x[2]) == 0, "bags full"); if #m.items == 0 then table.remove(INBOX[WHO], i) end fire("MAIL_INBOX_UPDATE") end
@@ -268,7 +268,7 @@ class Crafting(unittest.TestCase):
         self.x("MarketTraderDB.queue = {}; MarketTraderDB.known['Bankalt/alchemy'] = 'K|1|Bankalt|alchemy|702'"); self.assertIn("added for Alch", self.e("NS.AddJob(700, 1)"))
 
     def test_rough_prices_after_a_scan(self):
-        self.x("MarketTrader_Data.timed = { { 3, 701, 100, 90, 160, 400, 80, 0 } }; MarketTrader_Data.book[701] = { 90, 50, 95, 900 }; MarketTrader_Data.items[701][2] = 90; MarketTraderDB.trade.kind = 'timed'; NS.Open('main'); click('Trades'); local P = MarketTraderFrame.Trades; R = function() local r = P.table.rows[1]; return PLAIN(r.cells[3].text), PLAIN(table.concat(select(2, P.table.tip(r.x)), ' ')) end")
+        self.x("MarketTrader_Data.timed = { { 3, 701, 100, 90, 160, 400, 80, 0 } }; MarketTrader_Data.book[701] = { 90, 50, 95, 900 }; MarketTrader_Data.items[701][2] = 90; MarketTraderDB.trade.kind = 'timed'; NS.Open('main'); click('Trades'); local P = MarketTraderFrame.Trades; R = function() local r = P.table.rows[1]; return PLAIN(r.cells[5].text), PLAIN(table.concat(select(2, P.table.tip(r.x)), ' ')) end")
         deal, why = self.e("R()"); self.assertEqual(deal, "94c"); self.assertNotIn("Rough", why)
         self.x("MarketTraderDB.scan = { ts = T, items = { [701] = { 80, 3400 } }, chances = {} }; T = T + 60; MarketTraderDB.scan.ts = T; NS.Refresh()"); deal, why = self.e("R()")
         self.assertTrue(deal.startswith("~")); self.assertIn("at no more than 1s each.", why); self.assertIn("Rough price: from 80c, 3400 listed, about 900 sell a day. Press Check.", why)

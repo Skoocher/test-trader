@@ -124,7 +124,7 @@ function ns.MemoScope(fn, ...)
     if not ok then error(err, 0) end
 end
 function ns.Changed() if ns.memo then ns.memo = {} end end
-for _, name in ipairs({ "SellList", "Investments", "InvestIndex", "MailPlan", "Auctions" }) do
+for _, name in ipairs({ "SellList", "Investments", "InvestIndex", "MailPlan", "Auctions", "PaidLots" }) do
     local f = ns[name]
     if f then
         ns[name] = function(...)
@@ -137,7 +137,7 @@ for _, name in ipairs({ "SellList", "Investments", "InvestIndex", "MailPlan", "A
         end
     end
 end
-for _, name in ipairs({ "Prepare", "PrepareNext", "SetSkip", "SkipSale", "Post", "Posted", "Choose", "Log", "AddJob", "SetT", "HideInvestment", "ClearInvestments", "CraftInsteadSale", "CheckSaleStillHere", "Hold" }) do
+for _, name in ipairs({ "Prepare", "PrepareNext", "SetSkip", "SkipSale", "Post", "Posted", "Choose", "Log", "AddJob", "SetT", "HideInvestment", "ClearInvestments", "CraftInsteadSale", "CheckSaleStillHere", "Hold", "EditPurchase", "UndoEdit", "MadeLot", "RepairLetters", "UndoLetterRepair" }) do
     local f = ns[name]
     if f then ns[name] = function(...) ns.Changed(); return (function(...) ns.Changed(); return ... end)(f(...)) end end
 end

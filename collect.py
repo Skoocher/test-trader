@@ -64,6 +64,10 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=
     timed.CAL.clear(); timed.CAL.update(calibrate.refresh(record, full, now))      # chances corrected to what really happened
     pasts = timed.ready(histories, now)
     calls = [c for c in timed.find(cat, info, books, pasts, now, cfg) if c["id"] not in stop]
+    for i in {c["id"] for c in calls} | {c["id"] for c in chances}:                  # and for everything to trade: its cheap and dear days, for the Trades page
+        if i not in cheap and i in histories:
+            c = analysis.cheap_times(histories[i], now, cfg["timezone"])
+            if c.get("week"): cheap[i] = {k: v for k, v in c.items() if k not in ("hour", "hbest", "days", "hhits")}
     practice = timed.score(record, [c for c in calls if c["std"]], full, now, cat, cfg)      # practice follows only what the standard settings would suggest
     timed.score(record, calls, full, now, cat, cfg, "checked")                               # every suggestion, to check the chances against later
     made = [c for c in workshop.find(cat, info, books, pasts, cfg) if c["id"] not in stop]

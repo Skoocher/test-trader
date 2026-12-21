@@ -29,7 +29,8 @@ local function lots()
         if k == "B" and KIND[f[8] or ""] and n > 0 then
             open[id] = open[id] or {}
             local key = f[2] .. ":" .. id .. ":" .. n
-            table.insert(open[id], { n = n, each = num(f[7]) / n, ts = tonumber(f[2]), kind = f[8], sell = tonumber(f[9]) or 0, by = tonumber(f[10]) or 0, who = f[3], key = key, hidden = hidden(key, f[2]) })
+            local e = type(ns.DB.investEdit) == "table" and ns.DB.investEdit[key]
+            table.insert(open[id], { n = e and e.n or n, each = e and e.each or num(f[7]) / n, ts = tonumber(f[2]), kind = f[8], sell = tonumber(f[9]) or 0, by = tonumber(f[10]) or 0, who = f[3], key = key, hidden = hidden(key, f[2]), edited = e and true or nil })
         elseif (k == "S" or k == "W" or k == "D") and open[id] then
             local left = n
             for _, l in ipairs(open[id]) do local t = math.min(l.n, left); l.n, left = l.n - t, left - t; if left <= 0 then break end end
@@ -63,11 +64,120 @@ function ns.HeldAgo(ts)
     return d <= 0 and "today" or d == 1 and "yesterday" or d .. " days ago"
 end
 -- "Paid 21s 98c each, 3 days ago. Target 32s 97c by Wed 23, on track."
-function ns.HeldText(x)
+-- paid: the paid line for the goods in question (ns.PaidText), in place of the oldest lot's.
+function ns.HeldText(x, paid)
     local tone = x.late and "|cffffb060" or ""
-    return ("Paid %s each, %s. %sTarget %s by %s, %s.%s"):format(ns.Money(x.each), ns.HeldAgo(x.ts), tone, ns.Money(x.sell or 0), date("%a %d", num(x.by)), (x.status or ""):lower(), x.late and "|r" or "")
+    return ("%s %sTarget %s by %s, %s.%s"):format(paid or ("Paid %s each, %s."):format(ns.Money(x.each), ns.HeldAgo(x.ts)), tone, ns.Money(x.sell or 0), date("%a %d", num(x.by)), (x.status or ""):lower(), x.late and "|r" or "")
+end
+function ns.TargetText(x)
+    return ("%sTarget %s by %s, %s.%s"):format(x.late and "|cffffb060" or "", ns.Money(x.sell or 0), date("%a %d", num(x.by)), (x.status or ""):lower(), x.late and "|r" or "")
 end
 function ns.InvestInfo(id) return ns.InvestIndex()[id] end
+
+---------------------------------------------------------------------------------------------------
+-- 91. One paid price everywhere: every purchase (at the auction house or a vendor) is a lot. Sales, vendor sales and
+-- disenchanting use up the oldest first, then what you have listed now; a new listing takes the next oldest. So the price
+-- always belongs to the goods in front of you. 93: a purchase you corrected counts at your figures.
+local function edits() return type(ns.DB.investEdit) == "table" and ns.DB.investEdit or {} end
+-- Every lot of one item still held, oldest first: { n, each, ts, key, edited, made }.
+function ns.PaidLots(id)
+    local events, fix = {}, edits()
+    for k, line in ipairs(ns.DB.log) do
+        local kind, ts, item = line:match("^(%a)|(%d+)|[^|]*|(%d+)|")
+        if item and tonumber(item) == id and (kind == "B" or kind == "V" or kind == "S" or kind == "W" or kind == "D") then
+            local f = { strsplit("|", line) }
+            events[#events + 1] = { kind = kind, ts = tonumber(ts), n = tonumber(f[6]) or 0, paid = num(f[7]), k = k }
+        end
+    end
+    for k, m in ipairs(type(ns.DB.madeLots) == "table" and ns.DB.madeLots[id] or {}) do       -- crafted: a lot at that craft's cost
+        events[#events + 1] = { kind = "M", ts = num(m.ts), n = num(m.n), each = num(m.each), k = 1e9 + k }
+    end
+    table.sort(events, function(a, b) if a.ts ~= b.ts then return a.ts < b.ts end return a.k < b.k end)
+    local open = {}
+    for _, e in ipairs(events) do
+        if e.kind == "B" or e.kind == "V" or e.kind == "M" then
+            local key = e.ts .. ":" .. id .. ":" .. e.n
+            local fixed = e.kind ~= "M" and fix[key]
+            local n, each = e.n, e.each or (e.n > 0 and e.paid / e.n or 0)
+            if fixed then n, each = fixed.n, fixed.each end
+            if n > 0 then open[#open + 1] = { n = n, each = each, ts = e.ts, key = key, edited = fixed and true or nil, made = e.kind == "M" or nil } end
+        else
+            local left = e.n
+            for _, l in ipairs(open) do local t = math.min(l.n, left); l.n, left = l.n - t, left - t; if left <= 0 then break end end
+        end
+    end
+    -- Used up some other way (crafting, a trade, the bin): the oldest go first, as on the Investments page.
+    local x = ns.AllStock and ns.AllStock()[id]
+    if x then
+        local total = 0
+        for _, l in ipairs(open) do total = total + l.n end
+        local extra = math.max(0, total - x.total)
+        for _, l in ipairs(open) do local t = math.min(l.n, extra); l.n, extra = l.n - t, extra - t end
+    end
+    local still = {}
+    for _, l in ipairs(open) do if l.n > 0 then still[#still + 1] = l end end
+    return still
+end
+-- How many are up for sale now, on every character (this one's from the live list).
+local function onSale(id)
+    local n = ns.Listed and (ns.Listed(id)) or 0
+    local x = ns.AllStock and ns.AllStock()[id]
+    for who, w in pairs(x and x.who or {}) do if who ~= ns.char then n = n + num(w[4]) end end
+    return n
+end
+-- The cost of the next `qty` you list: the oldest you hold that aren't up for sale already (those were the oldest).
+-- auction: the goods in one of your auctions, so the oldest. { each (average), covered, cost, parts = { { n, each, ts } } }
+function ns.PaidFor(id, qty, auction)
+    qty = num(qty)
+    if qty <= 0 then return nil end
+    local skip = auction and 0 or onSale(id)
+    local parts, cost, got = {}, 0, 0
+    for _, l in ipairs(ns.PaidLots(id)) do
+        local n = l.n
+        if skip > 0 then local t = math.min(n, skip); n, skip = n - t, skip - t end
+        if n > 0 and got < qty then
+            local take = math.min(n, qty - got)
+            local last = parts[#parts]
+            if last and math.abs(last.each - l.each) < .5 then last.n = last.n + take              -- same price: one part
+            else parts[#parts + 1] = { n = take, each = l.each, ts = l.ts, edited = l.edited, made = l.made } end
+            cost, got = cost + take * l.each, got + take
+        end
+    end
+    if got == 0 then return { covered = 0, parts = {}, cost = 0 } end
+    return { each = cost / got, covered = got, parts = parts, cost = cost }
+end
+-- "Paid 73c each for 100 today, 1s 10c each for 49 yesterday (85c on average)."
+function ns.PaidText(p)
+    if not p or p.covered == 0 then return nil end
+    local function one(x) return ("%s each%s%s"):format(ns.Money(math.floor(x.each + .5)), x.made and " to make" or "", x.edited and " (corrected)" or "") end
+    if #p.parts == 1 then return ("Paid %s, %s."):format(one(p.parts[1]), ns.HeldAgo(p.parts[1].ts)) end
+    local t = {}
+    for k, x in ipairs(p.parts) do
+        if k > 3 then t[#t + 1] = ("and %d more"):format(#p.parts - 3); break end
+        t[#t + 1] = ("%s for %d %s"):format(one(x), x.n, ns.HeldAgo(x.ts))
+    end
+    return ("Paid %s (%s on average)."):format(table.concat(t, ", "), ns.Money(math.floor(p.each + .5)))
+end
+-- A craft finished: its goods are a lot at that craft's cost. Kept 60 days.
+function ns.MadeLot(id, n, each, job)
+    if type(ns.DB.madeLots) ~= "table" then ns.DB.madeLots = {} end
+    local list = ns.DB.madeLots[id] or {}; ns.DB.madeLots[id] = list
+    local last = list[#list]
+    if last and last.job == job and math.abs(last.each - each) < .5 then last.n = last.n + n
+    else list[#list + 1] = { ts = ns.now(), n = n, each = each, job = job } end
+    while list[1] and ns.now() - num(list[1].ts) > 60 * 86400 do table.remove(list, 1) end
+end
+
+-- 93. Correct a purchase: your figures are kept apart from the record, so Undo puts it back.
+function ns.EditPurchase(key, n, each)
+    if type(ns.DB.investEdit) ~= "table" then ns.DB.investEdit = {} end
+    n, each = math.floor(num(n)), num(each)
+    if n < 1 or each <= 0 then return "Type how many, and the price each." end
+    ns.DB.investEdit[key] = { n = n, each = each, at = ns.now() }
+    return ("Saved: %d at %s each."):format(n, ns.Money(math.floor(each + .5)))
+end
+function ns.UndoEdit(key) if type(ns.DB.investEdit) == "table" then ns.DB.investEdit[key] = nil end; return "Put back as recorded." end
+function ns.EditOf(key) return edits()[key] end
 -- What the first n of them cost, oldest lots first.
 function ns.InvestCost(x, n)
     local left, cost = n, 0
@@ -119,7 +229,7 @@ function ns.Investments()
         local extra = math.max(0, open - (held[id] or 0))                       -- used up some other way, such as crafting: the oldest go first
         for _, l in ipairs(list) do
             local gone = math.min(l.n, extra); extra = extra - gone
-            if l.n - gone > 0 and not l.hidden then add(id, l.n - gone, l.each, l.kind, l.sell, l.by, l.ts, l.key) end      -- a cleared lot still counts as held
+            if l.n - gone > 0 and not l.hidden then add(id, l.n - gone, l.each, l.kind, l.sell, l.by, l.ts, l.key); out.rows[#out.rows].edited = l.edited end      -- a cleared lot still counts as held
         end
         held[id] = math.max(0, (held[id] or 0) - open)
     end
@@ -133,4 +243,95 @@ function ns.Investments()
     local order = { Due = 1, Overdue = 2, ["On track"] = 3 }
     table.sort(out.rows, function(a, b) if a.status ~= b.status then return order[a.status] < order[b.status] end if a.by ~= b.by then return a.by < b.by end return a.id < b.id end)
     return out
+end
+
+---------------------------------------------------------------------------------------------------
+-- 92. A report on one item, to copy and send when something looks wrong: every purchase and sale line, the letter each
+-- purchase came from, how the suggested price and break-even were worked out, and the last 20 trace lines. Character
+-- names only: nothing about your account.
+function ns.FindItem(words)
+    words = tostring(words or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if words == "" then return nil end
+    local id = tonumber(words) or ns.IdFromName(words)
+    if id and id > 0 then return id end
+    local low, best = words:lower(), nil
+    for i, d in pairs(MarketTrader_Data.items or {}) do
+        local n = tostring(d[1] or ""):lower()
+        if n:find(low, 1, true) and (not best or #n < #best[2]) then best = { i, n } end
+    end
+    if best then return best[1] end
+    for _, line in ipairs(ns.DB.log) do
+        local i, n = line:match("^%a|%d+|[^|]*|(%d+)|([^|]*)|")
+        if n and n:lower():find(low, 1, true) then return tonumber(i) end
+    end
+end
+local WORD = { B = "Bought", V = "Bought from a vendor", S = "Sold", W = "Sold to a vendor", D = "Disenchanted", X = "Expired", C = "Cancelled", P = "Listed", N = "Not listed", G = "Got" }
+function ns.Report(id)
+    local d, name = ns.Item(id), ns.GoodName(id)
+    local t = {}
+    local function add(s) t[#t + 1] = s end
+    local function when(ts) return date("%a %d %b %H:%M:%S", num(ts)) end
+    local v = ns.Version and ns.Version() or ""
+    add(("Market Trader report on %s (%d), version %s, %s, on %s."):format(name, id, v ~= "" and v or "?", date("%d %b %Y %H:%M", ns.now()), tostring(ns.char)))
+    local x = ns.AllStock and ns.AllStock()[id]
+    local held = {}
+    for who, w in pairs(x and x.who or {}) do held[#held + 1] = ("%s: %d bags, %d bank, %d mail, %d listed"):format(who, num(w[1]), num(w[2]), num(w[3]), num(w[4])) end
+    table.sort(held)
+    add("Held (as last seen): " .. (#held > 0 and table.concat(held, "; ") or "none") .. ". Listed by " .. tostring(ns.char) .. " now: " .. tostring((ns.Listed(id))) .. ".")
+    add("")
+    add("Purchases and sales, oldest first:")
+    local n = 0
+    for _, line in ipairs(ns.DB.log) do
+        local f = { strsplit("|", line) }
+        if tonumber(f[4]) == id then
+            n = n + 1
+            local k, qty, paid = f[1], num(tonumber(f[6])), num(tonumber(f[7]))
+            local s = ("  %s %s %s %d"):format(when(f[2]), f[3] or "?", WORD[k] or k, qty)
+            if k == "B" or k == "V" or k == "S" or k == "W" then s = s .. (" for %s (%s each)"):format(ns.Money(paid), ns.Money(qty > 0 and paid / qty or 0)) end
+            if k == "P" then s = s .. (" at %s"):format(ns.Money(paid)) end
+            if k == "B" then
+                s = s .. (" [%s]"):format(f[8] ~= "" and f[8] or "no strategy")
+                local key = f[2] .. ":" .. id .. ":" .. qty
+                local e = ns.EditOf(key)
+                if e then s = s .. (" corrected to %d at %s each"):format(e.n, ns.Money(e.each)) end
+                s = s .. (" from the letter %s"):format(table.concat({ "B", id, paid }, "|"))
+            end
+            if line:find("|#%d+$") then s = s .. " (a second letter read at the same moment)" end
+            add(s)
+        end
+    end
+    if n == 0 then add("  none recorded") end
+    local letters = {}
+    for _, s in ipairs(ns.DB.seen or {}) do if tostring(s[1]):find("^B|" .. id .. "|") then letters[#letters + 1] = ("  %s, expires %s"):format(s[1], when(s[2])) end end
+    if #letters > 0 then add("Letters still remembered:"); for _, l in ipairs(letters) do add(l) end end
+    for _, tr in ipairs(ns.DB.transit or {}) do if tr.id == id then add(("Waiting for a letter: %d for %s (%s), %s."):format(num(tr.qty), ns.Money(tr.paid), tr.char or "?", when(tr.at))) end end
+    add("")
+    local lots = ns.PaidLots(id)
+    add("Still held, oldest first (sales, listings and goods used up come off the oldest):")
+    if #lots == 0 then add("  no purchases left on record") end
+    for _, l in ipairs(lots) do add(("  %d at %s each, %s%s%s"):format(l.n, ns.Money(l.each), when(l.ts), l.made and ", crafted" or "", l.edited and ", corrected" or "")) end
+    local s = ns.sale and ns.sale.id == id and ns.sale
+    local qty = s and num(s.qty) > 0 and s.qty or math.min(math.max(1, x and x.total or 1), ns.Batch and ns.Batch(id) or 20)
+    local pf = ns.PaidFor(id, qty)
+    local paid = pf and pf.covered > 0 and pf.each or ns.MadeCost(id)
+    add(("Paid for the next %d to list: %s"):format(qty, ns.PaidText(pf) or (paid and ("made for %s each"):format(ns.Money(paid)) or "no record, so no break-even")))
+    if paid then
+        local dep = num(C_AuctionHouse.CalculateCommodityDeposit(id, s and s.duration or 2, 1))
+        add(("Break-even: (paid %s + deposit %s x 0.6 for listings that don't sell) / (1 - %d%% cut) = %s each."):format(ns.Money(math.floor(paid + .5)), ns.Money(dep), MarketTrader_Data.cut or 5, ns.Money(ns.BreakEven(paid, dep))))
+    end
+    add("")
+    if d then add(("Prices: cheapest %s, usual %s, sells about %s a day, signal %s. Prices from %s."):format(ns.Money(d.min), ns.Money(d.usual), tostring(d.rate and math.floor(d.rate + .5) or "?"), tostring(d.signal), date("%d %b %H:%M", num(ns.PricesFrom and ns.PricesFrom() or 0)))) end
+    local plan = ns.PlanPrice(id, s and s.levels or nil)
+    if plan then
+        add(("Suggested price: %s, from the %s (%s). %s"):format(ns.Money(plan.price), s and s.levels and "live auction house answer" or "last price update", plan.rough and "rough" or "full list", plan.why or ""))
+        if plan.base then add(("  Others' cheapest that counts: %s; %d cheaper skipped."):format(ns.Money(plan.base), num(plan.skip))) end
+    else add("Suggested price: none (no prices for it).") end
+    if s then add(("In the Sell panel: %d at %s for %d hours, stage %s. %s"):format(num(s.qty), ns.Money(s.price), ns.LIST_HOURS[s.duration] or 0, tostring(s.stage), (s.note or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))) end
+    local inv = ns.InvestIndex()[id]
+    if inv then add(("Investment: %d held, target %s by %s, %s."):format(inv.n, ns.Money(inv.sell or 0), date("%a %d %b", num(inv.by)), tostring(inv.status))) end
+    add("")
+    add("Last 20 trace lines:")
+    local tr = ns.DB.trace or {}
+    for k = math.max(1, #tr - 19), #tr do add("  " .. tr[k]) end
+    return table.concat(t, "\n"), name
 end

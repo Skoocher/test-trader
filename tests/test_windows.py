@@ -19,7 +19,7 @@ function problems(win)
                 else
                     things[#things + 1] = { l, r, b, t, k.kind .. " " .. text:sub(1, 40) }
                     if l < L - 1 or r > R + 1 or not scrolled and (b < B - 1 or t > T + 1) then out[#out + 1] = ("outside: %s (%d %d %d %d in %d %d %d %d)"):format(text:sub(1, 40), l, r, b, t, L, R, B, T) end
-                    if k.kind == "Button" and #plain_(k.text) > 0 then local s = k:GetEffectiveScale(); if width_(text, k:fontsize()) * s > r - l then out[#out + 1] = "too narrow for its words: " .. text end end
+                    if k.kind == "Button" and #plain_(k.text) > 0 then local s, widest = k:GetEffectiveScale(), 0; for line in (text .. "\n"):gmatch("(.-)\n") do widest = math.max(widest, width_(line, k:fontsize())) end; if widest * s > r - l then out[#out + 1] = "too narrow for its words: " .. text end end
                 end
             end
             walk(k, scrolled or o.kind == "ScrollFrame")

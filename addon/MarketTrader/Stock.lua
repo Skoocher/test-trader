@@ -228,7 +228,7 @@ function ns.CancelAdvice(r)
     local sold = math.max(0, math.min(r.qty, sales - ahead))
     out.leave = { chance = math.min(.97, chanceOf(sales, ahead + r.qty)), sold = sold, hours = hours, gold = sold * r.price * cutP + deposit * sold / r.qty }
     -- Cancel and relist just under the others, for the length the Sell panel would choose.
-    local plan = ns.ListPlan(r.id, r.relist, r.qty, ns.PaidEach(r.id, r.qty))
+    local plan = ns.ListPlan(r.id, r.relist, r.qty, ns.PaidEach(r.id, r.qty, true))
     local nk = plan and plan.duration or 2
     local nh = ns.LIST_HOURS[nk]
     local newDep = ns.DepositEach(r.id, nk) * r.qty
@@ -236,7 +236,7 @@ function ns.CancelAdvice(r)
     local sold2 = math.min(r.qty, sales2)
     out.relist = { chance = math.min(.97, chanceOf(sales2, r.qty)), sold = sold2, hours = nh, deposit = newDep, gold = sold2 * r.relist * cutP - newDep * (1 - sold2 / r.qty) }
     out.lose = deposit
-    local paid = ns.PaidEach(r.id, r.qty)
+    local paid = ns.PaidEach(r.id, r.qty, true)
     if paid and r.relist < ns.BreakEven(paid) then out.pick, out.why = "leave", "relisting would be under what you paid"
     elseif out.relist.gold - out.leave.gold > math.max(newDep, r.qty * r.relist * .01) then out.pick, out.why = "cancel", ("about %s more expected"):format(ns.Money(math.floor(out.relist.gold - out.leave.gold)))
     else out.pick, out.why = "leave", out.leave.chance >= .5 and "it should still sell" or "relisting gains too little for the new deposit" end

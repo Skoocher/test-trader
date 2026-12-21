@@ -344,11 +344,15 @@ class Release124(unittest.TestCase):
         self.x("NS.OpenSide(); NS.Refresh(); V = MarketTraderSideFrame")
         self.assertIn("held 3d", self.e("(function() for _, r in ipairs(V.rows) do if r.row and r.row.id == 704 then return r.title.text end end end)()"))
         self.x("fire('AUCTION_HOUSE_SHOW'); for _, x in ipairs(NS.SellList()) do if x.id == 704 then NS.Prepare(x) end end; for _ = 1, #LATE do LATE[1](); table.remove(LATE, 1) end; NS.ShowSale()")
-        self.assertIn("Paid 20c each, 3 days ago.", self.e("V.info.text"))
+        self.assertIn("Target 60c by", self.e("V.info.text"))
         self.x("V.qty.text = '20'; V.price:Type('1s'); NS.ShowSum()"); self.assertIn("Profit +", self.e("V.sum.text"))      # 20 at 95c back, cost 4s
+        self.assertIn("Paid 20c each, 3 days ago.", self.e("V.sum.text"))                                      # 91: these 20 are the oldest
+        self.x("V.qty.text = '25'; NS.ShowSum()"); self.assertIn("Paid 20c each for 20 3 days ago, 60c each for 5 yesterday (28c on average).", self.e("V.sum.text"))
         self.x("V.price:Type('10c'); NS.ShowSum()"); self.assertIn("Loses", self.e("V.sum.text"))
-        self.x("NS.Refresh()"); self.assertAlmostEqual(self.e("V.rows[1].bg.color[4]"), .55)                   # the one being listed, in your class colour
-        self.x("NS.sale = nil; NS.Refresh()"); self.assertIn(self.e("V.rows[1].bg.color[4]"), (.07, .015))
+        self.assertEqual(self.e("V.rows[1].title.text"), "|cffffd100Investments to list now|r")                  # 94: pinned, overdue
+        self.assertIn("|cffffb060overdue|r", self.e("V.rows[2].deal.text"))
+        self.x("NS.Refresh()"); self.assertAlmostEqual(self.e("V.rows[2].bg.color[4]"), .55)                   # the one being listed, in your class colour
+        self.x("NS.sale = nil; NS.Refresh()"); self.assertIn(self.e("V.rows[2].bg.color[4]"), (.07, .015))
 
 if __name__ == "__main__":
     unittest.main()
@@ -493,3 +497,110 @@ class Release126(unittest.TestCase):
         self.x("NS.sale = nil; NS.PrepareNext()"); self.assertIsNone(self.e("NS.sale"))                 # nothing matches, so nothing is lined up
         self.x("V.show.scripts.OnClick(); click('Everything'); NS.sale = nil; NS.PrepareNext()"); self.assertIsNotNone(self.e("NS.sale"))
         self.x("MarketTraderDB.ui.compactSell = true; NS.ApplyUI(); NS.Refresh()"); self.assertTrue(self.e("V.filter:IsShown()")); self.assertFalse(self.e("V.show:IsShown()"))
+
+
+class Release127(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    def blines(self): return self.e("(function() local n = 0; for _, l in ipairs(MarketTraderDB.log) do if l:sub(1, 2) == 'B|' then n = n + 1 end end return n end)()")
+
+    # 95: the game keeps "days left" the same while you stay at the mailbox; a letter read again later is the same letter.
+    def test_letter_read_again_is_not_a_new_purchase(self):
+        self.x("MarketTraderDB.log = {}; table.insert(INBOX.Bankalt, { from = 'AH', subject = 'Auction won', bid = 2000, items = { { 704, 20 }, { 704, 20 } } }); fire('MAIL_SHOW'); fire('MAIL_INBOX_UPDATE')")
+        self.assertEqual(self.blines(), 1)
+        self.x("T = T + 200; TakeInboxItem(1, 1); T = T + 200; fire('MAIL_INBOX_UPDATE')")       # 6 minutes later, the same 29 days left
+        self.assertEqual(self.blines(), 1)
+        self.x("fire('MAIL_CLOSED'); T = T + 3600; INBOX.Bankalt[1].days = 29 - 4000 / 86400; fire('MAIL_SHOW'); fire('MAIL_INBOX_UPDATE')")  # back later: sent again, fewer days left
+        self.assertEqual(self.blines(), 1)
+
+    # 95: the repair, on the lines from your saved file.
+    def test_repair_of_letters_read_twice(self):
+        self.x("""MarketTraderDB.repaired127 = nil; MarketTraderDB.log = {
+            "B|1797847408|Zug|247754|Minor Arcane Elixir|320|23402|timed7|195|1798452196", "B|1797847408|Zug|247754|Minor Arcane Elixir|320|23402|timed7|195|1798452196|#2",
+            "B|1797847408|Zug|247754|Minor Arcane Elixir|14|1024|timed7|195|1798452196", "B|1797847479|Zug|247754|Minor Arcane Elixir|20|23402|timed7|195|1798452196",
+            "B|1797847479|Zug|247754|Minor Arcane Elixir|14|1024|timed7|195|1798452196", "P|1797847516|Zug|247754|Minor Arcane Elixir|304|195|912",
+            "B|1797850000|Zug|247754|Minor Arcane Elixir|14|1024|timed7|195|1798452196" }""")
+        self.assertEqual(self.e("NS.RepairLetters()"), 2); self.assertEqual(self.blines(), 4)           # the next day's buy is kept: over 15 minutes later
+        self.assertEqual(self.e("NS.RepairLetters()"), 0)                                                   # once only
+        self.assertEqual(self.e("NS.PaidFor(247754, 654, true).each"), (2 * 23402 + 1024) / 654)
+        self.x("T = 1797900000; NS.Log('S', 704, 'Eel', 1, 50)"); self.assertIn("Put back", self.e("NS.UndoRepair()")); self.assertEqual(self.blines(), 6); self.assertEqual(len(self.e("MarketTraderDB.log")), 8)
+
+    # 91: one paid price, oldest first, for exactly the goods being listed; sales and listings use up the oldest.
+    def test_paid_price_oldest_first(self):
+        self.x("""MarketTraderDB.log = { 'B|' .. (T - 2 * 86400) .. '|Bankalt|704|Eel|100|7300|timed7|0|0', 'B|' .. (T - 86400) .. '|Bankalt|704|Eel|49|5390|timed7|0|0' }
+            give('Bankalt', 0, 704, 149); NS.Hold()""")
+        self.assertAlmostEqual(self.e("NS.PaidFor(704, 120).each"), (7300 + 20 * 110) / 120)
+        self.assertEqual(self.e("NS.PaidText(NS.PaidFor(704, 120))"), "Paid 73c each for 100 2 days ago, 1s 10c each for 20 yesterday (79c on average).")
+        self.x("MarketTraderDB.owned.Bankalt = { '704:100:150', 0, T }")                                    # 100 listed: those were the oldest
+        self.assertEqual(self.e("NS.PaidText(NS.PaidFor(704, 49))"), "Paid 1s 10c each, yesterday.")
+        self.assertEqual(self.e("NS.PaidEach(704, 100, true)"), 73)                                         # what's in the auction
+        self.x("MarketTraderDB.owned.Bankalt = { '', 0, T }; NS.Log('S', 704, 'Eel', 100, 15000)")         # sold 100: the 73c ones
+        self.assertEqual(self.e("NS.PaidEach(704, 10)"), 110)
+        self.x("NS.MadeLot(704, 5, 20, 1); NS.Log('S', 704, 'Eel', 49, 9000)")                              # crafted after: a lot at its cost
+        self.assertEqual(self.e("NS.PaidEach(704, 5)"), 20)
+
+    # 93: correct a purchase from the Investments page, with a confirm; Undo puts back what was recorded.
+    def test_edit_a_purchase(self):
+        self.x("""MarketTraderDB.log = { 'B|' .. (T - 3600) .. '|Bankalt|704|Eel|20|23402|timed7|300|' .. (T + 86400) }
+            give('Bankalt', 0, 704, 20); NS.Hold(); NS.Open('main'); NS.OpenTab('Investments'); V = MarketTraderFrame.Investments; R = V.table.rows[1]""")
+        self.assertEqual(self.e("R.buttons[2].text"), "Edit"); self.x("R.buttons[2].scripts.OnClick()")
+        self.assertTrue(self.e("V.editN:IsShown()")); self.assertEqual(self.e("V.editN.text"), "20"); self.assertEqual(self.e("V.editPrice:GetText()"), "11s 70c")
+        self.x("V.editPrice:SetText(73); V.editSave.scripts.OnClick()"); self.assertEqual(self.e("V.editSave.text"), "Sure?")
+        self.assertIn("Click Sure? to count Eel as 20 at 73c each", self.e("V.note.text")); self.assertEqual(self.e("NS.PaidEach(704, 20)"), 23402 / 20)
+        self.x("V.editSave.scripts.OnClick()"); self.assertFalse(self.e("V.editN:IsShown()")); self.assertIn("Saved: 20 at 73c each.", self.e("V.note.text"))
+        self.assertEqual(self.e("NS.PaidEach(704, 20)"), 73); self.assertEqual(self.e("NS.Investments().rows[1].each"), 73)
+        self.assertEqual(self.e("R.cells and true or true"), True); self.assertIn("23402", self.e("MarketTraderDB.log[1]"))   # the record is kept as it was
+        self.x("R.buttons[2].scripts.OnClick()"); self.assertTrue(self.e("V.editUndo:IsShown()")); self.x("V.editUndo.scripts.OnClick()")
+        self.assertEqual(self.e("NS.PaidEach(704, 20)"), 23402 / 20)
+
+    # 94: investments that are ready go first and are ticked; ones elsewhere are greyed. List on Investments prepares one.
+    def test_ready_investments_first(self):
+        self.x("""MarketTraderDB.log = { 'B|' .. (T - 5 * 86400) .. '|Bankalt|704|Eel|10|200|timed3|60|' .. (T - 2 * 86400), 'B|' .. (T - 86400) .. '|Bankalt|701|Herb|10|500|timed3|9999|' .. (T + 86400) }
+            give('Bankalt', 0, 704, 10); give('Bankalt', 6, 701, 10); NS.Hold(); fire('AUCTION_HOUSE_SHOW'); NS.OpenSide(); V = MarketTraderSideFrame""")
+        self.assertEqual(self.e("V.rows[1].title.text"), "|cffffd100Investments to list now|r")
+        self.assertIn("2 days overdue", self.e("V.rows[2].deal.text")); self.assertTrue(self.e("V.rows[2].row.ticked"))
+        self.x("NS.SellsBestNow = function(id) return id == 701 end; NS.Refresh()")                          # its best hours: but it's in the bank
+        self.assertIn("sells best now, in your bank", self.e("V.rows[3].deal.text")); self.assertFalse(self.e("V.rows[3].row.ticked"))
+        self.assertTrue(self.e("V.rows[3].row.away"))
+        self.x("NS.sale = nil; NS.Open('main'); NS.OpenTab('Investments'); for _, r in ipairs(MarketTraderFrame.Investments.table.rows) do if r.x and r.x.id == 704 then r.buttons[1].scripts.OnClick() end end")
+        self.assertEqual(self.e("NS.sale and NS.sale.id"), 704)
+
+    # 89: the post status line stays in the compact panel.
+    def test_status_line_in_compact_panel(self):
+        self.x("MarketTraderDB.ui.compactSell = true; NS.OpenSide(); NS.ApplyUI(); NS.PostStatus('Listed 1 Eel at 50c.', 'good'); V = MarketTraderSideFrame")
+        self.assertTrue(self.e("V.status:IsShown()")); self.assertIn("Listed 1 Eel at 50c.", self.e("V.status.text"))
+
+    # 92: the report on one item, from the Sell panel or /mkt report.
+    def test_report(self):
+        self.x("""MarketTraderDB.log = { 'B|' .. (T - 3600) .. '|Bankalt|704|Eel|20|400|timed7|90|' .. (T + 86400), 'S|' .. (T - 60) .. '|Bankalt|704|Eel|5|250|0|12' }
+            MarketTraderDB.seen = { { 'B|704|400', T + 86400 * 29 } }; give('Bankalt', 0, 704, 15); NS.Hold(); NS.Trace('test', 'a step')""")
+        text = self.e("(NS.Report(704))")
+        for want in ("report on Eel (704)", "Bankalt Bought 20 for 4s (20c each) [timed7] from the letter B|704|400", "Bankalt Sold 5 for 2s 50c (50c each)",
+                     "Letters still remembered:", "Still held, oldest first", "  15 at 20c each", "Break-even: (paid 20c", "Last 20 trace lines:", "test a step"):
+            self.assertIn(want, text)
+        self.x("SlashCmdList.MARKETTRADER('report eel')"); self.assertIn("Report on Eel.", self.e("MarketTraderFrame.Export.help.text"))
+        self.assertIn("report on Eel (704)", self.e("MarketTraderFrame.Export.box.text"))
+        self.x("click('Export')"); self.assertNotIn("Report on", self.e("MarketTraderFrame.Export.help.text"))    # the usual export again
+        self.x("fire('AUCTION_HOUSE_SHOW'); NS.OpenSide(); for _, x in ipairs(NS.SellList()) do if x.id == 704 then NS.Prepare(x) end end; MarketTraderSideFrame.report.scripts.OnClick()")
+        self.assertIn("In the Sell panel:", self.e("MarketTraderFrame.Export.box.text"))
+
+    # 90: when to buy and when to sell, in the Trades table.
+    def test_buy_and_sell_timing(self):
+        self.x("""local c = {}; for h = 0, 23 do c[h + 1] = (h == 3 or h == 4) and 900 or (h >= 20 and h <= 22) and 1100 or 1000 end
+            MarketTrader_Data.items[701][8] = c; MarketTrader_Data.cycle = { [701] = { 3, 20, 80, 20, 30 } }
+            MarketTrader_Data.cheap = { [701] = { 1, 4, 3, { 1000, 880, 1000, 1000, 1000, 1100, 1000 }, nil, nil, nil, nil, 5, 3 } }
+            X = { id = 701, days = 3, spend = 10000, expDay = 0 }; function W(side) local t = NS.TradeTiming(X)[side]; return t.text .. '|' .. (t.tone or '') .. '|' .. table.concat(t.lines, ' ') end""")
+        self.assertEqual(self.e("date('%A %H', T)"), "Wednesday 00")
+        buy = self.e("W('buy')"); self.assertTrue(buy.startswith("Tue 03–05||"), buy); self.assertIn("Cheapest on Tuesdays: 13% cheaper than the rest of the week, in 3 of the last 4 weeks.", buy)
+        sell = self.e("W('sell')"); self.assertTrue(sell.startswith("Sat 20–23||"), sell); self.assertIn("Dearest on Saturdays: 12% dearer", sell)       # Saturday is within the 3 days
+        self.x("X.days = 1"); self.assertIn("the next one is after the 1-day hold", self.e("W('sell')")); self.assertTrue(self.e("W('sell')").startswith("20–23 tonight||"))
+        self.x("X.days = 3; MarketTrader_Data.cheap[701][4][6] = 1060"); sell = self.e("W('sell')")
+        self.assertTrue(sell.startswith("within 3 days, best 20–23||"), sell); self.assertIn("Saturdays are 8% dearer, less than the best hours give.", sell)
+        self.x("MarketTrader_Data.cheap[701][2] = 3"); buy = self.e("W('buy')")                              # only 3 weeks of history: the hours
+        self.assertTrue(buy.startswith("03–05 today||"), buy); self.assertIn("only 3 weeks of history (4 needed)", buy)
+        self.x("T = T + 3 * 3600"); self.assertTrue(self.e("W('buy')").startswith("Now|good|"))
+        self.x("T = T - 3 * 3600; for k = 1, 7 do MarketTraderDB.play = MarketTraderDB.play or {}; MarketTraderDB.play.week = MarketTraderDB.play.week or {}; MarketTraderDB.play.week[k] = '18-23' end")
+        buy = self.e("W('buy')"); self.assertTrue(buy.startswith("18:00 tonight|warn|"), buy); self.assertIn("nearest time you're on that still pays", buy)
+        self.x("MarketTraderDB.play = nil; X.expDay = 5000; MarketTrader_Data.cheap[701][2] = 4"); self.assertIn("costs more than it saves", self.e("W('buy')"))   # 6 days' profit beats 12% of 1g
+        self.x("NS.SetT('weekGap', 15); X.expDay = 0"); self.assertIn("No weekday clearly cheaper", self.e("W('buy')"))
+        self.x("NS.Open('main'); NS.OpenTab('Trades')"); self.assertIn("Timing", self.e("(function() local t = {}; for _, r in ipairs(NS.THRESH) do t[#t + 1] = r[2] end return table.concat(t, ',') end)()"))

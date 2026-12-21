@@ -21,18 +21,10 @@ function ns.ParseMoney(s)
 end
 
 -- What your current stock cost you: the newest purchases that add up to what you hold.
-function ns.PaidEach(id, holding)
-    local left, cost, got = holding, 0, 0
-    for k = #ns.DB.log, 1, -1 do
-        if left <= 0 then break end
-        local kind, item, qty, paid = ns.DB.log[k]:match("^([BV])|%d+|[^|]*|(%d+)|[^|]*|(%d+)|(%d+)")
-        if kind and tonumber(item) == id then
-            qty, paid = tonumber(qty), tonumber(paid)
-            local take = math.min(left, qty)
-            cost = cost + paid / qty * take; got = got + take; left = left - take
-        end
-    end
-    if got > 0 then return cost / got end
+-- What these goods cost you: the oldest purchases you still hold first (see ns.PaidFor). nil if there's no record.
+function ns.PaidEach(id, holding, auction)
+    local p = ns.PaidFor and ns.PaidFor(id, holding, auction)
+    return p and p.covered > 0 and p.each or nil
 end
 
 -- Over-listing: how many of this item all your characters have listed, against how many usually sell in the listing time.
@@ -216,7 +208,7 @@ function ns.SellList(all)
         local d = ns.Item(id)
         local listed, mine = ns.Listed(id)
         local plan = d and d.signal ~= "Vendor" and ns.PlanPrice(id)
-        local paid, price = ns.PaidEach(id, qty) or ns.MadeCost(id), plan and plan.price or d and d.min or 0
+        local paid, price = ns.PaidEach(id, math.min(qty, ns.DB.batch[id] or DEFAULT_BATCH)) or ns.MadeCost(id), plan and plan.price or d and d.min or 0
         if not ((d and d.signal ~= "Vendor" and price > 0) or paid) then return end
         -- How many: the cautious batch (or one you chose before), less what is already up.
         local lp, lwhy = ns.ListPlan(id, price, qty, paid)
@@ -267,10 +259,17 @@ function ns.SellList(all)
         if stored > 0 and not have[id] then row(id, stored, true) end
     end
     if all then for _, r in ipairs(ns.AwayList()) do if not ns.sessionSkip[r.id] then out[#out + 1] = r end end end
-    -- This character's goods first (by state, then profit), then this character's mailbox, then the other characters' goods, most profitable first.
-    local function group(r) return not r.who and 1 or r.who == ns.char and 2 or 3 end
+    ns.PinInvestments(out, held, all)
+    -- 94: investments to list now at the top; then this character's goods (by state, then profit), this character's
+    -- mailbox, and the other characters' goods, most profitable first.
+    local function group(r) return r.pin and 0 or not r.who and 1 or r.who == ns.char and 2 or 3 end
     table.sort(out, function(a, b)
         if group(a) ~= group(b) then return group(a) < group(b) end
+        if a.pin and b.pin then
+            if a.pin ~= b.pin then return a.pin < b.pin end
+            local ga, gb = (a.away and 1 or 0), (b.away and 1 or 0)
+            if ga ~= gb then return ga < gb end
+        end
         if a.state ~= b.state then return a.state < b.state end
         local x, y = a.each * a.qty, b.each * b.qty
         if x ~= y then return x > y end
@@ -278,6 +277,78 @@ function ns.SellList(all)
         return (a.who or "") < (b.who or "")
     end)
     return out
+end
+
+-- 94. Investments to list now: at their target, past their sell-by, or in their best selling hours. Pinned to the top of
+-- Up next and ticked when they're in your bags; elsewhere (bank, mailbox, another character) greyed and never lined up.
+local PIN = { "overdue", "at target", "sells best now" }
+local function readiness(x, id)
+    if not x then return end
+    if x.late then
+        local d = math.floor((ns.now() - num(x.by)) / 86400)
+        return 1, d >= 1 and ("%d day%s overdue"):format(d, d == 1 and "" or "s") or "overdue"
+    end
+    if x.status == "Due" then return 2, "at target" end
+    if ns.SellsBestNow and ns.SellsBestNow(id) then return 3, "sells best now" end
+end
+ns.PIN = PIN
+function ns.PinInvestments(out, held, all)
+    local mine = {}
+    for _, r in ipairs(out) do
+        local order, tag = readiness(r.invest or held[r.id], r.id)
+        if order and r.state ~= VENDOR and r.state ~= LISTED and not r.skipped then
+            r.pin, r.tag, r.invest = order, tag, r.invest or held[r.id]
+            if r.who or r.bank then
+                r.away, r.ticked = true, nil
+                r.tag = tag .. ", " .. (r.bank and "in your bank" or r.who == ns.char and "in your mailbox" or "on " .. r.who)
+            elseif r.qty > 0 and r.price > 0 and not (r.paid and r.price < ns.BreakEven(r.paid)) then
+                if r.state ~= NOW then r.why = ("Investment %s: list it now. "):format(tag) .. (r.why or "") end
+                r.state, r.ticked = NOW, true
+            else
+                r.tag = tag .. (r.qty == 0 and ", all listed" or ", below what you paid")
+            end
+            if not r.who and not r.bank then mine[r.id] = true end
+        end
+    end
+    -- Ready investments that aren't in your bags and didn't make the list: show where they are.
+    if not all then return end
+    for id, x in pairs(held) do
+        local order, tag = readiness(x, id)
+        local there = false
+        for _, r in ipairs(out) do if r.id == id and r.pin then there = true end end
+        if order and not there and not mine[id] and not ns.sessionSkip[id] then
+            local s = ns.AllStock()[id]
+            for who, w in pairs(s and s.who or {}) do
+                if who ~= "Shared bank" then
+                    for k = who == ns.char and 2 or 1, 3 do
+                        if num(w[k]) > 0 then
+                            local d = ns.Item(id)
+                            local where = who == ns.char and (k == 2 and "in your bank" or "in your mailbox") or "on " .. who
+                            out[#out + 1] = { id = id, name = d and d.name or ns.GoodName(id), have = w[k], listed = 0, paid = x.each, price = d and d.min or 0, qty = 0,
+                                state = AWAY, who = (who ~= ns.char or k == 3) and who or nil, bank = who == ns.char and k == 2 or nil, where = ({ "bags", "bank", "mailbox" })[k], invest = x,
+                                pin = order, tag = tag .. ", " .. where, away = true, each = 0,
+                                why = ("Investment %s, %s. %s"):format(tag, where, who == ns.char and (k == 2 and "Take it out of the bank to list it." or "Take it from the mailbox to list it.") or ("Log on to %s to list it, or send it here."):format(who)) }
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- An Investments line that's ready to list: at its target, overdue, or in its best selling hours now.
+function ns.InvestReady(x) return x.status == "Due" or x.status == "Overdue" or (ns.SellsBestNow and ns.SellsBestNow(x.id)) or false end
+-- The Investments page's List button: open the Sell panel with it prepared (or say where it is).
+function ns.ListInvestment(id)
+    ns.OpenSide()
+    for _, r in ipairs(ns.SellList(true)) do
+        if r.id == id and not r.who and not r.bank and r.have > 0 then
+            if not ns.atAuctionHouse then return ("Open the auction house: %s is ready to list from the Sell panel."):format(r.name) end
+            ns.Prepare(r); return nil
+        end
+    end
+    for _, r in ipairs(ns.SellList(true)) do if r.id == id then return ("%s isn't in your bags: %s."):format(r.name, r.tag or r.why or "elsewhere") end end
+    return ("%s isn't in your bags."):format(ns.GoodName(id))
 end
 
 -- Goods that are good to sell now but sit somewhere you can't post from: this character's mailbox, and every other
@@ -338,9 +409,16 @@ end
 -- One prepared listing at a time: ns.sale = { id, name, qty, price, duration, stage, note }
 
 local function tell(note, stage)
-    if ns.sale then ns.sale.note = note; ns.sale.stage = stage or ns.sale.stage end
+    if ns.sale then if note then ns.sale.note = note end; ns.sale.stage = stage or ns.sale.stage end
     if ns.ShowSale then ns.ShowSale() end
 end
+-- What happened to the last post, under the Post button: good (listed), warn (not listed, or why not) or busy (waiting).
+-- The item advice stays at the top; this line is only about posting.
+local function status(text, tone, stage)
+    ns.postStatus = text and { text = text, tone = tone or "warn", at = ns.now() } or nil
+    tell(nil, stage)
+end
+ns.PostStatus = status
 
 -- Works out the price again from the last live answer. Also runs when you tick or untick "Post below the cheapest".
 function ns.Reprice()
@@ -348,6 +426,11 @@ function ns.Reprice()
     if not s or not s.levels or (s.stage ~= "ready" and s.stage ~= "confirm") then return end
     local d, plan = ns.Item(s.id), ns.PlanPrice(s.id, s.levels)
     local deposit = num(C_AuctionHouse.CalculateCommodityDeposit(s.id, s.duration, 1))
+    local function paidNow()                                            -- 91: the cost of exactly these, oldest first
+        local pf = ns.PaidFor(s.id, s.qty)
+        if pf and pf.covered > 0 then s.paid = pf.each end
+    end
+    paidNow()
     local floor = s.paid and ns.BreakEven(s.paid, deposit)
     local vendor = num((select(11, C_Item.GetItemInfo(s.id))))
     local note, state, why
@@ -375,6 +458,12 @@ function ns.Reprice()
         s.duration, period = ns.Period(d, s.qty)
         period = (lwhy and lwhy .. " " or "") .. period
     end
+    local was = s.paid
+    paidNow()
+    if s.paid and s.paid ~= was then                                      -- a different amount: a different set of goods
+        floor = ns.BreakEven(s.paid, deposit)
+        if s.price < floor then note = ("The price is %s, below your break-even of %s for these %d. Set to break-even; it may be better to wait."):format(ns.Money(s.price), ns.Money(floor), s.qty); s.price = floor end
+    end
     local vc = ns.VendorCheck(s.id, s.have, s.price, lp)
     if vc.vendor then note = vc.why .. " " .. note elseif vc.safer then note = note .. " " .. vc.why end
     if plan and not plan.wait and (state == WAIT or state == HOLD) then note = note .. " " .. ns.STATE[state] .. ": " .. why end
@@ -390,7 +479,7 @@ function ns.Reprice()
     s.choices = ns.Choices(s)
     s.pick = "usual"
     s.fresh, s.wake = true, true
-    tell((s.done and s.done .. " Next: " or "") .. note, "ready")
+    tell(note, "ready")
 end
 
 -- Goods still in the bank: choose them, so they come out when you open it.
@@ -412,6 +501,7 @@ function ns.Prepare(row)
         paid = row.paid, price = row.price, guess = row.price, listed = row.listed, duration = 2, stage = "checking", target = row.target, hours = row.hours, craft = row.craft, invest = row.invest }
     ns.sale.asked = ns.sale.qty
     ns.Trace("prepare", row.name .. " x" .. ns.sale.qty)
+    if ns.postStatus and ns.postStatus.tone ~= "good" then ns.postStatus = nil end        -- a problem with the last item isn't one with this
     tell("Checking live prices for " .. row.name .. "...")
     local this = ns.sale
     local function ready(levels)
@@ -534,41 +624,41 @@ function ns.Post(qtyText, priceText)
     local s = ns.sale
     if not s or (s.stage ~= "ready" and s.stage ~= "confirm") then return end
     local qty, price = tonumber(qtyText), ns.ParseMoney(priceText)
-    if not price then return tell("Type a price like 73s or 1g 20s.") end
-    if not qty or qty < 1 or qty ~= math.floor(qty) then return tell("Type a whole number to list.") end
+    if not price then return status("Type a price in the gold, silver and copper boxes.") end
+    if not qty or qty < 1 or qty ~= math.floor(qty) then return status("Type a whole number to list.") end
     local loc = ns.Location(s.id)
-    if not loc then return tell("That item is no longer in your bags.", "idle") end
+    if not loc then return status("That item is no longer in your bags.", "warn", "idle") end
     local most = num(C_AuctionHouse.GetAvailablePostCount(loc))
-    if qty > most then return tell(("You can list at most %d."):format(most)) end
+    if qty > most then return status(("You can list at most %d."):format(most)) end
     local inBags = bagCount(s.id)
     if ns.pendingPost[s.id] and inBags >= ns.pendingPost[s.id].bags then inBags = inBags - ns.pendingPost[s.id].qty end
     if inBags < qty then
         ns.Trace("post", ("only %d in bags"):format(math.max(0, inBags)))
-        if inBags <= 0 then ns.sale = nil; ns.RefreshSoon(); return tell("That item is no longer in your bags.", "idle") end
-        return tell(("Only %d %s left in your bags: change the amount, then click Post."):format(inBags, s.name))
+        if inBags <= 0 then ns.sale = nil; status("That item is no longer in your bags."); ns.RefreshSoon(); return end
+        return status(("Only %d %s left in your bags: change the amount, then click Post."):format(inBags, s.name))
     end
     if s.stage == "confirm" and (qty ~= s.qty or price ~= s.price) then s.stage = "ready" end
     s.qty, s.price, s.bagsAtPost = qty, price, inBags
     if C_AuctionHouse.IsThrottledMessageSystemReady and C_AuctionHouse.IsThrottledMessageSystemReady() == false then
-        return tell("The auction house is still busy with the last request. Click Post again in a moment.")
+        return status("The auction house is still busy with the last request. Click Post again in a moment.")
     end
     ns.Trace("post", ("%s x%d at %s, %dh"):format(s.name, qty, ns.Money(price), ns.LIST_HOURS[s.duration]))
     local function watch()                                            -- no answer in 10 seconds: back to ready, nothing assumed
         C_Timer.After(10, function()
-            if ns.sale == s and s.stage == "posting" then ns.Trace("post", "no answer"); tell("Not listed: the auction house didn't answer. Check your auctions, then click Post to try again.", "ready") end
+            if ns.sale == s and s.stage == "posting" then ns.Trace("post", "no answer"); status("Not listed: the auction house didn't answer. Check your auctions, then click Post to try again.", "warn", "ready") end
         end)
     end
     if s.stage == "confirm" then
         C_AuctionHouse.ConfirmPostCommodity(loc, s.duration, qty, price)
         watch()
-        return tell("Listing " .. s.name .. "...", "posting")
+        return status("Listing " .. s.name .. "...", "busy", "posting")
     end
     if C_AuctionHouse.PostCommodity(loc, s.duration, qty, price) then
         s.wake = true
-        return tell("The game wants you to confirm this price. Check it, then click again.", "confirm")
+        return status("The game wants you to confirm this price. Check it, then click again.", "warn", "confirm")
     end
     watch()
-    tell("Listing " .. s.name .. "...", "posting")
+    status("Listing " .. s.name .. "...", "busy", "posting")
 end
 
 -- Called when the game confirms a listing. Lines up the next item, but never posts it.
@@ -584,9 +674,10 @@ function ns.Posted(id)
     ns.pendingPost[id] = { qty = s.qty, bags = num(s.bagsAtPost) > 0 and s.bagsAtPost or bagCount(id), at = ns.now() }
     if ns.DB.cancelled then ns.DB.cancelled[id] = nil end
     local done = ("Listed %d %s at %s."):format(s.qty, s.name, ns.Money(s.price))
-    tell(done .. " Click another item to go on.", "idle")
+    s.note = "Click another item to go on."
+    status(done, "good", "idle")
     if ns.Refresh then ns.Refresh() end
-    ns.PrepareNext(done)
+    ns.PrepareNext()
 end
 
 -- When your bags change: an item prepared but no longer there is dropped, and a smaller pile shrinks the amount.
@@ -652,7 +743,7 @@ end
 
 function ns.PostFailed(message)
     if ns.sale and ns.sale.stage == "posting" then
-        tell(("Not listed%s. Nothing was posted: fix that, then click Post to try again."):format(message and ": " .. tostring(message):gsub("%.$", "") or ""), "ready")
+        status(("Not listed%s. Nothing was posted: fix that, then click Post to try again."):format(message and ": " .. tostring(message):gsub("%.$", "") or ""), "warn", "ready")
     end
 end
 

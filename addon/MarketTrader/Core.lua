@@ -106,10 +106,11 @@ local function attachments(index)
     return id, qty
 end
 
--- Mail has no ID, so a letter is recognised by its contents and its expiry time.
+-- Mail has no ID, so a letter is recognised by its contents and its expiry time. The game sends "days left" when the
+-- mailbox opens and doesn't change it while you stay, so the expiry is worked out from when it was sent (95), not now.
 local function isNew(sig, expires, used)
     for k, s in ipairs(DB.seen) do
-        if not used[k] and s[1] == sig and math.abs(s[2] - expires) <= 65 then used[k] = true; return false end
+        if not used[k] and s[1] == sig and math.abs(s[2] - expires) <= 120 then used[k] = true; return false end
     end
     DB.seen[#DB.seen + 1] = { sig, expires }
     used[#DB.seen] = true
@@ -130,13 +131,35 @@ local function unlist(id, qty, gross)
     own[1] = table.concat(out, ",")
 end
 
+-- When the game last sent the inbox: set as the mailbox opens, and again if a letter's days left has changed since.
+local inbox = { at = 0, days = {} }
+function ns.InboxFetched() inbox.at, inbox.days = now(), {} end
+function ns.InboxAt() return inbox.at end
 function ns.ScanMail()
     local t, used = now(), {}
     for k = #DB.seen, 1, -1 do if DB.seen[k][2] < t - 86400 then table.remove(DB.seen, k) end end
-    for i = 1, num((GetInboxNumItems())) do
+    local count = num((GetInboxNumItems()))
+    local fresh, seenNow = inbox.at <= 0 or not ns.atMail or t - inbox.at > 6 * 3600, {}
+    for i = 1, count do
+        local _, _, sender, subject, money, _, days = GetInboxHeaderInfo(i)
+        local key = tostring(plain(sender)) .. "|" .. tostring(plain(subject)) .. "|" .. num(money)
+        local d = tostring(num(days))
+        seenNow[key] = seenNow[key] or {}; seenNow[key][d] = true
+    end
+    for key, set in pairs(seenNow) do                                    -- sent again: none of a letter's days left still match
+        local old = inbox.days[key]
+        if old then
+            local same = false
+            for d in pairs(set) do if old[d] then same = true end end
+            if not same then fresh = true end
+        end
+    end
+    if fresh then inbox.at = t; inbox.days = {} end
+    for key, set in pairs(seenNow) do inbox.days[key] = inbox.days[key] or {}; for d in pairs(set) do inbox.days[key][d] = true end end
+    for i = 1, count do
         local _, _, _, subject, money, _, days, items = GetInboxHeaderInfo(i)
         subject, money, items = plain(subject), num(money), num(items)
-        local expires = t + math.floor(num(days) * 86400)
+        local expires = inbox.at + math.floor(num(days) * 86400)
         local kind, name, _, bid, buyout, deposit, cut, _, _, _, count = GetInboxInvoiceInfo(i)
         kind, name = plain(kind), plain(name)
         if kind == "seller" and money > 0 then
@@ -503,6 +526,8 @@ function on.PLAYER_LOGIN()
     pcall(ns.Tidy)
     local ok, removed = pcall(ns.RepairPurchases)
     if ok and num(removed) > 0 then C_Timer.After(8, function() ns.Say(("removed %d purchase and return lines that were one letter read again as you emptied it. Type /mkt repair undo to put them back."):format(removed)) end) end
+    local ok2, again = pcall(ns.RepairLetters)
+    if ok2 and num(again) > 0 then C_Timer.After(9, function() ns.Say(("removed %d purchase %s recorded twice from one letter. Type /mkt repair undo to put %s back."):format(again, again == 1 and "line" or "lines", again == 1 and "it" or "them")) end) end
     char = clean(UnitName("player"))
     ns.char, ns.loginAt, ns.toldAway = char, now(), nil
     local lastOn = DB.lastOn[char]
@@ -545,7 +570,7 @@ function on.PLAYER_REGEN_ENABLED() ns.Combat(false) end
 function on.DISPLAY_SIZE_CHANGED() if DB then ns.ApplyUI() end end
 function on.UI_SCALE_CHANGED() if DB then ns.ApplyUI() end end
 function on.MAIL_SHOW()
-    ns.atMail, ns.mailRaised = true, nil; ns.Remind(); pcall(ns.AutoMail)
+    ns.atMail, ns.mailRaised = true, nil; ns.InboxFetched(); ns.Remind(); pcall(ns.AutoMail)
     if type(DB.mailSeen) ~= "table" then DB.mailSeen = {} end
     DB.mailSeen[char or "?"] = now()                                        -- for Today: what has ended since
     C_Timer.After(2, function()
@@ -657,7 +682,44 @@ function ns.RepairPurchases()
     DB.repairBackup = nil
     return removed, put
 end
+-- 95. Before 1.27 a letter read again a minute or more later, while the mailbox stayed open, could be recorded again, at the
+-- whole letter's price for what was left in it. Once: drop a purchase line that repeats an earlier one from another reading
+-- (same character, item and price paid, within 15 minutes, no more goods). Two purchases read together are kept (#2 lines).
+function ns.RepairLetters()
+    if DB.repaired127 then return 0 end
+    DB.repaired127 = true
+    local first, drop = {}, {}
+    for k, line in ipairs(DB.log) do
+        local f = { strsplit("|", line) }
+        if f[1] == "B" then
+            local key = table.concat({ f[3] or "", f[4] or "", f[7] or "" }, "|")
+            local ts, n = num(tonumber(f[2])), num(tonumber(f[6]))
+            local list = first[key] or {}; first[key] = list
+            for _, e in ipairs(list) do
+                if ts > e.ts and ts - e.ts <= 900 and n <= e.n then drop[k] = true; break end
+            end
+            list[#list + 1] = { ts = ts, n = n }
+        end
+    end
+    local keep, removed = {}, 0
+    for k, line in ipairs(DB.log) do if drop[k] then removed = removed + 1 else keep[#keep + 1] = line end end
+    if removed == 0 then return 0 end
+    local before = {}
+    for k, line in ipairs(DB.log) do before[k] = line end
+    DB.letterBefore, DB.log = before, keep
+    return removed
+end
+function ns.UndoLetterRepair()
+    local b = DB.letterBefore
+    if not b then return nil end
+    local last = 0
+    for _, line in ipairs(b) do last = math.max(last, num(tonumber(line:match("^%a|(%d+)")))) end
+    for _, line in ipairs(DB.log) do if num(tonumber(line:match("^%a|(%d+)"))) > last then b[#b + 1] = line end end
+    DB.log, DB.letterBefore = b, nil
+    return "Put back the purchase lines the 1.27 repair removed."
+end
 function ns.UndoRepair()
+    if DB.letterBefore then return ns.UndoLetterRepair() end
     local b = DB.repairBefore
     if not b then return "There's nothing to undo." end
     local last = 0

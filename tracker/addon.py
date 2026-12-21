@@ -211,8 +211,8 @@ def data_lua(s, ver=""):
               "news={" + ",".join([f"{{{e['ts']},{quote(e['text'][:160])},{quote(e['way'])},{e['n']},{e['change'] if e['change'] is not None else 'false'},{int(e['strong'])}}}"
                                   for e in (s.get("news") or []) if s["updated"] - e["ts"] < 14 * 86400 and (e["strong"] or e["way"] in ("demand", "need"))][:8]) + "},",
               "hold={" + ",".join(f"[{i['id']}]={{{','.join(map(str, i['hold']))}}}" for i in s["items"] if i.get("hold")) + "},"]             # worth waiting for: price, days, % of past times
-    flat7 = lambda t: "{" + ",".join(map(str, t)) + "}" if t else "false"          # usually cheapest: best weekday (Monday 0), weeks, weeks it held, by weekday; best hour, days, days it held, by hour
-    lines += ["cheap={" + ",".join(f"[{i}]={{{c.get('wbest', -1)},{c.get('weeks', 0)},{c.get('whits', 0)},{flat7(c.get('week'))},{c.get('hbest', -1)},{c.get('days', 0)},{c.get('hhits', 0)},{flat7(c.get('hour'))}}}" for i, c in sorted((s.get("cheap") or {}).items(), key=lambda x: int(x[0]))) + "},",
+    flat7 = lambda t: "{" + ",".join(map(str, t)) + "}" if t else "false"          # usually cheapest: best weekday (Monday 0), weeks, weeks it held, by weekday; best hour, days, days it held, by hour; dearest weekday, weeks it held
+    lines += ["cheap={" + ",".join(f"[{i}]={{{c.get('wbest', -1)},{c.get('weeks', 0)},{c.get('whits', 0)},{flat7(c.get('week'))},{c.get('hbest', -1)},{c.get('days', 0)},{c.get('hhits', 0)},{flat7(c.get('hour'))},{c.get('wdear', -1)},{c.get('dhits', 0)}}}" for i, c in sorted((s.get("cheap") or {}).items(), key=lambda x: int(x[0]))) + "},",
               "supply={" + ",".join(f"[{i}]={t}" for i, t in sorted((s.get("supply") or {}).items(), key=lambda x: int(x[0]))) + "},",
               "reset={" + ",".join(str(int(v)) for v in (s.get("reset") or [2, 4])) + "},",           # weekly reset: weekday (Monday 0), hour in UTC
               "events={" + ",".join(f"{{{int(t)},{quote(n)}}}" for t, n in (s.get("events") or [])) + "},"]                # raid openings: time, name

@@ -161,7 +161,7 @@ function ns.Crafted(spell)
     for _, j in ipairs(queue()) do
         if j.id == id and j.who == me() and j.left > 0 then
             j.left, j.made = j.left - 1, j.made + j.per
-            if j.cost then ns.DB.made[id] = { j.cost, ns.now() } end
+            if j.cost then ns.DB.made[id] = { j.cost, ns.now() }; if not j.sub and ns.MadeLot then ns.MadeLot(id, j.per, j.cost, j.at) end end
             tidy()
             if j.left == 0 and not j.sub then ns.Say(("%s finished. %s"):format(j.name, ns.Timing(id, j.cost).text)) end
             return ns.RefreshSoon()

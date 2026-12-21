@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.26.0.
+For WoW Forever, EU PvP Horde. Guide written 21 December 2026, for addon version 1.27.0.
 
 You get two things:
 
@@ -242,6 +242,12 @@ One **Trades** page holds every trade: buy now and sell within a day, 3 days or 
 
 **Each tooltip starts with the plan in one sentence**, e.g. "Buy up to 12 at 3s 10c or less now, list at 4s 05c: sells within 3 days about 86% of the time." The line under the filters names the order you picked. Goods paused for Blizzard news are counted there; hover that line for which ones and until when.
 
+**When to buy and when to sell.** Two columns, **Buy** and **Sell**, say when, in your local time: "Now" (green), "03–05 tonight", "Tue 18–20", "within 3 days, best 20–23" or "Any time". Hover the line for why. The **Kind** column uses short names (1 day, 3 days, Week).
+- **A weekday** shows only when all of these hold: it is at least 8% cheaper (for Buy) or dearer (for Sell) than the rest of the week; that held in at least 3 of the last 4 weeks (with under 4 weeks of history it doesn't count); it beats what the best hours give; you can reach it in time (Sell: within the hold time) and you're on then, if you've set playtimes; and it's worth the wait (for Buy, the saving beats what the trade makes a day while you wait).
+- **Hours** show when they're at least 5% better than the day's average and that held on most days. Otherwise it says **Any time**.
+- **Amber** means the best time is while you're away: it shows the nearest time you're on that still beats the day's average.
+- The three figures are under **Settings**, **Thresholds**, **Timing**.
+
 **Buy and List.** Each line has three buttons:
 - **Check:** is the price still there?
 - **Buy:** two clicks, as on My list. The first asks the auction house for the real total for the number in **How many**, the second (**Confirm**) buys. If the real price is over the trade's limit, nothing is bought and it says so. Daily-cycle trades warn you if it isn't their cheap hour yet. Each purchase goes under Investments with the trade's target and deadline. Gear and other goods that don't stack can't be bought from here: use the game's Browse tab.
@@ -279,6 +285,9 @@ Open **Settings**, then **Thresholds**, to set what counts as good enough. Each 
 | Gold | Most to spend on one item | 50g |
 | | Gold kept back | 2g |
 | | Share of your gold for one item | 25% |
+| Timing | Name a weekday when it's cheaper or dearer by | 8% |
+| | ...and that held in this many of the last 4 weeks | 3 |
+| | Name the hours when they're better by | 5% |
 
 The tracker sends looser suggestions too, down to a 50% chance, a 3% margin and 10s of profit. So lowering a chance or profit shows more straight away, with no wait for the next update. Sales needed and the deal discount can only be raised: the tracker has already filtered with the standard ones.
 
@@ -486,7 +495,7 @@ This tab, in game and on the dashboard, lists goods you bought to resell, or mad
 
 | Column | What it means |
 |---|---|
-| **Paid** | What each cost you, oldest purchases first |
+| **Paid** | What each cost you, oldest purchases first. A * means you corrected it. |
 | **Today** | What one would fetch at today's price, after the cut |
 | **Target** | The price the suggestion aimed for, and which tab suggested it |
 | **Sell by** | When it should have sold |
@@ -496,9 +505,13 @@ The totals show the gold invested, what it is worth today and the profit expecte
 
 - Purchases are recorded when you empty your mail with the addon on. Goods you bought for yourself aren't counted.
 - **One letter is one purchase**, however many stacks you take out of it. Before 1.23, a letter was recorded again each time you took a stack out (65, then 45, 25 and 5 left), so big purchases looked bigger and cheaper than they were. Version 1.23 corrects those records once, at login, and says in chat how many lines it removed. `/mkt repair undo` puts them back. The game's "You won an auction for ...x65 for 14g 28s 99c" line is also read, as a check on the real total.
+- **List** shows on lines that are ready (at target, overdue, or in their best selling hours now). It opens the Sell panel with that item prepared.
+- **Edit** corrects a purchase: how many you bought and the price you paid each. **Save**, then **Sure?**, saves it. What was recorded stays in your records as it was, and **Undo** (Edit again) puts it back. Break-even and profit use your figures straight away.
 - **Remove** on a line takes it off this page, after a second click on **Sure?**. **Settings** has **Clear investment history** for all of them, which also asks first. Either way they leave this page only: your gold records and weekly report still count them. Anything you buy afterwards shows up as usual.
 - Anything sold, sold to a vendor, disenchanted or no longer held on any character is taken off, oldest first.
 - Crafted goods count at what their ingredients cost.
+- **One paid price everywhere.** Each purchase is a lot, and each craft is a lot at that craft's cost. Sold, listed and used goods come off the oldest lot first, as on this page. When you list, the paid price is the cost of exactly the goods in that listing: what's already up for sale counts as the oldest, so the next listing takes the next oldest. Break-even and profit use it. When a listing takes from more than one lot, it shows each, e.g. "Paid 73c each for 100 2 days ago, 1s 10c each for 49 yesterday (85c on average)".
+- **A letter read again isn't a second purchase (1.27).** The game sends each letter's "days left" when the mailbox opens and doesn't change it while you stay, so the addon now works out a letter's expiry from when the mailbox opened. Before, taking part of a letter a minute or more later could record it again, at the whole letter's price for what was left in it, which made the break-even far too high. At the first login on 1.27 it removes such lines once (same character, item and price paid, within 15 minutes, no more goods) and says how many in chat. `/mkt repair undo` puts them back. Two identical purchases within 15 minutes, where you took the first letter before the second arrived, may be merged: correct them with **Edit**.
 - **The dashboard** reads this from your trades file and values it at the latest prices.
 
 ## Recipe watch list
@@ -608,6 +621,8 @@ It can only show a bank you have opened with the addon on.
 
 The panel opens beside the auction house by itself. You can also type `/mkt sell`. To open it by hand instead, untick **Open the Sell panel with the auction house** in Settings.
 
+**Investments to list now.** At the top of Up next, under that heading, are investments at their target, past their sell-by, or in their best selling hours now, each with a tag ("at target", "2 days overdue", "sells best now"). Overdue ones come first, then those at target, then the rest, most profit first. Those in your bags are ticked, so Post goes through them first, unless the price is below what you paid. Ones in the bank, the mailbox or on another character are grey ("in your bank", "on Wárr") and never lined up for posting. The filters below apply to them too.
+
 **Search and filters.** Above **Up next**:
 - **Find**: type part of a name and the list narrows as you type; **x** clears it.
 - **Where**: everywhere, in my bags, in my bank, in my mailbox, other characters, or one character.
@@ -620,8 +635,8 @@ Where and Show are remembered. The line under the list says how many match, e.g.
 **Before you over-list.** If the amount would make more listed across all your characters than usually sells in the listing time, it says so under what you'd get back, e.g. "That makes 400 listed across your characters (300 already), but about 120 usually sell in 24 hours."
 
 It has three parts, divided by lines:
-- **Now listing:** the item being prepared, how many are in your bags, and the advice. While it fetches the live price it says **Checking [item]...**, and the boxes stay empty, so you never see the last item's figures. For goods you bought, a line says what you paid and when, and the target and sell-by date, e.g. "Paid 21s 98c each, 3 days ago. Target 32s 97c by Wed 23, on track". It turns amber once the sell-by date has passed. Several purchases count oldest first, as on the Investments page; hover the item's line for each one.
-- **Your listing:** the choices, amount, price, listing length, what you'd get back, then **Post** and **Skip**. **Skip** leaves this item for the session, like unticking it, and lines up the next one. For goods you bought, it also shows the profit on what you paid after the cut, updating as you type, or **Loses** in amber.
+- **Now listing:** the item being prepared, how many are in your bags, and the advice for that item only. While it fetches the live price it says **Checking [item]...**, and the boxes stay empty, so you never see the last item's figures. For investments, a line gives the target and sell-by date, e.g. "Target 32s 97c by Wed 23, on track", amber once the sell-by date has passed. **Report** (top right) opens a box with everything about the item to copy: each purchase and sale, the letter each came from, how the price and break-even were worked out, and the addon's last 20 steps. Character names only. `/mkt report Minor Arcane Elixir` does the same for any item.
+- **Your listing:** the choices, amount, price, listing length, what you paid for exactly these (oldest first) and the break-even, what you'd get back, then **Post** and **Skip**. Under Post, a status line says what happened to the last post: "Listed 1 Star Ruby at 82s 47c" in green until the next post, problems in amber ("Not listed: ..."), and "Listing..." in grey while it waits. It stays in the compact panel. **Skip** leaves this item for the session, like unticking it, and lines up the next one. For goods you bought, it also shows the profit on what you paid after the cut, updating as you type, or **Loses** in amber.
 - **Up next:** the tick list below. Rows alternate light and dark, the item being prepared is in your class colour, and skipped ones are grey. Goods you bought carry a small **held 5d** tag, amber once past the sell-by date.
 
 **A reminder.** Once each visit to the auction house, chat lists any investments past their sell-by date and how long you've held them.
@@ -640,6 +655,7 @@ It has three parts, divided by lines:
 - **A refused listing says why.** If the game refuses it (for example, not enough gold for the deposit), the panel shows the game's message and stays ready for another try.
 - **No answer means back to ready.** If nothing answers within 10 seconds, it goes back to ready and says so. It also waits for the auction house to be ready before each post or search.
 - **Just listed.** The bags take a moment to update after a post, so goods you've just listed aren't offered again in the meantime. If the amount typed is more than your bags still hold, it says how many are left and posts nothing. A prepared item that leaves your bags is dropped.
+- **Send a report.** If a price or break-even looks wrong, click **Report** and paste what it shows.
 - **A record is kept.** The last 50 listing steps are saved: searches, answers, clicks and the game's error messages. `/mkt trace` shows the last ten in chat, and your saved data file has them all.
 
 1. **A tick list.** One short line per item. Everything good to list now starts ticked. Untick anything you want to keep: it stays unticked until you log out or `/reload`, and the addon won't suggest taking it from the bank or the post, or tell you to list more of it. **N skipped: bring back** ticks them all again. The top says how many are ticked and what they'd bring in after the cut. Hover over a line for the advice, how long a listing would run, and when it usually sells.
@@ -909,6 +925,8 @@ Open `config.json` on GitHub and press the pencil. Prices are in copper: 1 silve
 ## If something goes wrong
 
 **Which version am I on?** It's in the main window's title, next to "Market Trader", at the bottom of Settings, and in the coin icon's tooltip. Or type `/mkt version`.
+
+**A break-even or price looks wrong.** Click **Report** in the Sell panel (or type `/mkt report` and the item's name), press Ctrl+A then Ctrl+C in the box, and send it to Claude.
 
 **A herb or vein shows no price.** Hover over it, then type `/mkt tip`. It says what the tooltip said, whether it matched a herb or vein in the price file, and any error.
 
