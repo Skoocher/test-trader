@@ -132,11 +132,48 @@ end
 local DAYS = { [0] = "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays" }
 ns.RECIPE_LEAST = 1000                -- "sometimes": at least 10s profit a craft on a good day, or it isn't worth buying a recipe for
 local function payback(price, per) if price and price > 0 and per > 0 then return math.ceil(price / per) end end
+-- One character's view of a recipe: learn, skill (with their rank), unread, known, or nil without the profession.
+function ns.RecipeStateFor(char, prof, product, skill)
+    local rank = (ns.DB.prof[char] or {})[prof]
+    if not rank then return nil end
+    local k = knows(char, prof)
+    if not k then return "unread", char end
+    if k[product] then return "known", char end
+    if num(skill) > rank then return "skill", char, rank end
+    return "learn", char
+end
+-- Why a short list is short: { known = { who = n }, oneDay = n, small = n, noProf = n }, for recipes that do pay sometimes.
+local function why(F, book, shown)
+    local w = { known = {}, oneDay = 0, small = 0, noProf = 0 }
+    for id, b in pairs(book) do
+        if not shown[id] and (not F.prof or F.prof == b[9]) then
+            local state, who
+            if F.char then state, who = ns.RecipeStateFor(F.char, b[9], id, b[10]) else state, who = ns.RecipeState(b[9], id, b[10]) end
+            if not state or state == "none" then w.noProf = w.noProf + 1
+            elseif state == "known" then w.known[who] = (w.known[who] or 0) + 1
+            elseif num(b[5]) < 2 and num(b[8]) >= ns.RECIPE_LEAST then w.oneDay = w.oneDay + 1
+            elseif num(b[8]) < ns.RECIPE_LEAST then w.small = w.small + 1 end
+        end
+    end
+    return w
+end
+function ns.RecipeWhy(w, prof)
+    local t, what = {}, prof and prof:gsub("-", " ") .. " recipes" or "recipes"
+    for who, n in pairs(w.known) do t[#t + 1] = ("%d %s that pay are known by %s already"):format(n, what, who) end
+    if w.oneDay > 0 then t[#t + 1] = ("%d paid on only 1 day in 14"):format(w.oneDay) end
+    if w.small > 0 then t[#t + 1] = ("%d make under %s a craft"):format(w.small, ns.Money(ns.RECIPE_LEAST)) end
+    if w.noProf > 0 then t[#t + 1] = ("%d need a profession %s"):format(w.noProf, w.char and w.char .. " doesn't have" or "none of your characters has") end
+    if #t == 0 then return nil end
+    local s = table.concat(t, ". ") .. "."
+    return s:sub(1, 1):upper() .. s:sub(2)
+end
+
 function ns.RecipeRows(F)
     F = F or {}
     local out, seen, book = {}, {}, MarketTrader_Data.learnbook or {}
     local function add(id, group, per, b, prof, skill)
-        local state, who, has = ns.RecipeState(prof, id, skill)
+        local state, who, has
+        if F.char then state, who, has = ns.RecipeStateFor(F.char, prof, id, skill) else state, who, has = ns.RecipeState(prof, id, skill) end
         if state ~= "learn" and state ~= "skill" and state ~= "unread" then return end
         if F.prof and F.prof ~= prof then return end
         if F.state == "learn" and state ~= "learn" or F.state == "skill" and state ~= "skill" then return end
@@ -147,6 +184,7 @@ function ns.RecipeRows(F)
             source = ns.SourceOf(id), byVendor = payback(vendor, per), byAuction = payback(auction, per), item = b[11] }
         local r = out[#out]
         r.fastest = math.min(r.byVendor or math.huge, r.byAuction or math.huge)
+        if F.char then local s2, other = ns.RecipeState(prof, id, skill); if s2 == "known" then r.otherKnows = other end end      -- for a second crafter
         seen[id] = true
     end
     for _, c in ipairs(MarketTrader_Data.crafts or {}) do
@@ -163,7 +201,8 @@ function ns.RecipeRows(F)
         if a.group ~= b.group then return a.group == "now" end
         return a.name < b.name
     end)
-    return out
+    local w = why(F, book, seen); w.char = F.char
+    return out, w
 end
 -- How to get one recipe, in a few words: "Vendor 2g, auction house 1g 20s (cheaper)".
 function ns.RecipeWhere(r)

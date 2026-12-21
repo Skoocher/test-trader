@@ -2,7 +2,7 @@
 local _, ns = ...
 local num = ns.num
 ns.PERIOD = { Daily = 1, ["3 days"] = 3, Weekly = 7 }
-ns.SORTS = { { "Most profit a day", "perDay" }, { "Most gold an hour (crafts)", "hour" }, { "Most profit in all", "profit" }, { "Most profit each", "each" }, { "Cheapest first", "price" }, { "Sold in time most often", "hit" } }
+ns.SORTS = { { "Best expected profit a day", "expDay" }, { "Best return on gold", "ret" }, { "Most profit a day", "perDay" }, { "Most gold an hour (crafts)", "hour" }, { "Most profit in all", "profit" }, { "Most profit each", "each" }, { "Cheapest first", "price" }, { "Sold in time most often", "hit" } }
 
 local function cut() return 1 - (MarketTrader_Data.cut or 5) / 100 end
 -- Where it sells in good numbers: { from, to, sold a day, sold a day at the top price }.
@@ -50,7 +50,7 @@ local THRESH = {
     { "chance", "Trades", "Chance of selling in time, at least", 70, 50, 95, 5, "pct" },
     { "least", "Trades", "Profit per trade, at least", 3000, 1000, 1000000, 1000, "money" },
     { "deal", "Trades", "Deals: under the usual price by at least", 15, 15, 60, 1, "pct" },
-    { "busy", "Sales needed", "Goods under 20s: sold a day, at least", 100, 100, 5000, 10, "n" },
+    { "busy", "Sales needed", "Goods under 20s: sold a day, at least", 50, 50, 5000, 10, "n" },
     { "slow", "Sales needed", "Goods 20s or more: sold a day, at least", 10, 10, 1000, 1, "n" },
     { "hold", "Listing", "Hold when the price is under its usual by", 10, 3, 50, 1, "pct" },
     { "quick", "Listing", "Quick profit: margin at least", 5, 0, 50, 1, "pct" },
@@ -65,7 +65,7 @@ for _, t in ipairs(THRESH) do DEFAULT[t[1]] = t end
 local function floorOf(k)
     local r = MarketTrader_Data.rules or {}
     if k == "deal" then return num(r.deal) > 0 and r.deal or 15 end
-    if k == "busy" then return num(r.busy) > 0 and r.busy or 100 end
+    if k == "busy" then return num(r.busy) > 0 and r.busy or 50 end
     if k == "slow" then return num(r.slow) > 0 and r.slow or 10 end
     return DEFAULT[k][5]
 end
@@ -187,6 +187,22 @@ function ns.IntentFor(id)
 end
 
 -- filters: { low, high = price of one, each, total = least profit, sort }. Returns the list and how many there were before your filters.
+-- Expected profit, allowing for the chance it doesn't sell in time (a miss costs about 15% of what you spent, as the tracker
+-- reckons): in all, a day, and as a share of the gold it ties up.
+function ns.Expected(odds, profit, spend, days)
+    local p = math.max(0, math.min(1, num(odds) / 100))
+    local e = p * num(profit) - (1 - p) * .15 * num(spend)
+    return e, e / math.max(1, num(days)), num(spend) > 0 and e / spend * 100 or 0
+end
+-- The three best by expected profit a day get a star.
+ns.STAR = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:0|t"
+function ns.MarkBest(list)
+    local order = {}
+    for _, x in ipairs(list) do x.best = nil; if num(x.expDay) > 0 then order[#order + 1] = x end end
+    table.sort(order, function(a, b) return a.expDay > b.expDay end)
+    for k = 1, math.min(3, #order) do order[k].best = true end
+end
+
 function ns.Timed(days, f)
     local out, all = {}, 0
     local gold = GetMoney and num(GetMoney()) or 0
@@ -205,7 +221,7 @@ function ns.Timed(days, f)
             local strict = c[10] ~= nil                                   -- newer data carries the marked-down chance; older data was already filtered
             if each > 0 and (not strict or (c[10] >= ns.T("chance") and each * n >= ns.T("least"))) and ns.SellsEnough(id, c[5]) then
                 all = all + 1
-                local r = { id = id, name = ns.GoodName(id), days = days, limit = c[3], price = cost / n, sell = c[5], units = n, each = each, profit = each * n, hit = c[7], falling = c[8] == 1, cap = cap, key = days .. ":" .. id, allow = allow }
+                local r = { id = id, name = ns.GoodName(id), days = days, limit = c[3], price = cost / n, sell = c[5], units = n, each = each, profit = each * n, hit = c[10] or c[7], seen = c[7], falling = c[8] == 1, cap = cap, key = days .. ":" .. id, allow = allow }
                 local amount, over = ns.Amount(r.key, r)
                 if amount ~= n or ns.DB.amount[r.key] then
                     local e = ns.Expect(r, amount)

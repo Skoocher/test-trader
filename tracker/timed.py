@@ -12,6 +12,12 @@ SHARE = .25            # of everything sold at your price or above, what one sel
 NEAR = 1.05            # "about as low as now"
 CASES, DAYS = 24, 3    # past hours, and different days, needed before a guess is worth anything
 LIKELY = .70           # after marking down: two imaginary coin flips are added to what was seen, so thin evidence can't look certain
+CAL = {}               # the day's table from what the model said to what really happened (calibrate.py); empty: the model's own chance
+
+
+class Odds(float):
+    """A chance after correcting it to what really happened, which still knows the model's own (for checking later)."""
+    def __new__(cls, real, model): o = float.__new__(cls, real); o.model = model; return o
 
 
 class Past:
@@ -61,9 +67,9 @@ def band(past):
     return [ends[0], ends[1], round(rate(ends[0]), 1), round(rate(ends[1]), 1)]
 
 
-def chance(past, price, sell, days, units=None, floor=0):
+def chance(past, price, sell, days, units=None, floor=0, raw=False):
     """(odds, hits, cases, units): how often, from a price like this, enough sold at `sell` in time. None if that has hardly happened. floor: ignore
-    hours when the price was below this."""
+    hours when the price was below this. The odds are corrected to what really happened (CAL), unless raw."""
     hours, c = days * 24, past.above(sell)
     starts = [k for k in range(past.n - hours) if past.price[k] and floor <= past.price[k] <= price * NEAR]
     seen = len({(past.start // HOUR + k) // 24 for k in starts})
@@ -72,7 +78,10 @@ def chance(past, price, sell, days, units=None, floor=0):
     if units is None: units = max(1, int(median(c[k + hours + 1] - c[k + 1] for k in range(past.n - hours)) * .1))
     hits = sum(g * SHARE >= units for g in got)
     weight = seen / days                                             # overlapping weeks aren't separate evidence
-    return (hits / len(got) * weight + 1) / (weight + 2), hits, len(got), units
+    model = (hits / len(got) * weight + 1) / (weight + 2)
+    if raw or not CAL: return model, hits, len(got), units
+    from .calibrate import apply
+    return Odds(apply(CAL, days, model), model), hits, len(got), units
 
 
 def find(cat, info, books, pasts, now, cfg):
@@ -94,14 +103,19 @@ def find(cat, info, books, pasts, now, cfg):
                 sell = top - 1; after = net(sell, i, cat, cfg)
                 limit = after / (1 + cfg["min_timed_margin_percent"] / 100)
                 if levels[0][0] > limit: continue
-                found = chance(past, levels[0][0], sell, days)
+                start = levels[0][0]
+                found = chance(past, start, sell, days)
+                if not found:                                                   # this cheap has hardly happened: judge it by what's left once you've bought
+                    rest = left_after(levels, max(1, int(past.day * days * .05)))
+                    start = min(rest or sell + 1, sell + 1)
+                    found = start > levels[0][0] and chance(past, start, sell, days)
                 if not found: continue
                 lot = listing.after(past, sell, i, cat, cfg)                     # in cautious batches, how many really sell in time
                 if not lot or lot["after"] <= cat.get("sells", {}).get(i, 0): continue    # can't be listed safely, or a vendor pays more
                 units = min(found[3], max(1, int(past.day * days * .05)), max(1, int(cfg["max_timed_spend_copper"] // levels[0][0])), max(1, int(lot["per_day"] * days)))
                 units, cost = up_to(levels, limit, units)
                 if not units or cost > max(cfg["max_timed_spend_copper"], levels[0][0]): continue
-                found = chance(past, levels[0][0], sell, days, units)
+                found = chance(past, start, sell, days, units)
                 odds, each = found[0], cost / units
                 if listing.deposit(cat.get("sells", {}).get(i, 0), lot["hours"], cfg) > sell * (1 - cfg["auction_house_cut_percent"] / 100) - each: continue   # an expiry would cost more than a sale makes
                 after = lot["after"]; gain = after - each
@@ -110,9 +124,17 @@ def find(cat, info, books, pasts, now, cfg):
                 worth = odds * gain - (1 - odds) * each * .15            # a miss has cost about 15% on average
                 if worth > 0 and (not best or (std, worth * units) > best[0]):          # a standard one always beats a looser one
                     best = ((std, worth * units), dict(days=days, id=i, buy=round(limit), cost=max(1, round(each)), sell=sell, units=units, each=round(gain),
-                            profit=round(gain * units), hit=round(100 * found[1] / found[2]), odds=round(100 * odds), std=std, cases=found[2], falling=falling, allow=lot["allow"], hours=lot["hours"], batch=lot["batch"]))
+                            profit=round(gain * units), hit=round(100 * found[1] / found[2]), odds=round(100 * odds), model=round(100 * getattr(odds, "model", odds)), std=std, cases=found[2], falling=falling, allow=lot["allow"], hours=lot["hours"], batch=lot["batch"]))
             if best: out.append(best[1])
     return sorted(out, key=lambda x: (x["days"], -x["profit"]))
+
+
+def left_after(levels, n):
+    """The cheapest listing left once you've bought n, cheapest first. None if you'd buy them all."""
+    for price, qty in levels:
+        if n < qty: return price
+        n -= qty
+    return None
 
 
 def better_later(past, price):
@@ -144,7 +166,7 @@ def score(record, calls, histories, now, cat, cfg, name="timed"):
         book["done"].append({**c, "end": over or end, "sold": part >= 1, "ret": round((back / c["cost"] - 1) * 100, 1)})
     busy = {(c["days"], c["id"]) for c in still} | {(c["days"], c["id"]) for c in book["done"] if c["ts"] + c["days"] * DAY > now}
     for c in calls:
-        if (c["days"], c["id"]) not in busy: still.append({k: c[k] for k in ("days", "id", "cost", "sell", "units")} | {"ts": now})
+        if (c["days"], c["id"]) not in busy: still.append({k: c[k] for k in ("days", "id", "cost", "sell", "units", "model") if k in c} | {"ts": now})
     book["open"], book["done"] = still, [c for c in book["done"] if c["ts"] > now - KEEP][-5000:]
     out = {}
     for days in PERIODS:

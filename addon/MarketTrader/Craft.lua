@@ -36,7 +36,7 @@ function ns.CraftPasses(c)
     local each = c[3] > 0 and c[7] / c[3] or 0
     local hour = ns.PerHour(c[1], each, c[2])
     local strict = c[14] ~= nil                                   -- newer data has looser suggestions too, for your thresholds to pick from
-    local ok = (c[6] > 1 or not (t.loss or t.later)) and (not strict or (odds >= (slow and c[6] == 1 and ns.T("coolChance") or ns.T("craftChance")) and margin >= ns.T("craftMargin")
+    local ok = (c[6] > 1 or not t.loss) and (not strict or (odds >= (slow and c[6] == 1 and ns.T("coolChance") or ns.T("craftChance")) and margin >= ns.T("craftMargin")
         and c[7] >= ns.T("craftLeast") and (slow or hour >= ns.T("craftHour"))))
     return ok and true or false, t, odds, slow, sell, hour
 end
@@ -56,6 +56,7 @@ function ns.Crafts()
                 local extra = c[10] == "cooking" and ns.ChefExtra(ns.CookOf("cooking", c[1], c[11])) or 0
                 if extra > 0 then x.cost = math.floor(c[4] / (1 + extra) + .5); x.profit = c[7] + c[3] * (c[4] - x.cost); x.chef = extra end
                 x.fav, x.effect, x.needs = fav[c[1]] or false, ns.Effect(c[1]), ns.NeedsText(c[1])
+                x.exp, x.expDay, x.ret = ns.Expected(x.odds, x.profit, x.cost * x.units, x.days)
                 out[#out + 1] = x
             end
         end
@@ -65,8 +66,10 @@ function ns.Crafts()
         if a.fav ~= b.fav then return a.fav end
         if by == "hour" and a.slow ~= b.slow then return b.slow end              -- cooldown crafts can't be repeated, so they come after
         if by == "hour" and a.hour ~= b.hour then return a.hour > b.hour end
+        if by ~= "hour" and by ~= "list" and a.expDay ~= b.expDay then return a.expDay > b.expDay end     -- standard: best expected profit a day
         return a.at < b.at
     end)
+    ns.MarkBest(out)
     return out
 end
 function ns.Favourite(id) return ns.DB.fav[id] or false end

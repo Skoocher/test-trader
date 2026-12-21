@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.25.0.
+For WoW Forever, EU PvP Horde. Guide written 19 December 2026, for addon version 1.26.0.
 
 You get two things:
 
@@ -218,15 +218,29 @@ Your scan is used until you load a newer price file with **Update prices.bat**. 
 
 One **Trades** page holds every trade: buy now and sell within a day, 3 days or a week, plus every other kind (deals, vendor flips, crafts, disenchanting, day-of-week, daily cycle, rising prices and price gaps). The dashboard still splits them into Daily, 3 days and Weekly.
 
-**Filters** along the top:
-- **Kind**: every kind, one strategy, or one profession's crafts. **Buy and hold** means the day / 3 days / week trades.
-- **How long**: within a day, 3 days or a week.
-- **Chance**: 60%, 70% or 80% or better. Where there is no measured chance, low risk counts as 80% and medium as 65%.
-- **Recipes**: the ones you know, can learn, or all.
-- **Fits my playtimes**: only trades you can buy and list while you're on (see **My playtimes** below).
-- Price, profit each and profit in all: click **Prices...** to open them, over the list, and **Done** to close. The button says how many are set. **Clear** resets them all.
+**Filters** along the top. Each button says what it controls, and hovering it says more:
+- **Kind**: every kind, one kind, or one profession's crafts. Hover the button for what each kind is:
+  - **Buy and hold**: buy now, sell within the time you pick (shown on the row as Hold a day, Hold 3 days or Hold a week).
+  - **Deal**: listed well under its usual price; buy it and relist near the usual.
+  - **Vendor flip**: a vendor pays more than it's listed for.
+  - **Price gap**: a few cheap ones sit under a big gap; buy those and relist just under the next.
+  - **Daily cycle**: cheaper at certain hours; buy at the low hour, sell at the high one.
+  - **Day of week**: cheaper on certain days.
+  - **Rising**: the price is climbing; buy before it does.
+  - **Craft** and **Disenchant**: make it to sell, or make it and disenchant it.
+- **Hold for**: up to a day, 3 days or a week.
+- **Chance**: 60%, 70% or 80% or more. Where there is no measured chance, low risk counts as 80% and medium as 65%.
+- **Crafts**: recipes you know, can learn, or any. Only there when crafts are in the list.
+- **Sort**: see below.
+- **Prices...**: the least and most to pay, and the least profit each and in all, over the list. **Done** closes it, and the button says how many are set.
+- **Reset filters**: back to everything.
+- **My playtimes** and **Fits my playtimes**: only trades you can buy and list while you're on (see **My playtimes** below).
 
-It's sorted by profit a day, so a quick small trade can beat a slow big one. The sort menu has the other orders.
+**One row per item.** If an item can be traded more than one way (held a day or a week, or as a deal), the row shows its best way and the tooltip lists the others ("Also: Hold 3 days, 1g 20s expected a day, 91% chance").
+
+**The best ones.** It's sorted by **expected profit a day**: the profit if it sells, allowing for the chance it doesn't (a miss costs about 15% of what you spent), over the days you hold it. The three best have a star. **Return** is that expected profit as a share of the gold you'd spend, so a small trade that pays well isn't buried under a big one; sort by **Best return on gold** to put those first. The sort menu has the other orders too.
+
+**Each tooltip starts with the plan in one sentence**, e.g. "Buy up to 12 at 3s 10c or less now, list at 4s 05c: sells within 3 days about 86% of the time." The line under the filters names the order you picked. Goods paused for Blizzard news are counted there; hover that line for which ones and until when.
 
 **Buy and List.** Each line has three buttons:
 - **Check:** is the price still there?
@@ -257,7 +271,7 @@ Open **Settings**, then **Thresholds**, to set what counts as good enough. Each 
 | Trades | Chance of selling in time, at least | 70% |
 | | Profit per trade, at least | 30s |
 | | Deals: under the usual price by at least | 15% |
-| Sales needed | Goods under 20s: sold a day, at least | 100 |
+| Sales needed | Goods under 20s: sold a day, at least | 50 |
 | | Goods 20s or more: sold a day, at least | 10 |
 | Listing | How sure a batch should be to sell before it expires | 90% |
 | | Hold when the price is under its usual by | 10% |
@@ -405,9 +419,15 @@ For each one it shows who can learn it (or the skill needed), the profit a craft
 - **Pays back in**: for each price, how many crafts at that profit pay for the recipe, e.g. "vendor: 4 crafts, auction house: 3 crafts".
 - Drops, quests and trainers say so. Trainer fees aren't known, so trainer recipes have no payback.
 
-Sort by fastest payback, most profit a craft or name, and filter by profession and by "can learn now" or "need more skill". **Search** shows a recipe for sale in the auction house window.
+Sort by fastest payback, most profit a craft or name, and filter by profession and by "can learn now" or "need more skill". **For** picks whose recipes you see: **Everyone** (recipes none of your characters know), or one character (recipes that character doesn't know, for their professions, judged by their skill; one another character knows is marked, e.g. "Wárr knows it", in case you want a second crafter).
 
-On **Worth making** (Crafting), **How many** shows the suggested amount in grey when nobody knows the recipe yet, so there's no box to type in. The tooltip says what it's based on, e.g. "Suggests 115: what should sell within 3 days."
+When few or none show, the line at the top says why, e.g. "4 alchemy recipes that pay are known by Miké already. 27 paid on only 1 day in 14. 9 make under 10s a craft." **Search** shows a recipe for sale in the auction house window.
+
+On **Worth making** (Crafting):
+- It's sorted by **Expected a day**, with a star on the three best, as on Trades. **Chance** is the real chance it sells in time.
+- When today's price is higher than it has ever really sold for, it also judges listing at the highest price it has sold well at, e.g. "The price is high today (28% above usual). Listing at 12g 29s still pays 2g 40s each, and at that price it sells within 3 days about 86% of the time."
+- When a better price is coming, a craft to sell today is no longer hidden: **When to sell** says **Make now, hold**, and the tooltip says when.
+- **How many** shows the suggested amount in grey when nobody knows the recipe yet, so there's no box to type in. The tooltip says what it's based on, e.g. "Suggests 115: what should sell within 3 days."
 
 ## Consumable kits
 
@@ -587,6 +607,13 @@ It can only show a bank you have opened with the addon on.
 ## Listing in batches (the Sell panel)
 
 The panel opens beside the auction house by itself. You can also type `/mkt sell`. To open it by hand instead, untick **Open the Sell panel with the auction house** in Settings.
+
+**Search and filters.** Above **Up next**:
+- **Find**: type part of a name and the list narrows as you type; **x** clears it.
+- **Where**: everywhere, in my bags, in my bank, in my mailbox, other characters, or one character.
+- **Show**: everything, good to list now, investments, worth crafting instead, or skipped this session.
+
+Where and Show are remembered. The line under the list says how many match, e.g. "9 of 23 shown, in my bags". When you post, the next item lined up is one that matches, so with **In my bags** it never lines up something from the bank or another character. In the compact panel, the two menus are one **Filter** button.
 
 **Compact.** Press **Compact** above the Up next list (or tick **Compact Sell panel** in Settings) for a small panel: just the item, one price line, **Post** and **Skip**, and the list. Hover the item for the advice, what you paid, the choices and what you'd get back. **Full view** puts it back.
 
@@ -839,6 +866,12 @@ The tracker loads older price history for everything it follows, up to 28 days b
 - **AH Ledger**: its live price and last 7 days appear on each item's page as a second opinion. Its terms don't allow saving its data, so nothing is stored and it isn't used in the calculations.
 
 **Nothing from the auction house is kept longer than 30 days.** Blizzard's terms for its API require that, so there is no setting for it. Your own trades aren't affected. They are kept for as long as you like.
+
+## How sure the chances are
+
+Every chance ("sells within 3 days about 86% of the time") is checked against what really happened. Once a day the tracker goes back 8, 11 and 14 days, works out the chance it would have given then for a sample of about 300 busy goods, and sees what really sold in the days after. That gives a table from the chance it worked out to how often things really sold, separately for a day, 3 days and a week. Every chance shown is corrected by that table, and then pulled a little lower so the best-looking picks don't promise more than they keep. Every suggestion it makes is followed too, and once enough have run their course they're added in.
+
+Before this, the chances were far too low: a 45% chance to sell within a day really sold 81% of the time, and 66% within a week really sold 92% of the time. So your 70% settings were really asking for about 90%, and good crafts and trades were hidden. Now 70% means about 7 times in 10.
 
 ## How strategies are scored
 

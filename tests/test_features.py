@@ -250,12 +250,14 @@ class Playtimes(unittest.TestCase):
         self.x(self.CLOCK + "; " + self.CYCLE + """; MONEY = 10 ^ 9
             MarketTrader_Data.chances = { { 'cycle', 701, 82, 120, 20, 500, 'Usually cheapest around 03:00.', 'Medium' }, { 'deal', 701, 90, 120, 10, 200, 'w', 'Low' }, { 'trend', 701, 90, 130, 10, 300, 'r', 'High' } }
             MarketTrader_Data.timed = {}; MarketTraderDB.ui.mine = false; NS.Open('main'); click('Trades'); P = MarketTraderFrame.Trades; F = MarketTraderDB.trade
-            function kinds() local t = {}; for _, r in ipairs(P.table.rows) do if r:IsVisible() then t[#t + 1] = r.x.strat end end return table.concat(t, ',') end""")
-        self.assertEqual(self.e("kinds()"), "cycle,trend,deal")                                       # profit a day: 500 in a day, then 300 and 200 over 3 days
+            function kinds() local t = {}; for _, r in ipairs(P.table.rows) do if r:IsVisible() then t[#t + 1] = r.x.strat; for _, a in ipairs(r.x.alts or {}) do t[#t + 1] = a.strat end end end table.sort(t); return table.concat(t, ',') end
+            function rows() local n = 0; for _, r in ipairs(P.table.rows) do if r:IsVisible() then n = n + 1 end end return n end""")
+        self.assertEqual(self.e("kinds()"), "cycle,deal,trend"); self.assertEqual(self.e("rows()"), 1)       # one row for the item, the other ways in its tooltip
+        self.assertEqual(self.e("P.table.rows[1].x.strat"), "cycle")                                     # expected a day: the cycle pays in a day
         self.x("F.chance = 80; NS.Refresh()"); self.assertEqual(self.e("kinds()"), "cycle,deal")         # held on 82% of days; low risk counts as 80
         self.x("F.chance = nil; F.hold = 1; NS.Refresh()"); self.assertEqual(self.e("kinds()"), "cycle")
-        self.x("F.hold = nil; for k = 1, 7 do NS.SetPlayDay(k, '19-23') end; for h = 20, 24 do MarketTrader_Data.items[701][8][h] = 1150 end; F.fits = true; NS.Refresh()"); self.assertEqual(self.e("kinds()"), "trend,deal")
-        self.x("P.play.scripts.OnClick(); click('On until 03:00 tonight')"); self.assertEqual(self.e("kinds()"), "cycle,trend,deal"); self.assertEqual(self.e("P.play.text"), "On until 03:00")
+        self.x("F.hold = nil; for k = 1, 7 do NS.SetPlayDay(k, '19-23') end; for h = 20, 24 do MarketTrader_Data.items[701][8][h] = 1150 end; F.fits = true; NS.Refresh()"); self.assertEqual(self.e("kinds()"), "deal,trend")
+        self.x("P.play.scripts.OnClick(); click('On until 03:00 tonight')"); self.assertEqual(self.e("kinds()"), "cycle,deal,trend"); self.assertEqual(self.e("P.play.text"), "My playtimes: on until 03:00")
         self.x("P.kind.scripts.OnClick(); click('Daily cycle (1)')"); self.assertEqual(self.e("kinds()"), "cycle"); self.assertIn("1. Buy", self.e("PLAIN(table.concat(select(2, P.table.tip(P.table.rows[1].x)), ' '))"))
 
 
@@ -269,13 +271,13 @@ class Release121(unittest.TestCase):
                 { 703, 1, 1, 9000, 30000, 1, 19000, 64, 'List it now.', 'alchemy', 200, 1, 0, 62 } }
             MarketTraderDB.ui.recipes = 'all'; function ids() local t = {}; for _, c in ipairs(NS.Crafts()) do t[#t + 1] = c.id end return table.concat(t, ',') end""")
         self.assertEqual(self.e("ids()"), "700,703")                                             # 702: 55% and 16s; the cooldown craft passes at 62%
-        self.x("NS.SetT('craftChance', 50); NS.SetT('craftLeast', 1000); NS.SetT('craftHour', 0)"); self.assertEqual(self.e("ids()"), "700,702,703")
+        self.x("NS.SetT('craftChance', 50); NS.SetT('craftLeast', 1000); NS.SetT('craftHour', 0)"); self.assertEqual(",".join(sorted(self.e("ids()").split(","))), "700,702,703")
         self.x("NS.SetT('coolChance', 70)"); self.assertEqual(self.e("ids()"), "700,702")
         self.assertAlmostEqual(self.e("NS.PerHour(702, 40, 1)"), 40 / 5 * 3600)                  # 5 seconds a craft until the window is read
         self.x("NS.SetT('craftHour', 30000)"); self.assertEqual(self.e("ids()"), "700")           # 702 makes 2g 88s an hour
         self.x("MarketTraderDB.cast[702] = 1.5"); self.assertEqual(self.e("ids()"), "700,702")      # its real cast time is shorter
         self.x("MarketTraderDB.cast[700] = 300; MarketTraderDB.ui.craftSort = 'hour'"); self.assertEqual(self.e("ids()"), "702,700")            # 9g 60s an hour beats 5g
-        self.assertEqual(self.e("NS.T('busy')"), 100); self.x("NS.SetT('busy', 5)"); self.assertEqual(self.e("NS.T('busy')"), 100)     # can't go under what the tracker used
+        self.assertEqual(self.e("NS.T('busy')"), 50); self.x("NS.SetT('busy', 5)"); self.assertEqual(self.e("NS.T('busy')"), 50)     # can't go under what the tracker used
         self.x("NS.SetT('craftChance', nil)"); self.assertEqual(self.e("NS.T('craftChance')"), 70)
 
     def test_cast_time_read_from_the_profession_window(self):
@@ -451,3 +453,43 @@ class Release125(unittest.TestCase):
         line = self.e(f"NS.LoginSummary(T - 14 * 3600)")
         self.assertTrue(line.startswith("Since you were last on (14 hours): sold 1 for 47s 50c, 1 of your listings ended (the mailbox has the results)"), line)
         self.assertTrue(line.endswith("Type /mkt for today's list."))
+
+
+class Release126(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # 83: expected profit allows for a miss; the three best get a star.
+    def test_expected_profit_and_best_picks(self):
+        self.assertEqual(self.e("(function() local e, d, r = NS.Expected(80, 1000, 2000, 2); return e .. ',' .. d .. ',' .. r end)()"), "740,370,37")
+        self.x("L = { { expDay = 5 }, { expDay = 50 }, { expDay = -3 }, { expDay = 20 }, { expDay = 30 } }; NS.MarkBest(L)")
+        self.assertEqual([bool(self.e(f"L[{i}].best")) for i in range(1, 6)], [False, True, False, True, True])
+
+    # 85, 86: whose recipes, and why the list is short.
+    def test_recipes_for_one_character(self):
+        self.x("""MarketTraderDB.prof.Alch.alchemy = 300; MarketTraderDB.prof.Bankalt = { alchemy = 150 }
+            MarketTraderDB.known['Bankalt/alchemy'] = 'K|1|Bankalt|alchemy|1'
+            MarketTrader_Data.learnbook = { [701] = { 'Vendor', 'Kendor', 20000, 0, 5, 14, 1, 5000, 'alchemy', 250 }, [703] = { 'Drop', 'x', 0, 0, 1, 14, -1, 9000, 'alchemy', 100 },
+                [704] = { 'Trainer', '', 0, 0, 6, 14, -1, 200, 'alchemy', 50 } }""")
+        self.assertEqual(self.e("NS.RecipeRows({})[1].who"), "Alch")
+        r = self.e("NS.RecipeRows({ char = 'Bankalt' })[1]")
+        self.assertEqual((r.id, r.state, r.who, r.has), (701, "skill", "Bankalt", 150))
+        self.x("W = select(2, NS.RecipeRows({ char = 'Bankalt' }))")
+        self.assertEqual((self.e("W.oneDay"), self.e("W.small")), (1, 1))
+        self.assertEqual(self.e("NS.RecipeWhy(W, 'alchemy')"), "1 paid on only 1 day in 14. 1 make under 10s a craft.")
+        self.x("NS.OpenTab('Recipes'); P = MarketTraderFrame.Recipes; P.char.scripts.OnClick(); click('Bankalt (Alchemy 150)')")
+        self.assertEqual(self.e("P.char.text"), "For: Bankalt"); self.assertIn("that Bankalt doesn't know", self.e("P.note.text")); self.assertIn("paid on only 1 day", self.e("P.note.text"))
+
+    # 88: the Sell panel's search and filters, which Post follows too.
+    def test_sell_search_and_filters(self):
+        self.x("give('Bankalt', 0, 704, 30); give('Bankalt', 0, 701, 6); NS.Hold(); fire('AUCTION_HOUSE_SHOW'); NS.OpenSide(); V = MarketTraderSideFrame")
+        names = "(function() local t = {}; for _, r in ipairs(V.rows) do if r:IsShown() and r.row then t[#t + 1] = r.row.name end end table.sort(t); return table.concat(t, ',') end)()"
+        everything = self.e(names); self.assertIn("Eel", everything)
+        self.x("V.search.text = 'ee'; V.search.scripts.OnTextChanged(V.search, true)"); self.assertEqual(self.e(names), "Eel")
+        self.assertIn('"ee"', self.e("V.pages.text")); self.assertIn("shown", self.e("V.pages.text"))
+        self.x("V.searchX.scripts.OnClick()"); self.assertEqual(self.e(names), everything)
+        self.x("V.who.scripts.OnClick(); click('In my bank')"); self.assertEqual(self.e("V.who.text"), "Where: In my bank"); self.assertEqual(self.e("MarketTraderDB.ui.sellWhere"), "bank")
+        self.assertNotIn("Eel", self.e(names) or "")
+        self.x("V.who.scripts.OnClick(); click('In my bags'); V.show.scripts.OnClick(); click('Skipped this')"); self.assertEqual(self.e("V.show.text"), "Show: Skipped this session")
+        self.x("NS.sale = nil; NS.PrepareNext()"); self.assertIsNone(self.e("NS.sale"))                 # nothing matches, so nothing is lined up
+        self.x("V.show.scripts.OnClick(); click('Everything'); NS.sale = nil; NS.PrepareNext()"); self.assertIsNotNone(self.e("NS.sale"))
+        self.x("MarketTraderDB.ui.compactSell = true; NS.ApplyUI(); NS.Refresh()"); self.assertTrue(self.e("V.filter:IsShown()")); self.assertFalse(self.e("V.show:IsShown()"))

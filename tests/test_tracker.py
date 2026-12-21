@@ -659,8 +659,8 @@ class Sales(unittest.TestCase):
     def test_how_many_must_sell_depends_on_price(self):
         from tracker.strategies import sells_enough
         cfg = collect.config(); ok = lambda price, n: sells_enough(price, n, cfg)
-        self.assertEqual([ok(1999, 100), ok(1999, 101), ok(2000, 10), ok(2000, 9.9), ok(500000, 12)], [False, True, True, False, True])
-        info = dict(min=1000, typical=1500, low=1000, sold24=80, rate=80, sold_before=10, qty=200, signal="Moving", change24=0, change72=0, stock_hours=9, timing=None)
+        self.assertEqual([ok(1999, 50), ok(1999, 51), ok(2000, 10), ok(2000, 9.9), ok(500000, 12)], [False, True, True, False, True])     # cheap goods: over 50 a day
+        info = dict(min=1000, typical=1500, low=1000, sold24=40, rate=40, sold_before=10, qty=200, signal="Moving", change24=0, change72=0, stock_hours=9, timing=None)
         find = lambda cat={}, **d: [c["strat"] for c in strategies.find({"vendor": {}, "sells": {}, "recipes": [], **cat}, {1: {**info, **d}}, {1: [(1000, 50)]}, {1: []}, [], None, 1797379200, {**cfg, "min_chance_profit_copper": 0})]
         self.assertEqual(find(), []); self.assertIn("deal", find(rate=101)); self.assertEqual(find(cat=dict(plain={1}), rate=101), [])
 
@@ -840,3 +840,53 @@ class Release125(unittest.TestCase):
         s = dict(test_addon.SUMMARY, learnbook={2: dict(source="Vendor", info='Kendor "K"', cost=20000, auction=0, days=3, of=14, weekday=2, good=250, prof="alchemy", skill=150, item=None)})
         text = addon.data_lua(s)
         self.assertIn('learnbook={\n[2]={"Vendor","Kendor \\"K\\"",20000,0,3,14,2,250,"alchemy",150,false},', text)
+
+
+class Release126(unittest.TestCase):
+    """Honest chances, and selling into high prices."""
+    NOW = 1797379200
+
+    def test_table_from_model_chance_to_real(self):
+        from tracker import calibrate
+        bins = {d: [[0, 0] for _ in range(calibrate.BINS)] for d in calibrate.PERIODS}
+        for k, (n, won) in {4: (100, 60), 8: (200, 170), 9: (50, 40), 14: (300, 285)}.items(): bins[1][k] = [n, won]     # 45% said, 85% sold; then 80% where it should rise
+        tab = calibrate.table(bins)
+        self.assertEqual([p[0] for p in tab[1]], [.225, .435, .725])                            # 40% and 45% pooled: the table never goes down
+        self.assertTrue(all(b[1] >= a[1] for a, b in zip(tab[1], tab[1][1:])))
+        self.assertLess(tab[1][-1][1], .95); self.assertGreater(tab[1][-1][1], .9)              # a little under what was seen
+        self.assertAlmostEqual(calibrate.apply(tab, 1, .435), tab[1][1][1]); self.assertEqual(calibrate.apply(tab, 3, .5), .5)     # no table for 3 days: unchanged
+        mid = calibrate.apply(tab, 1, .6); self.assertTrue(tab[1][1][1] < mid < tab[1][2][1])
+        self.assertEqual(calibrate.apply(tab, 1, .99), tab[1][-1][1]); self.assertLessEqual(calibrate.apply({1: [[.1, .99], [.9, 1]]}, 1, .95), 1)
+
+    def test_worked_out_once_a_day_and_used_by_the_chances(self):
+        from tracker import calibrate, timed
+        record = {"checked": {"done": [dict(days=1, model=30, sold=True)] * 20}}
+        tab = calibrate.refresh(record, {}, self.NOW)                                           # no history: only what was followed counts
+        self.assertEqual(record["calibration"]["day"], int(self.NOW // 86400)); self.assertIn(1, tab) if tab else None
+        record["calibration"]["table"] = {1: [[.2, .8], [.6, .9]]}
+        self.assertEqual(calibrate.refresh(record, {}, self.NOW + 3600), {1: [[.2, .8], [.6, .9]]})      # same day: kept
+        rows = [[self.NOW - k * H, 100, 100, 100, 50, 9, 20, 5, 0, 0] for k in range(20 * 24, -1, -1)]
+        p = timed.Past(rows, self.NOW)
+        raw = timed.chance(p, 100, 99, 1, raw=True)[0]
+        timed.CAL.clear(); timed.CAL.update({1: [[0, .5], [1, .9]]})
+        try:
+            odds = timed.chance(p, 100, 99, 1)[0]
+            self.assertAlmostEqual(odds, .5 + .4 * raw); self.assertAlmostEqual(odds.model, raw)    # the real chance, still knowing the model's
+        finally: timed.CAL.clear()
+
+    def test_what_is_left_after_buying(self):
+        from tracker.timed import left_after
+        self.assertEqual(left_after([(100, 5), (150, 10), (300, 2)], 5), 150); self.assertEqual(left_after([(100, 5), (150, 10)], 3), 100); self.assertIsNone(left_after([(100, 5)], 9))
+
+    def test_sells_into_a_high_price(self):
+        from tracker import timed, workshop
+        # Usually 1s 20c and selling briskly; today 3s, higher than it has ever sold. Made for 50c.
+        rows = lambda price: [[self.NOW - k * H, price(k), price(k), price(k), 400, 40, 60, 10, 0, 0] for k in range(20 * 24, -1, -1)]
+        hist = {1: rows(lambda k: 25), 2: rows(lambda k: 300 if k == 0 else 120)}
+        cat = dict(vendor={}, sells={}, plain=(), names={}, recipes=[dict(product=2, qty=1, reagents=[[1, 2]], transmute=False, prof="alchemy")])
+        pasts = timed.ready(hist, self.NOW)
+        info = {1: dict(min=25, typical=25), 2: dict(min=300, typical=120)}
+        books = {1: [(25, 5000)], 2: [(300, 50)]}
+        made = workshop.find(cat, info, books, pasts, {**CFG, "min_chance_profit_copper": 0, "export_profit_copper": 0})
+        self.assertEqual(len(made), 1); c = made[0]
+        self.assertLess(c["sell"], 299); self.assertIn("The price is high today", c["why"]); self.assertIn("still pays", c["why"])

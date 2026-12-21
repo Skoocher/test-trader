@@ -115,7 +115,7 @@ class Windows(unittest.TestCase):
         self.lua.execute("click('Trades')"); self.assertEqual(self.ev("MarketTraderFrame.Trades.scroll:GetValue()"), 1)                      # a new page starts at the top
 
     def test_bigger_window_shows_more_rows(self):
-        count = "(function() local n = 0; for _, r in ipairs(MarketTraderFrame.Trades.table.rows) do if r:IsVisible() then n = n + 1 end end return n end)()"
+        count = "MarketTraderFrame.Trades.table.n"                                       # rows it has room for
         self.lua.execute("NS.OpenTab('Trades')"); a = self.ev(count)
         self.lua.execute("MarketTraderFrame.grip.scripts.OnMouseDown(); MarketTraderFrame:SetSize(700, 740); tick(MarketTraderFrame, 2)"); b = self.ev(count)
         self.lua.execute("MarketTraderFrame.grip.scripts.OnMouseUp()")
@@ -181,13 +181,13 @@ class Windows(unittest.TestCase):
         self.lua.execute("MarketTrader_Data.ts = TS + 3600;" + again); self.assertIn("new prices loaded, 21 min old", " ".join(self.ev("SAID").values())); self.assertIsNone(self.ev("MarketTraderDB.tried")); self.lua.execute("wait(82)"); self.assertEqual(list(self.ev(seen).values()), [False, False])
 
     def test_strategy_drop_down(self):
-        self.lua.execute("NS.OpenTab('Trades'); MarketTraderFrame.Trades.kind.scripts.OnClick(); click('Disenchant (15)')")
+        self.lua.execute("NS.OpenTab('Trades'); MarketTraderFrame.Trades.kind.scripts.OnClick(); click('Disenchant (')")
         self.assertEqual(self.ev("(function() for _, r in ipairs(MarketTraderFrame.Trades.table.rows) do if r:IsVisible() and r.x.kind ~= 'Disenchant' then return r.x.kind end end end)()"), None)
         self.assertGreater(self.ev("(function() local n = 0; for _, r in ipairs(MarketTraderFrame.Trades.table.rows) do if r:IsVisible() then n = n + 1 end end return n end)()"), 0)
         self.assertIn("Disenchant", self.ev("MarketTraderFrame.Trades.kind.text"))
-        self.lua.execute("click('Disenchant')"); self.assertTrue(self.ev("(pcall(find, 'Deal (15)'))")); self.assertFalse(self.ev("(pcall(find, 'Rising'))"))       # only what exists now
-        self.lua.execute("click('Disenchant')"); self.assertFalse(self.ev("(pcall(find, 'Deal (15)'))"))                                                         # clicking again closes it
-        self.lua.execute("click('Disenchant'); NS.Close('main'); NS.Open('main')"); self.assertFalse(self.ev("(pcall(find, 'Deal (15)'))"))
+        self.lua.execute("click('Kind: Disenchant')"); self.assertTrue(self.ev("(pcall(find, 'Deal ('))")); self.assertFalse(self.ev("(pcall(find, 'Rising'))"))       # only what exists now
+        self.lua.execute("click('Kind: Disenchant')"); self.assertFalse(self.ev("(pcall(find, 'Deal ('))"))                                                         # clicking again closes it
+        self.lua.execute("click('Kind: Disenchant'); NS.Close('main'); NS.Open('main')"); self.assertFalse(self.ev("(pcall(find, 'Deal ('))"))
 
     def test_settings(self):
         self.lua.execute("NS.OpenSettings(); P = MarketTraderFrame.Settings; function slide(i, v) P.sliders[i]:SetValue(v); P.sliders[i].scripts.OnMouseUp() end; function tick_(i, v) P.checks[i]:SetChecked(v); P.checks[i].scripts.OnClick() end")

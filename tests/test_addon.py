@@ -256,7 +256,7 @@ class Addon(unittest.TestCase):
         self.lua.execute("MarketTraderDB.prof.Alt = { enchanting = 225 }"); self.assertEqual(self.lua.eval("shown()"), "9000,7000,6000")
         self.lua.execute("NS.Snapshot(); fire('PLAYER_LOGOUT')"); self.assertEqual(self.lua.eval("MarketTraderDB.hold.Tester:match('[^|]*$')"), "tailoring:300")
         self.lua.execute("MarketTraderDB.ui.mine = false"); self.assertEqual(self.lua.eval("shown()"), "9000,8000,7000,6000")
-        self.lua.execute("MarketTraderDB.ui.mine = true; NS.OpenTab('Trades'); MarketTraderFrame.Trades.kind.scripts.OnClick(); click('Tailoring (2)')"); self.assertEqual(self.lua.eval("MarketTraderFrame.Trades.kind.text"), "Tailoring")
+        self.lua.execute("MarketTraderDB.ui.mine = true; NS.OpenTab('Trades'); MarketTraderFrame.Trades.kind.scripts.OnClick(); click('Tailoring (2)')"); self.assertEqual(self.lua.eval("MarketTraderFrame.Trades.kind.text"), "Kind: Tailoring")
 
     WINDOW = """function GetProfessions() return 1 end; function GetProfessionInfo() return 'Tailoring', 'i', 260, 300, 1, 1, 197 end
         LIST = { [501] = { 13463, true }, [502] = { 99, false, "|cFFFFD200Vendor:|r Nergal|n|cFFFFD200Zone:|r Un'Goro Crater|n|cFFFFD200Cost:|r 1|TInterface\\\\MoneyFrame\\\\UI-GoldIcon:0|t 60|TInterface\\\\MoneyFrame\\\\UI-SilverIcon:0|t" }, [503] = { 0, true } }
@@ -284,9 +284,9 @@ class Addon(unittest.TestCase):
             function why(id) for _, r in ipairs(MarketTraderFrame.Trades.table.rows) do if r:IsVisible() and r.x.id == id and not r.x.can then return r.x.why end end end; NS.OpenTab('Trades')""")
         self.assertEqual(self.lua.eval("shown()"), "craft13463,craft8925,craft99,deal13463"); self.assertIn("Open Tester's Tailoring window", self.lua.eval("why(99)"))       # not checked yet
         self.lua.execute("fire('TRADE_SKILL_SHOW')"); self.assertEqual(self.lua.eval("shown()"), "craft13463,deal13463"); self.assertIn("Tester knows this. Profit about", self.lua.eval("why(13463)"))
-        self.lua.execute("click('Recipes I know'); click('Recipes I can learn')"); self.assertEqual(self.lua.eval("shown()"), "craft99,deal13463")
+        self.lua.execute("click('Crafts: '); click('Recipes I can learn')"); self.assertEqual(self.lua.eval("shown()"), "craft99,deal13463")
         self.assertIn("Tester can learn it: Vendor: Nergal. Zone: Un'Goro Crater. Cost: 1g 60s. Profit about", self.lua.eval("why(99)"))
-        self.lua.execute("click('Recipes I can learn'); click('Every recipe')"); self.assertIn("Needs skill 300, Tester has 260.", self.lua.eval("why(8925)"))
+        self.lua.execute("click('Crafts: '); click('Every recipe')"); self.assertIn("Needs skill 300, Tester has 260.", self.lua.eval("why(8925)"))
 
     def test_craft_follows_its_ingredients(self):
         self.lua.execute(self.MARKET + "; PAGES = { { { 1, 1000, 300 }, { 2, 400, 90 }, { 4, 300, 1 }, { 5, 940, 1 } } }; NS.Scan(); answer(); finish()")
@@ -647,10 +647,11 @@ class Addon(unittest.TestCase):
             R = P.table.rows; function names() local t = {}; for _, r in ipairs(R) do if r:IsVisible() then t[#t + 1] = r.x.name end end return table.concat(t, ',') end
             function cells(i) local t = {}; for k, c in ipairs(R[i].cells) do if c:IsShown() then t[#t + 1] = PLAIN(c.text) end end return table.concat(t, ' | ') end
             function tip(i) local title, lines = P.table.tip(R[i].x); return title .. ': ' .. PLAIN(table.concat(lines, ' ')) end""")
-        self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Fur"); self.assertIn("3 trades of 6, best per day first.", self.lua.eval("P.note.text"))
-        self.assertEqual(self.lua.eval("cells(2)"), "Weed falling | Within a day | 10s 40c | 13s | +97s 50c | 88%"); self.assertEqual(self.lua.eval("R[2].box.text"), "50")
+        self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Fur"); self.assertIn("3 of 5 trades, best expected profit a day first.", self.lua.eval("P.note.text"))
+        self.assertTrue(self.lua.eval("cells(2)").endswith("Weed falling | 10s 40c | 13s | +97s 50c | +76s 44c | 88%")); self.assertEqual(self.lua.eval("R[2].box.text"), "50")
+        self.assertTrue(self.lua.eval("R[2].x.best"))                                                   # one of the three best
         t = self.lua.eval("tip(2)")
-        for bit in ("Weed: Within a day: A deal that's done within a day.", "1. Buy now, up to 50 at no more than 12s each.", "2. List it straight after, for 24 hours, at 13s.", "3. Sells at any time",
+        for bit in ("Weed: Hold a day: Buy up to 50 at 12s or less now, list at 13s: sells within a day about 88% of the time.", "A deal that's done within a day.", "1. Buy now, up to 50 at no more than 12s each.", "2. List it straight after, for 24 hours, at 13s.", "3. Sells at any time",
                     "Sold in time 88% of the times it was this cheap.", "Sells well from 9s 50c (880 a day) to 13s (140 a day).", "You hold 540, 540 in this bank.", "Tested on past prices, 39 of 70 trades like this sold in time and 51 made a profit."):
             self.assertIn(bit, t)
         # Your own amount: what it costs and should bring in, kept within your gold less 2g.
@@ -660,10 +661,11 @@ class Addon(unittest.TestCase):
         self.assertIn("Limited to what your gold buys, keeping 2g back: %d." % self.lua.eval("NS.MostFor(601, 5000)"), self.lua.eval("tip(weed())"))
         self.lua.execute("MONEY = 10 ^ 9; typed(R[weed()].box, '200')"); self.assertIn("About 50 should sell in time. The other 150 are counted at today's price", self.lua.eval("tip(weed())"))
         self.lua.execute("NS.SetAmount('1:601', nil); NS.Refresh()")
-        self.lua.execute("typed(P.boxes.low, '5s'); typed(P.boxes.total, '95s')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed"); self.assertIn("2 trades of 6", self.lua.eval("P.note.text"))
-        self.lua.execute("P.hold.scripts.OnClick(); click('Within 3 days')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Weed")             # the 3-day Weed joins in
+        self.lua.execute("typed(P.boxes.low, '5s'); typed(P.boxes.total, '95s')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed"); self.assertIn("2 of 5 trades", self.lua.eval("P.note.text"))
+        self.lua.execute("P.hold.scripts.OnClick(); click('Within 3 days')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed")                  # one row for Weed...
+        self.assertIn("Also: Hold ", self.lua.eval("tip(2)"))                                                                                      # ...the other way in its tooltip
         self.lua.execute("typed(P.boxes.each, 'lots')"); self.assertIn("Type prices like", self.lua.eval("P.note.text"))
-        self.lua.execute("typed(P.boxes.low, '900g')"); self.assertIn("Your filters hide all 6", self.lua.eval("P.note.text")); self.lua.execute("click('Clear')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Weed,Fur,Thing,Thing")
+        self.lua.execute("typed(P.boxes.low, '900g')"); self.assertIn("Your filters hide all 5", self.lua.eval("P.note.text")); self.lua.execute("click('Reset filters')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Fur,Thing,Thing")
         self.lua.execute("MarketTraderDB.trade.kind, MarketTraderDB.trade.hold = 'timed', 1; NS.Refresh()")
         self.assertFalse(self.lua.eval("R[1].buttons[3]:IsShown()")); self.lua.execute("R[2].buttons[3].scripts.OnClick()"); self.assertEqual(self.lua.eval("MarketTraderDB.pull.Tester[601]"), 50)
         self.assertEqual(self.lua.eval("R[2].buttons[3].label and R[2].buttons[3].label.text or R[2].buttons[3].text"), "Leave")

@@ -1,6 +1,6 @@
 """Runs every hour: read the auction house, compare with last time, score the strategies, refresh the dashboard and addon."""
 import copy, json, os, shutil, sys, time, zlib
-from tracker import addon, analysis, catalog, daily, gather, gear, listing, news, movement, seed, strategies, timed, workshop
+from tracker import addon, analysis, calibrate, catalog, daily, gather, gear, listing, news, movement, seed, strategies, timed, workshop
 from tracker.blizzard import ApiError, Blizzard
 from tracker.store import Store, read, write
 
@@ -21,7 +21,7 @@ DEFAULTS = dict(max_other_goods=500, deal_discount_percent=15, min_trade_margin_
                 failed_posts_per_sale=.6, compare_with_house_id=116, compare_with_house_name="Blackwater",
                 always_follow=["Ironweb Spider Silk"], ah_ledger_market="forever.pvp.horde.eu", follow_all_materials=True, starter_history=True, min_chance_profit_copper=5000, crafting="all",
                 min_timed_profit_copper=3000, min_timed_margin_percent=5, max_timed_spend_copper=500000,
-                blizzard_news=True, cheap_item_copper=2000, min_sales_per_day_cheap=100, min_sales_per_day=10,
+                blizzard_news=True, cheap_item_copper=2000, min_sales_per_day_cheap=50, min_sales_per_day=10,
                 weekly_reset=[2, 4], raid_openings=[],
                 cooldown_chance_percent=60,                                  # cooldown crafts (transmutes) need this chance of selling within a day
                 export_chance_percent=50, export_margin_percent=3, export_profit_copper=1000)   # looser floors: the addon and dashboard apply your own thresholds                        # weekly reset: weekday (Monday 0) and hour in UTC, Wednesday 04:00 in Europe
@@ -61,9 +61,11 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=
                and not (c["strat"] in ("deal", "trend", "timing", "gap", "route", "cycle") and strategies.net(c["sell"], c["id"], cat, cfg) <= cat.get("sells", {}).get(c["id"], 0))]   # a vendor pays more
     full = {i: h for i, h in full.items() if h}
     score = strategies.score(record, chances, full, now, cat, cfg)
+    timed.CAL.clear(); timed.CAL.update(calibrate.refresh(record, full, now))      # chances corrected to what really happened
     pasts = timed.ready(histories, now)
     calls = [c for c in timed.find(cat, info, books, pasts, now, cfg) if c["id"] not in stop]
     practice = timed.score(record, [c for c in calls if c["std"]], full, now, cat, cfg)      # practice follows only what the standard settings would suggest
+    timed.score(record, calls, full, now, cat, cfg, "checked")                               # every suggestion, to check the chances against later
     made = [c for c in workshop.find(cat, info, books, pasts, cfg) if c["id"] not in stop]
     lots = {i: t for i, p in pasts.items() if i in info and (info[i].get("sold24") or 0) >= 5 for t in [listing.table_for(p)] if t}     # batch sizes for the Sell panel
     made_score = timed.score(record, [c for c in made if c["std"]], full, now, cat, cfg, "crafted")

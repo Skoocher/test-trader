@@ -601,18 +601,48 @@ function ns.CheckSaleStillHere()
 end
 
 -- Lines up the first thing that's ready to list, so the panel is filled in when you arrive and after each post. It never posts.
+-- The Sell panel's search and filters: where the goods are, which ones, and a name search. Remembered, apart from the search.
+ns.WHERE = { { "Everywhere" }, { "In my bags", "bags" }, { "In my bank", "bank" }, { "In my mailbox", "mail" }, { "Other characters", "other" } }
+ns.SHOW = { { "Everything" }, { "Good to list now", "ready" }, { "Investments", "invest" }, { "Worth crafting instead", "craft" }, { "Skipped this session", "skipped" } }
+function ns.SellWhere() return ns.DB.ui.sellWhere or (ns.DB.ui.sellWho and "char:" .. ns.DB.ui.sellWho) end
+function ns.SellFilter(x)
+    local where = ns.SellWhere()
+    if where == "bags" and (x.who or x.bank) then return false end
+    if where == "bank" and not x.bank then return false end
+    if where == "mail" and x.who ~= ns.char then return false end
+    if where == "other" and (not x.who or x.who == ns.char) then return false end
+    if where and where:find("^char:") and (x.who or ns.char) ~= where:sub(6) then return false end
+    local show = ns.DB.ui.sellShow
+    if show == "ready" and not (x.state == 1 and not x.who and not x.bank) then return false end
+    if show == "invest" and not x.invest then return false end
+    if show == "craft" and not x.craft then return false end
+    if show == "skipped" and not x.skipped then return false end
+    local q = ns.sellSearch
+    if q and q:find("%S") and not (x.name or ""):lower():find(q:lower():gsub("^%s+", ""):gsub("%s+$", ""), 1, true) then return false end
+    return true
+end
+function ns.SellFilterText()
+    local t = {}
+    local where = ns.SellWhere()
+    for _, o in ipairs(ns.WHERE) do if o[2] and o[2] == where then t[#t + 1] = o[1]:lower() end end
+    if where and where:find("^char:") then t[#t + 1] = "on " .. where:sub(6) end
+    for _, o in ipairs(ns.SHOW) do if o[2] and o[2] == ns.DB.ui.sellShow then t[#t + 1] = o[1]:lower() end end
+    if ns.sellSearch and ns.sellSearch:find("%S") then t[#t + 1] = ('"%s"'):format(ns.sellSearch) end
+    return table.concat(t, ", ")
+end
+
 function ns.PrepareNext(done)
     if not ns.atAuctionHouse or (ns.sale and ns.sale.stage ~= "idle") then return end
     local list = ns.SellList()
     for _, r in ipairs(list) do                                       -- goods you just cancelled to relist come first
-        if r.ticked and not r.bank and ns.DB.cancelled and ns.DB.cancelled[r.id] then
+        if r.ticked and not r.bank and ns.SellFilter(r) and ns.DB.cancelled and ns.DB.cancelled[r.id] then
             ns.Prepare(r)
             if done and ns.sale then ns.sale.done = done end
             return
         end
     end
     for _, r in ipairs(list) do
-        if r.ticked and not r.bank then
+        if r.ticked and not r.bank and ns.SellFilter(r) then
             ns.Prepare(r)
             if done and ns.sale then ns.sale.done = done end
             return
