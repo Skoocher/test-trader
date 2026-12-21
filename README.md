@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 21 December 2026, for addon version 1.27.0.
+For WoW Forever, EU PvP Horde. Guide written 21 December 2026, for addon version 1.28.0.
 
 You get two things:
 
@@ -641,7 +641,7 @@ It has three parts, divided by lines:
 
 **A reminder.** Once each visit to the auction house, chat lists any investments past their sell-by date and how long you've held them.
 
-**Sell or craft?** For raw goods it is about to list, it checks the recipes your characters know that use them. If crafting first brings in more, by at least your **Gold an hour of crafting** for the time it takes, the row says **craft: +12g** and Now listing explains, e.g. "Worth more crafted: 20 Plaguebloom into 10 ..., 12g 40s more than selling them, about 2 min of crafting (about 370g an hour). Zug knows it." It counts the products after the cut, the other ingredients at market or vendor price, and only as many as sell in a day or so. Time is the cast time. Cooldown crafts are left out. **Craft instead**, next to Post, adds the crafts to My list (starting with sending the goods, if another character knows the recipe) and skips the raw goods for the session. With your time valued, crafting has to beat that too. Tick **Sell or craft: include recipes I can learn** in Settings to count recipes a character could learn; the trainer's fee isn't known, so it isn't counted.
+**Sell or craft?** For raw goods it is about to list, it checks the recipes your characters know that use them. If crafting first brings in more, by at least your **Gold an hour of crafting** for the time it takes, the row says **craft: +12g** and Now listing explains, e.g. "Worth more crafted: 20 Plaguebloom into 10 ..., 12g 40s more than selling them, about 2 min of crafting (about 370g an hour). Zug knows it." It counts the products after the cut, the other ingredients at market or vendor price, and only as many as sell in a day or so. Time is the cast time. Cooldown crafts are left out. The line always names who makes it, e.g. "Zug (you) knows it." If the addon hasn't seen that character's recipe list yet, it says so in amber, "open Zug's Tailoring window to check", and the row's tag shows **craft: +9g?**. **Craft instead**, next to Post, adds the crafts to that character's list (starting with sending the goods, if another character knows the recipe) and skips the raw goods for the session. With your time valued, crafting has to beat that too. Tick **Sell or craft: include recipes I can learn** in Settings to count recipes a character could learn; the trainer's fee isn't known, so it isn't counted.
 
 **Choices.** The usual suggestion is filled in, with up to three other choices beside it as buttons. Each shows its price, length and chance of selling. Hover for what you'd get back and the profit, and click one to fill it in.
 - **For goods you bought** (investments):
@@ -722,6 +722,20 @@ Open **Shopping** in `/mkt`.
 - The cost is for the whole amount, working up from the cheapest listing. **Pay up to** is the dearest price you need.
 - At the auction house, press **Check prices** for live prices, and **Search** to look an item up in the game's own window. You do the buying.
 - Vendor prices come from Classic until you open that vendor with the addon on. After that it uses the real price.
+
+## Price check (Shopping and Investments)
+
+Beside the Shopping page is a **Price check** for things you buy for yourself, and beside Investments a **Buy to resell** pane for investments. On a narrower window it sits under the list; on a small one, a **Price check** (or **Buy to resell**) button at the bottom of the page swaps to it, and **Back to the list** swaps back.
+
+1. **Type a name.** Suggestions come up as you type, from every item in the price file and anything your characters have held or traded. Click one, or press Enter for the best match. At the auction house, a name that isn't in either is looked up live, and you pick from what's for sale.
+2. **The market now.** The next 10 price levels, cheapest first: the price each, how many at that price, the running total, what the running total costs, and how far it is from the usual price (green under, amber over). Above them: the usual price, about how many sell a day, how many you hold, and when the prices are from. At the auction house they're live (press **Check** to ask again); elsewhere they're from your last scan or the hourly prices, with their age.
+3. **Click a level** to fill in everything up to it: How many becomes the running total, and Most each becomes that level's price. Or type them. The line under **Buy** says what that would cost, the average each and the dearest price reached.
+4. **Buy**, then **Confirm**: two clicks, as on the Trades page. If the real price is over your Most each, nothing is bought.
+
+- **For you (Shopping):** these buys are marked as your own and never go on Investments.
+- **To resell (Investments):** each buy goes on Investments with a price to sell at and a sell-by. If the Trades page suggests the item, its target and hold time are filled in (and named). Otherwise the target starts at the usual price and you pick **1 day**, **3 days** or **7 days**. The line under Buy also shows the profit at that price after the cut.
+- Gear and other goods that don't stack show their prices, but buy them on the game's Browse tab.
+- Trades keeps its own **Buy** buttons, which also record investments. Daily-cycle trades bought there now show on Investments too.
 
 ## Windows and settings
 

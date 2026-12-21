@@ -404,7 +404,7 @@ local function buy(s, say)
     local stack = select(8, C_Item.GetItemInfo(s.id))
     if num(stack) == 1 then return say(ns.GoodName(s.id) .. " doesn't stack, so it can't be bought from here. Search for it on the game's Browse tab.") end
     if deal then pcall(C_AuctionHouse.CancelCommoditiesPurchase) end
-    local this = { id = s.id, n = s.n, cost = s.cost, limit = s.limit, note = s.note, name = ns.GoodName(s.id), say = say, stage = "asking" }
+    local this = { id = s.id, n = s.n, cost = s.cost, limit = s.limit, note = s.note, whose = s.whose, name = ns.GoodName(s.id), say = say, stage = "asking" }
     deal = this
     say("Asking for the price...")
     C_AuctionHouse.StartCommoditiesPurchase(s.id, s.n)
@@ -421,7 +421,7 @@ function ns.DealPrice(total)
     if num(deal.limit) > 0 and deal.total / deal.n > deal.limit * 1.001 then              -- dearer than the trade allows: no Confirm
         deal.stage = "dear"
         pcall(C_AuctionHouse.CancelCommoditiesPurchase)
-        deal.say(("%d %s would cost %s, %s each: over the trade's limit of %s each. Nothing was bought. Lower How many, or wait for the price."):format(deal.n, deal.name, ns.Money(deal.total), ns.Money(deal.total / deal.n), ns.Money(deal.limit)))
+        deal.say(("%d %s would cost %s, %s each: over %s limit of %s each. Nothing was bought. Lower How many, or wait for the price."):format(deal.n, deal.name, ns.Money(deal.total), ns.Money(deal.total / deal.n), deal.whose or "the trade's", ns.Money(deal.limit)))
         deal = nil; ns.Refresh(); return
     end
     deal.stage = "offer"

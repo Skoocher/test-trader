@@ -2,7 +2,8 @@
 -- the price it's waiting for and when it should have sold by.
 local _, ns = ...
 local num = ns.num
-local KIND = { timed1 = "Daily", timed3 = "3 days", timed7 = "Weekly", deal = "Deal", trend = "Rising", timing = "Day of week", gap = "Price gap", vendor = "Vendor flip", route = "Other house", crafted = "Crafted" }
+local KIND = { timed1 = "Daily", timed3 = "3 days", timed7 = "Weekly", deal = "Deal", trend = "Rising", timing = "Day of week", gap = "Price gap", vendor = "Vendor flip", route = "Other house", crafted = "Crafted", cycle = "Daily cycle" }
+ns.INVEST_KIND = KIND
 local function cut() return 1 - (MarketTrader_Data.cut or 5) / 100 end
 local function days(kind) return kind == "timed1" and 1 or kind == "timed7" and 7 or 3 end
 

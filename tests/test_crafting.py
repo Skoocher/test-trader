@@ -214,9 +214,9 @@ class Crafting(unittest.TestCase):
         self.x("NS.WatchPurpose(700); give('Alch', 0, 700, 2); NS.Hold()"); x = self.e("NS.WatchInfo(700)"); self.assertEqual((x.purpose, x.keep, x.have, x.n), ("me", 5, 2, 3))
         self.assertIn("|all|700~Alch~me~5~", self.e("NS.Export()"))
         # On the Shopping page.
-        self.x("""NS.Open('main'); click('Shopping'); P = MarketTraderFrame.Shopping; P.watching.scripts.OnClick(); W = P.table.rows
+        self.x("""MarketTraderDB.ui.main.w = 1300; NS.Open('main'); NS.ApplyUI(); click('Shopping'); P = MarketTraderFrame.Shopping; P.watching.scripts.OnClick(); W = P.table.rows
             function cells(i) local t = {}; for _, c in ipairs(W[i].cells) do if c:IsShown() then t[#t + 1] = PLAIN(c.text) end end return table.concat(t, ' | ') end""")
-        self.assertEqual(self.e("cells(1)"), "Flask for Alch | Me | 27.1% | 9s | Could wait | Fri 06:00"); self.assertEqual(self.e("W[1].box.text"), "5")
+        self.assertEqual(self.e("cells(1)"), "Flask for Alch | Me | 27.1% | 3s | 9s | Could wait | Fri 06:00"); self.assertEqual(self.e("W[1].box.text"), "5")
         self.assertIn("1 of 1 have ingredients more than 5% under usual", self.e("PLAIN(P.note:GetText())"))
         self.assertIn("Herb x2: 50c each, usually 1s.", self.e("PLAIN(table.concat(select(2, P.table.tip(W[1].x)), ' '))"))
         self.x("W[1].box.text = '8'; W[1].box.scripts.OnTextChanged(W[1].box, true); NS.Refresh()"); self.assertEqual(self.e("NS.WatchInfo(700).n"), 6)

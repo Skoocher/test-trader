@@ -604,3 +604,93 @@ class Release127(unittest.TestCase):
         self.x("MarketTraderDB.play = nil; X.expDay = 5000; MarketTrader_Data.cheap[701][2] = 4"); self.assertIn("costs more than it saves", self.e("W('buy')"))   # 6 days' profit beats 12% of 1g
         self.x("NS.SetT('weekGap', 15); X.expDay = 0"); self.assertIn("No weekday clearly cheaper", self.e("W('buy')"))
         self.x("NS.Open('main'); NS.OpenTab('Trades')"); self.assertIn("Timing", self.e("(function() local t = {}; for _, r in ipairs(NS.THRESH) do t[#t + 1] = r[2] end return table.concat(t, ',') end)()"))
+
+
+class Release128(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # 96: Craft instead names who makes it, and says when the addon hasn't seen their recipes.
+    def test_crafter_named(self):
+        self.assertEqual(self.e("NS.CrafterText({ who = NS.char, state = 'known' })"), " %s (you) knows it." % self.e("NS.char"))
+        self.assertEqual(self.e("NS.CrafterText({ who = 'Zug', state = 'known' })"), " Zug knows it.")
+        self.assertIn("Zug has Tailoring, but the addon hasn't seen Zug's recipes yet: open Zug's Tailoring window to check.", self.e("NS.CrafterText({ who = 'Zug', state = 'unread', prof = 'Tailoring' })"))
+
+    def pane(self, page="Shopping"):
+        self.x(f"MarketTraderDB.ui.main.w, MarketTraderDB.ui.main.h = 1000, 700; NS.Open('main'); NS.ApplyUI(); NS.OpenTab('{page}'); Q = MarketTraderFrame.{page}.pane")
+        self.assertTrue(self.e("Q:IsVisible()")); self.assertEqual(self.e("Q.mode"), "side")
+
+    # 97: type, pick a suggestion, see the levels, click one, Buy and Confirm. For you: never an investment.
+    def test_price_check_for_you(self):
+        self.pane()
+        self.x("Q.find:SetText('he'); Q.find.scripts.OnTextChanged(Q.find, true)")
+        self.assertIn("Herb", self.e("Q.sug[1].text")); self.assertTrue(self.e("Q.sugBox:IsShown()"))
+        self.x("Q.sug[1].scripts.OnClick()"); self.assertFalse(self.e("Q.sugBox:IsShown()")); self.assertEqual(self.e("Q.id"), 701)
+        self.assertIn("From the price update", self.e("Q.info.text")); self.assertTrue(self.e("Q.lv[1]:IsShown()"))
+        self.x("LIVE = { { unitPrice = 90, quantity = 10 }, { unitPrice = 100, quantity = 20 }, { unitPrice = 130, quantity = 50 } }; fire('AUCTION_HOUSE_SHOW'); Q.check.scripts.OnClick(); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 701)")
+        self.assertIn("Live at", self.e("Q.info.text"))
+        self.assertEqual([self.e(f"PLAIN(Q.lv[2].cell[{k}].text)") for k in range(1, 6)], ["1s", "20", "30", "29s", "0%"])
+        self.assertEqual(self.e("PLAIN(Q.lv[3].cell[5].text)"), "+30%")
+        self.x("Q.lv[2].scripts.OnClick()"); self.assertEqual((self.e("Q.n.text"), self.e("Q.cap:GetText()")), ("30", "1s"))
+        self.assertIn("30 would cost 29s, 97c each on average, the dearest at 1s.", self.e("Q.status.text"))
+        self.x("Q.buy.scripts.OnClick(); pump()"); self.assertEqual(self.e("Q.buy.text"), "Confirm"); self.assertIn("Press Confirm", self.e("Q.status.text"))
+        self.x("Q.buy.scripts.OnClick()"); self.assertEqual(list(self.e("PAID").values()), ["701x30"])
+        self.assertEqual(self.e("MarketTraderDB.intent[701].kind"), "own")
+        self.x("fire('MAIL_SHOW'); fire('MAIL_INBOX_UPDATE')")
+        self.assertIn("|own|", self.e("(function() for _, l in ipairs(MarketTraderDB.log) do if l:find('^B|') then return l end end return '' end)()"))
+        self.assertEqual(self.e("(function() for _, r in ipairs(NS.Investments().rows) do if r.id == 701 then return 1 end end return 0 end)()"), 0)
+
+    # 97: never over the price you set.
+    def test_price_check_cap(self):
+        self.pane(); self.x("fire('AUCTION_HOUSE_SHOW'); Q.pick(701); Q.n:SetText('5'); Q.cap:SetText(80); Q.buy.scripts.OnClick(); pump()")
+        self.assertIn("over your limit of 80c each. Nothing was bought.", self.e("Q.status.text")); self.assertEqual(self.e("#PAID"), 0)
+
+    # 97: a name that isn't in the price list is looked up on the auction house.
+    def test_lookup_by_name(self):
+        self.pane()
+        self.x("""C_AuctionHouse.SendBrowseQuery = function(q) QUERY = q end; C_AuctionHouse.GetBrowseResults = function() return { { itemKey = { itemID = 9001 }, minPrice = 4500, totalQuantity = 3 }, { itemKey = { itemID = 9002 }, minPrice = 900, totalQuantity = 1 } } end
+            fire('AUCTION_HOUSE_SHOW'); Q.find:SetText('Rare Thing'); Q.enter()""")
+        self.assertEqual(self.e("QUERY.searchString"), "Rare Thing")
+        self.x("fire('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')"); self.assertIn("2 things match", self.e("Q.status.text")); self.assertTrue(self.e("Q.sug[2]:IsShown()"))
+        self.x("Q.sug[1].scripts.OnClick()"); self.assertEqual(self.e("Q.id"), 9001); self.assertEqual(self.e("PLAIN(Q.lv[1].cell[1].text)"), "45s")
+
+    # 98: on Investments, buys are investments: the Trades target and hold time come filled in; otherwise you pick.
+    def test_buy_to_resell(self):
+        self.x("MarketTrader_Data.timed = { { 3, 701, 100, 50, 150, 30, 80 } }")
+        self.pane("Investments"); self.x("fire('AUCTION_HOUSE_SHOW'); Q.pick(701)")
+        self.assertEqual((self.e("Q.aim:GetText()"), self.e("Q.days")), ("1s 50c", 3)); self.assertIn("Trades: hold 3 days.", self.e("Q.info.text"))
+        self.x("Q.n:SetText('6'); Q.cap:SetText(100); NS.Refresh()"); self.assertIn("Sold at 1s 50c: +2s 55c after the cut.", self.e("PLAIN(Q.status.text)"))
+        self.x("Q.buy.scripts.OnClick(); pump(); Q.buy.scripts.OnClick()"); self.assertEqual(list(self.e("PAID").values()), ["701x6"])
+        self.assertEqual((self.e("MarketTraderDB.intent[701].kind"), self.e("MarketTraderDB.intent[701].sell")), ("timed3", 150))
+        self.x("Q.pick(702); Q.n:SetText('1'); Q.cap:SetText(900); Q.buy.scripts.OnClick()"); self.assertIn("Pick how long you'll hold it", self.e("Q.status.text"))
+        self.x("Q.dayB[3].scripts.OnClick(); Q.buy.scripts.OnClick(); pump(); Q.buy.scripts.OnClick()")
+        self.assertEqual(self.e("MarketTraderDB.intent[702].kind"), "timed7")
+
+    # 97/98: beside the page, under it, or one at a time, and nothing overlaps with an item showing.
+    def test_pane_layout(self):
+        import test_windows
+        self.x(test_windows.CHECK.replace("plain_", "PLAIN").replace("width_", "WIDE"))
+        self.x("LIVE = { { unitPrice = 90, quantity = 10 }, { unitPrice = 100, quantity = 20 }, { unitPrice = 13000000, quantity = 50000 } }; fire('AUCTION_HOUSE_SHOW')")
+        for w, h, mode in ((1000, 700, "side"), (560, 700, "under"), (420, 450, "alone")):
+            for page in ("Shopping", "Investments"):
+                self.x(f"MarketTraderDB.ui.main.w, MarketTraderDB.ui.main.h = {w}, {h}; NS.Open('main'); NS.ApplyUI(); NS.OpenTab('{page}'); Q = MarketTraderFrame.{page}.pane; Q.pick(701); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 701); Q.lv[3].scripts.OnClick()")
+                self.assertEqual(self.e("Q.mode"), mode)
+                if mode == "alone":
+                    self.assertFalse(self.e("Q:IsShown()")); self.x(f"MarketTraderFrame.{page}.paneBtn.scripts.OnClick()")
+                    self.assertTrue(self.e("Q:IsShown()")); self.assertFalse(self.e(f"MarketTraderFrame.{page}:IsShown()"))
+                self.assertTrue(self.e("Q.lv[3]:IsVisible()"))
+                if self.e("problems ~= nil"): self.assertEqual(self.e("problems(MarketTraderFrame)"), "", (w, h, page))
+                if mode == "alone": self.x("Q.back.scripts.OnClick()"); self.assertTrue(self.e(f"MarketTraderFrame.{page}:IsShown()"))
+
+    def test_pane_layout_text_sizes(self):
+        import test_windows, itertools
+        self.x(test_windows.CHECK.replace("plain_", "PLAIN").replace("width_", "WIDE"))
+        self.x("LIVE = { { unitPrice = 90, quantity = 10 }, { unitPrice = 100, quantity = 20 }, { unitPrice = 13000000, quantity = 50000 } }; fire('AUCTION_HOUSE_SHOW')")
+        bad = []
+        for text, (w, h), page in itertools.product((80, 125, 150), ((340, 390), (500, 420), (640, 540), (1000, 700), (1400, 900)), ("Shopping", "Investments")):
+            self.x(f"MarketTraderDB.ui.text, MarketTraderDB.ui.main.w, MarketTraderDB.ui.main.h = {text}, {w}, {h}; NS.Open('main'); NS.ApplyUI(); NS.OpenTab('{page}'); P = MarketTraderFrame.{page}; Q = P.pane; P.paneOnly = true; Q.pick(701); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 701); Q.lv[3].scripts.OnClick(); NS.Refresh()")
+            p = self.e("problems(MarketTraderFrame)")
+            if p: bad.append((text, w, h, page, self.e("Q.mode"), p))
+            self.x("P.paneOnly = false; NS.Refresh()")
+            p = self.e("problems(MarketTraderFrame)")
+            if p: bad.append((text, w, h, page, "list", p))
+        self.assertEqual(bad, [], "\n".join(map(str, bad[:6])))

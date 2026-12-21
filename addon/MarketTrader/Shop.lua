@@ -221,7 +221,7 @@ function ns.CraftInsteadNow(id, qty)
                         local net = gain - secs * ns.TimeValue()
                         local hour = gain / math.max(1, secs) * 3600
                         if gain > 0 and net > 0 and hour >= ns.T("craftHour") and (not best or net > best.net) then
-                            best = { product = way[1], way = way, crafts = crafts, makes = made, uses = crafts * uses, who = who, learn = state == "learn" or nil, gain = gain, net = net, secs = secs, hour = hour, other = other }
+                            best = { product = way[1], way = way, crafts = crafts, makes = made, uses = crafts * uses, who = who, state = state, prof = way[3], learn = state == "learn" or nil, gain = gain, net = net, secs = secs, hour = hour, other = other }
                         end
                     end
                 end
@@ -232,8 +232,20 @@ function ns.CraftInsteadNow(id, qty)
     local mins = best.secs / 60
     best.text = ("Worth more crafted: %d %s into %d %s, %s more than selling them, %s of crafting (about %s an hour).%s"):format(best.uses, ns.GoodName(id), math.floor(best.makes + 1e-9), ns.GoodName(best.product),
         ns.Money(math.floor(best.gain)), mins < 1 and "under a minute" or "about " .. math.floor(mins + .5) .. " min", ns.Money(math.floor(best.hour)),
-        best.learn and " " .. best.who .. " can learn it (the trainer's fee isn't counted)." or best.who and best.who ~= ns.char and " " .. best.who .. " knows it." or best.who and " You know it." or "")
+        ns.CrafterText(best))
     return best
+end
+
+-- 96. Who makes it, always by name: "Zug (you) knows it.", or that the addon hasn't seen their recipes yet.
+function ns.CrafterText(b)
+    if not b.who then return "" end
+    local name = b.who .. (b.who == ns.char and " (you)" or "")
+    if b.state == "learn" then return (" %s can learn it (the trainer's fee isn't counted)."):format(name) end
+    if b.state == "unread" then
+        local prof = tostring(b.prof or "the profession")
+        return (" |cffffb060%s has %s, but the addon hasn't seen %s recipes yet: open %s's %s window to check.|r"):format(name, prof, b.who == ns.char and "your" or b.who .. "'s", b.who, prof)
+    end
+    return (" %s knows it."):format(name)
 end
 
 -- Which in-between steps a plan buys ready-made instead of making, and why. nil if none.
@@ -319,4 +331,72 @@ function ns.ShopCheck(rows, say)
         C_Timer.After(5, on)
     end
     step(0)
+end
+
+---------------------------------------------------------------------------------------------------
+-- 97/98. The price check: names as you type, the next price levels, and buying for yourself or to resell.
+local names, namesFor
+local function allNames()
+    if names and namesFor == MarketTrader_Data.names then return names end
+    names, namesFor = {}, MarketTrader_Data.names
+    local seen = {}
+    local function add(id, n)
+        id = tonumber(id)
+        if id and n and n ~= "" and not seen[id] then seen[id] = true; names[#names + 1] = { id = id, name = n, low = n:lower() } end
+    end
+    for id, n in pairs(MarketTrader_Data.names or {}) do add(id, n) end
+    for id, d in pairs(MarketTrader_Data.items or {}) do add(id, type(d) == "table" and d[1]) end
+    for id, n in pairs(ns.DB.names or {}) do add(id, tostring(n)) end
+    return names
+end
+function ns.ForgetNames() names = nil end
+-- Up to `most` items whose name matches: starting with the words first, then a word starting with them, then anywhere.
+function ns.ItemSuggest(words, most)
+    words = tostring(words or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    if #words < 2 then return {} end
+    local out = {}
+    for _, x in ipairs(allNames()) do
+        local at = x.low:find(words, 1, true)
+        if at then
+            local rank = at == 1 and 0 or x.low:sub(at - 1, at - 1) == " " and 1 or 2
+            out[#out + 1] = { id = x.id, name = x.name, rank = rank, priced = ns.Item(x.id) and 0 or 1 }
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.rank ~= b.rank then return a.rank < b.rank end
+        if a.priced ~= b.priced then return a.priced < b.priced end
+        if #a.name ~= #b.name then return #a.name < #b.name end
+        return a.name < b.name
+    end)
+    for k = #out, (most or 6) + 1, -1 do out[k] = nil end
+    return out
+end
+-- The levels to show: { levels = { { price, units } }, at = when, from = "live" | "scan" | "hourly", stack = can it be bought here }
+function ns.PaneLevels(id)
+    local levels, rough = ns.Book(id)
+    local _, at, from = ns.Newest(id)
+    local stack = select(8, C_Item.GetItemInfo(id))
+    return { levels = levels or {}, rough = rough, at = at, from = ns.IsLive(id) and "live" or from, stack = stack == nil and true or num(stack) > 1 }
+end
+-- The trade the Trades page suggests for it, if any: { kind, sell, days } for an investment buy.
+function ns.TradeFor(id)
+    local best
+    for _, c in ipairs(MarketTrader_Data.timed or {}) do if c[2] == id and (not best or c[1] < best[1]) then best = c end end
+    if best then return { kind = "timed" .. best[1], sell = num(best[5]), days = best[1], from = ("Trades: hold %s"):format(best[1] == 1 and "a day" or best[1] == 7 and "a week" or best[1] .. " days") } end
+    for _, c in ipairs(ns.Chances and ns.Chances() or {}) do
+        if c[2] == id and c[1] ~= "craft" and c[1] ~= "disenchant" and c[1] ~= "route" and num(c[4]) > 0 then
+            local days = ns.HOLD_DAYS and ns.HOLD_DAYS[c[1]] or 3
+            return { kind = c[1], sell = num(c[4]), days = days, from = ("Trades: %s, sell by %d %s"):format(tostring(c[1]), days, days == 1 and "day" or "days") }
+        end
+    end
+end
+-- Buy from the price check. invest = { kind, sell, days } to record it as an investment; nil for your own use, which never
+-- goes on Investments.
+function ns.PaneBuy(id, n, limit, cost, invest, say)
+    if invest then
+        local kind = invest.kind
+        if not (ns.INVEST_KIND and ns.INVEST_KIND[kind]) then kind = "timed" .. (invest.days <= 1 and 1 or invest.days <= 3 and 3 or 7) end
+        ns.Intend(id, kind, invest.sell, invest.days)
+    else ns.DB.intent[id] = { kind = "own", sell = 0, by = 0, at = ns.now() } end
+    ns.BuyGoods({ id = id, n = n, cost = cost, limit = limit, whose = "your" }, say)
 end

@@ -314,7 +314,34 @@ local function listed(j)
     closer(j)
 end
 
+-- 97: a name that isn't in the price list, looked up on the auction house. done(list of { id, name, min, n }) or done(nil, why).
+local lookup
+function ns.LookupName(words, done)
+    if job then return done(nil, "Wait for the scan to finish, then press Enter again.") end
+    if not ns.atAuctionHouse then return done(nil, "It isn't in the price list. Open the auction house and press Enter to look it up there.") end
+    local F, filters = Enum.AuctionHouseFilter or {}, {}
+    for _, k in ipairs({ "PoorQuality", "CommonQuality", "UncommonQuality", "RareQuality", "EpicQuality", "LegendaryQuality" }) do filters[#filters + 1] = F[k] end
+    local this = { words = words, done = done }
+    lookup = this
+    ns.Trace("lookup", words)
+    C_AuctionHouse.SendBrowseQuery({ searchString = words, sorts = { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false }, { sortOrder = Enum.AuctionHouseSortOrder.Name, reverseSort = false } },
+        minLevel = 0, maxLevel = 0, filters = filters, itemClassFilters = {} })
+    C_Timer.After(6, function() if lookup == this then lookup = nil; done(nil, "No answer from the auction house. Press Enter to try again.") end end)
+end
 function ns.BrowseAnswer()
+    if lookup and not job then
+        local l, out = lookup, {}
+        lookup = nil
+        for _, r in ipairs(C_AuctionHouse.GetBrowseResults() or {}) do
+            local id = r.itemKey and r.itemKey.itemID
+            if id and #out < 8 then
+                local name = C_Item.GetItemInfo(id) or ns.GoodName(id)
+                out[#out + 1] = { id = id, name = name, min = num(r.minPrice), n = num(r.totalQuantity) }
+                if ns.DB.names and name and name ~= "" then ns.DB.names[id] = name end
+            end
+        end
+        return l.done(out)
+    end
     local j = job
     if not j or j.phase ~= "list" then return end
     local rows = #C_AuctionHouse.GetBrowseResults()
@@ -325,7 +352,7 @@ function ns.BrowseAnswer()
     if C_AuctionHouse.HasFullBrowseResults() then return listed(j) end
     ask(j, function() C_AuctionHouse.RequestMoreBrowseResults() end)
 end
-function ns.BrowseFailed() if job and job.phase == "list" then stop("the auction house couldn't send its list. Try again in a minute.") end end
+function ns.BrowseFailed() if lookup and not job then local l = lookup; lookup = nil; return l.done(nil, "The auction house couldn't answer. Try again in a minute.") end; if job and job.phase == "list" then stop("the auction house couldn't send its list. Try again in a minute.") end end
 function ns.SearchAnswer(id, levels)
     local j = job
     if not j or j.phase ~= "look" or j.waiting ~= id then return end

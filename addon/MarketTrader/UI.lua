@@ -297,6 +297,251 @@ local function span(p, count, rows)
 end
 
 -- A page that lists things: a line of text on top, rows that scroll, and a count at the bottom.
+---------------------------------------------------------------------------------------------------
+-- 97/98. The price check pane: beside Shopping (for you; never an investment) and beside Investments (to resell). Type a
+-- name (suggestions come up as you type), see the next 10 price levels, click one to fill in "everything up to here",
+-- then Buy and Confirm: two clicks, never over your price.
+function ns.AgeText(ts)
+    local m = math.max(0, math.floor((ns.now() - ts) / 60))
+    return m < 2 and "just now" or m < 60 and m .. " min ago" or m < 120 and "an hour ago" or m < 2880 and math.floor(m / 60) .. " hours ago" or math.floor(m / 1440) .. " days ago"
+end
+local function pricePane(page, invest)
+    local q = CreateFrame("Frame", nil, win)                          -- beside its page; on a small window, in its place
+    page.pane, q.invest, q.page = q, invest, page
+    page.paneBtn = button(page, invest and "Buy to resell" or "Price check", function() page.paneOnly = true; ns.Refresh() end)
+    q.back = button(q, "Back to the list", function() page.paneOnly = false; ns.Refresh() end)
+    q.title, q.findLabel, q.info, q.status = text(q, "title"), text(q, "small"), text(q, "small"), text(q, "small")
+    q.title:SetText(invest and "Buy to resell" or "Price check, for you"); q.title:SetWordWrap(false)
+    q.findLabel:SetText("Item"); q.info:SetMaxLines(3); q.status:SetMaxLines(3)
+    local function say(words)
+        q.said = words
+        if words and words:find("^Bought") then C_Timer.After(2, function() if q.load then q.load() end end) end
+        ns.Refresh()
+    end
+    q.say = say
+    function q.pick(id, name, extra)
+        q.id, q.name, q.extra, q.sugList, q.said = id, name or ns.GoodName(id), extra, nil, nil
+        q.find:SetText(q.name); q.find:ClearFocus(); q.n:SetText(""); q.cap:SetText("")
+        if invest then
+            q.trade = ns.TradeFor(id)
+            local d = ns.Item(id)
+            q.days = q.trade and q.trade.days or nil
+            q.aim:SetText(q.trade and q.trade.sell or d and d.usual > 0 and d.usual or "")
+        end
+        q.load()
+    end
+    function q.load()
+        if not q.id then return ns.Refresh() end
+        if ns.atAuctionHouse then
+            q.checking = true
+            ns.Levels(q.id, function(levels) q.checking = nil; if not levels then q.said = "No live answer: these are the last prices the addon has." end; ns.Refresh() end)
+        end
+        ns.Refresh()
+    end
+    function q.enter()
+        local words = (q.find:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if words == "" then return end
+        local id = ns.IdFromName(words)
+        if id and id > 0 then return q.pick(id) end
+        local list = ns.ItemSuggest(words, 6)
+        if #list > 0 then return q.pick(list[1].id, list[1].name) end
+        say("Looking it up on the auction house...")
+        ns.LookupName(words, function(found, why)
+            if not found then return say(why) end
+            if #found == 0 then return say(("Nothing called %s is for sale."):format(words)) end
+            if #found == 1 then return q.pick(found[1].id, found[1].name, found[1]) end
+            q.sugList, q.said = found, ("%d things match: pick one."):format(#found); ns.Refresh()
+        end)
+    end
+    q.find = editBox(q, function(words) q.sugList = ns.ItemSuggest(words, 6); q.said = nil; ns.Refresh() end)
+    q.find:SetScript("OnEnterPressed", function(e) e:ClearFocus(); q.enter() end)
+    q.find:SetScript("OnEscapePressed", function(e) e:ClearFocus(); q.sugList = nil; ns.Refresh() end)
+    q.check = button(q, "Check", function() if not ns.atAuctionHouse then say("Open the auction house for live prices.") else q.load() end end)
+    q.sugBox = CreateFrame("Frame", nil, q); q.sugBox:SetFrameLevel((q:GetFrameLevel() or 1) + 20)
+    q.sugBox.bg = q.sugBox:CreateTexture(nil, "BACKGROUND"); q.sugBox.bg:SetAllPoints(); q.sugBox.bg:SetColorTexture(.08, .09, .1, .98)
+    q.sug = {}
+    for i = 1, 8 do
+        local b = button(q.sugBox, "", function(self) local x = q.sugList and q.sugList[i]; if x then q.pick(x.id, x.name, x.min and x or nil) end end)
+        q.sug[i] = b
+    end
+    q.lv = {}
+    for i = 1, 10 do
+        local r = CreateFrame("Button", nil, q)
+        r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints()
+        r:SetHighlightTexture("Interface\\Buttons\\WHITE8X8"); r:GetHighlightTexture():SetVertexColor(1, 1, 1, .1)
+        r.cell = {}
+        for k = 1, 5 do r.cell[k] = text(r, "small"); r.cell[k]:SetWordWrap(false) end
+        r:SetScript("OnClick", function() q.choose(i) end)
+        q.lv[i] = r
+    end
+    function q.choose(i)
+        local levels = q.levels or {}
+        if not levels[i] then return end
+        local run = 0
+        for k = 1, i do run = run + levels[k][2] end
+        q.n:SetText(tostring(run)); q.cap:SetText(levels[i][1]); q.said = nil
+        ns.Refresh()
+    end
+    q.nLabel, q.capLabel = text(q, "small"), text(q, "small"); q.nLabel:SetText("How many"); q.capLabel:SetText("Most each")
+    q.n = editBox(q, function() q.said = nil; ns.Refresh() end)
+    q.cap = moneyBox(q, function() q.said = nil; ns.Refresh() end)
+    if invest then
+        q.aimLabel, q.dayLabel = text(q, "small"), text(q, "small"); q.aimLabel:SetText("Sell at"); q.dayLabel:SetText("Sell within")
+        q.aim = moneyBox(q, function() q.said = nil; ns.Refresh() end)
+        q.dayB = {}
+        for k, d in ipairs({ 1, 3, 7 }) do q.dayB[k] = button(q, d == 1 and "1 day" or d .. " days", function() q.days = d; q.said = nil; ns.Refresh() end); q.dayB[k].days = d end
+    end
+    -- What typed amounts would cost, cheapest first: cost, units found, the dearest price reached.
+    function q.cost(n)
+        local cost, got, top = 0, 0, 0
+        for _, l in ipairs(q.levels or {}) do
+            if got >= n then break end
+            local take = math.min(l[2], n - got)
+            cost, got, top = cost + take * l[1], got + take, l[1]
+        end
+        return cost, got, top
+    end
+    q.buy = button(q, "Buy", function()
+        if not q.id then return say("Type an item first.") end
+        local n = tonumber(q.n:GetText() or "")
+        if not n or n < 1 or n ~= math.floor(n) then return say("Type how many, or click a price level.") end
+        local cost, got, top = q.cost(n)
+        local cap = ns.ParseMoney(q.cap:GetText()) or top
+        if got < n then return say(("Only %d are listed in these levels. Lower How many."):format(got)) end
+        if cap <= 0 then return say("Type the most you'd pay for each.") end
+        local plan
+        if invest then
+            local sell = ns.ParseMoney(q.aim:GetText())
+            if not sell or sell <= 0 then return say("Type the price you'll sell at.") end
+            if not q.days then return say("Pick how long you'll hold it: 1, 3 or 7 days.") end
+            plan = { kind = q.trade and q.trade.days == q.days and q.trade.kind or "timed" .. q.days, sell = sell, days = q.days }
+        end
+        ns.PaneBuy(q.id, n, cap, cost, plan, say)
+    end)
+    -- Lay it all out in a box w wide and h high.
+    function q.layout(w, h, t)
+        q.w, q.t = w, t
+        at(q.title, 0, -2, 0)
+        local y = 22 * t
+        at(q.findLabel, 0, -y - 4 * t)
+        q.find:ClearAllPoints(); q.find:SetPoint("TOPLEFT", 36 * t, -y); q.find:SetSize(w - 36 * t - 62 * t, 20 * t)
+        q.check:ClearAllPoints(); q.check:SetPoint("TOPRIGHT", 0, -y); q.check:SetSize(56 * t, 20 * t)
+        q.sugBox:ClearAllPoints(); q.sugBox:SetPoint("TOPLEFT", 32 * t, -y - 21 * t); q.sugBox:SetWidth(w - 32 * t - 62 * t)
+        for i, b in ipairs(q.sug) do b:ClearAllPoints(); b:SetPoint("TOPLEFT", 2, -2 - (i - 1) * 19 * t); b:SetSize(w - 32 * t - 62 * t - 4, 18 * t) end
+        y = y + 26 * t
+        local small = h < 300 * t                                     -- a short box: fewer lines of words
+        q.info:SetMaxLines(small and 2 or 3); q.status:SetMaxLines(small and 2 or 3)
+        at(q.info, 0, -y, 0); q.info:SetHeight((small and 28 or 40) * t); y = y + (small and 30 or 42) * t
+        -- the bottom: amount line(s), invest line(s), Buy, status
+        local capW, n1 = q.cap:Needs(20 * t), 56 * t + 46 * t + 10
+        local oneLine = n1 + 62 * t + capW <= w
+        local aimW = invest and q.aim:Needs(20 * t) or 0
+        local investOne = invest and (48 * t + aimW + 10 + 66 * t + 3 * 50 * t <= w)
+        local bottom = (oneLine and 24 or 48) * t + (invest and (investOne and 24 or 48) * t or 0) + 24 * t + (small and 28 or 40) * t
+        local rowH = 16 * t
+        q.rowsShown = math.max(1, math.min(10, math.floor((h - y - 16 * t - bottom) / rowH)))
+        local colW = { .27, .13, .17, .25, .18 }
+        local function cols(r, cells, yy)
+            local x = 0
+            for k = 1, 5 do local c = cells[k]; c:ClearAllPoints(); c:SetPoint("TOPLEFT", r, "TOPLEFT", x + 2, yy); c:SetWidth(w * colW[k] - 4); x = x + w * colW[k] end
+        end
+        q.colHeads = q.colHeads or {}
+        if #q.colHeads == 0 then for k, word in ipairs({ "Price each", "Here", "Total", "Cost", "vs usual" }) do q.colHeads[k] = text(q, "dim"); q.colHeads[k]:SetText(word); q.colHeads[k]:SetWordWrap(false) end end
+        cols(q, q.colHeads, -y); y = y + 16 * t
+        for i, r in ipairs(q.lv) do
+            r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, -y - (i - 1) * rowH); r:SetSize(w, rowH)
+            cols(r, r.cell, -1)
+            r.wanted = i <= q.rowsShown
+        end
+        y = y + q.rowsShown * rowH + 6 * t
+        at(q.nLabel, 0, -y - 4 * t); q.n:ClearAllPoints(); q.n:SetPoint("TOPLEFT", 56 * t, -y); q.n:SetSize(46 * t, 20 * t)
+        if oneLine then at(q.capLabel, n1, -y - 4 * t); q.cap:ClearAllPoints(); q.cap:SetPoint("TOPLEFT", n1 + 62 * t, -y); y = y + 24 * t
+        else y = y + 24 * t; at(q.capLabel, 0, -y - 4 * t); q.cap:ClearAllPoints(); q.cap:SetPoint("TOPLEFT", 62 * t, -y); y = y + 24 * t end
+        q.cap:SetSize(capW, 20 * t)
+        if invest then
+            at(q.aimLabel, 0, -y - 4 * t); q.aim:ClearAllPoints(); q.aim:SetPoint("TOPLEFT", 48 * t, -y); q.aim:SetSize(aimW, 20 * t)
+            local x = 48 * t + aimW + 10
+            if not investOne then y = y + 24 * t; x = 0 end
+            at(q.dayLabel, x, -y - 4 * t); x = x + 66 * t
+            for k, b in ipairs(q.dayB) do b:ClearAllPoints(); b:SetPoint("TOPLEFT", x + (k - 1) * 50 * t, -y); b:SetSize(46 * t, 20 * t) end
+            y = y + 24 * t
+        end
+        q.buy:ClearAllPoints(); q.buy:SetPoint("TOPLEFT", 0, -y); q.buy:SetSize(80 * t, 20 * t)
+        q.back:ClearAllPoints(); q.back:SetPoint("TOPRIGHT", 0, -y); q.back:SetSize(110 * t, 20 * t)
+        y = y + 24 * t
+        at(q.status, 0, -y, 0); q.status:SetHeight((small and 28 or 40) * t)
+    end
+    -- Fill it in from the newest prices.
+    function q.draw()
+        local id, t = q.id, q.t or 1
+        local list = q.sugList
+        q.sugBox:SetShown(list ~= nil and #list > 0)
+        for i, b in ipairs(q.sug) do
+            local x = list and list[i]
+            b:SetShown(x ~= nil and i <= 6)
+            if x then b:SetText(x.name .. (x.min and ("  |cffaaaaaa%s|r"):format(ns.Money(x.min)) or "")) end
+        end
+        if list then q.sugBox:SetHeight(math.min(#list, 6) * 19 * t + 4) end
+        local data = id and ns.PaneLevels(id)
+        local levels = data and data.levels or {}
+        if id and #levels == 0 and q.extra and q.extra.min > 0 then levels = { { q.extra.min, math.max(1, q.extra.n) } } end
+        q.levels = levels
+        local d = id and ns.Item(id)
+        local usual = d and d.usual > 0 and d.usual or nil
+        if not id then
+            q.info:SetText(invest and "Type an item to buy to resell. It goes on Investments with the price you'll sell at and when by. Items the Trades page suggests come with its target filled in."
+                or "Type an item to see what it costs now and buy it. These buys are for you: they never go on Investments.")
+        else
+            local held = ns.AllStock and ns.AllStock()[id]
+            local bits = { "|cffffd100" .. q.name .. "|r" }
+            if usual then bits[#bits + 1] = "usually " .. ns.Money(usual) end
+            if d and d.rate then bits[#bits + 1] = ("about %d sell a day"):format(math.floor(d.rate + .5)) end
+            if held and held.total > 0 then bits[#bits + 1] = ("you hold %d"):format(held.total) end
+            local when = q.checking and "Checking live prices..." or data.from == "live" and ("Live at %s."):format(date("%H:%M", data.at))
+                or ("From %s at %s (%s).%s"):format(data.from == "your scan" and "your scan" or "the price update", date("%H:%M", num(data.at)), ns.AgeText(num(data.at)), ns.atAuctionHouse and " Press Check for live prices." or " Live at the auction house.")
+            if not data.stack then when = when .. " |cffffb060It doesn't stack: buy it on the game's Browse tab.|r" end
+            if invest and q.trade then when = when .. " " .. q.trade.from .. "." end
+            q.info:SetText(table.concat(bits, ", ") .. ". " .. when)
+        end
+        local n = tonumber(q.n:GetText() or "") or 0
+        local run, cost = 0, 0
+        for i, r in ipairs(q.lv) do
+            local l = levels[i]
+            r:SetShown(r.wanted and l ~= nil)
+            if l then
+                run, cost = run + l[2], cost + l[1] * l[2]
+                local vs = usual and (l[1] / usual - 1)
+                r.cell[1]:SetText(ns.Money(l[1])); r.cell[2]:SetText(tostring(l[2])); r.cell[3]:SetText(tostring(run)); r.cell[4]:SetText(ns.Money(cost))
+                r.cell[5]:SetText(vs and ((vs <= 0 and "|cff8fd0ae" or "|cffffb060") .. (vs > 0 and "+" or "") .. math.floor(vs * 100 + (vs >= 0 and .5 or -.5)) .. "%|r") or "–")
+                local inside = n > 0 and run - l[2] < n
+                if inside then r.bg:SetColorTexture(.2, .4, .3, .35) else r.bg:SetColorTexture(1, 1, 1, i % 2 == 0 and .03 or 0) end
+            end
+        end
+        for _, c in ipairs(q.colHeads or {}) do c:SetShown(id ~= nil and #levels > 0) end
+        local offer = ns.Offer()
+        local mine = offer and offer.id == id
+        q.buy:SetText(mine and offer.stage == "offer" and "Confirm" or "Buy")
+        q.buy:SetEnabled(id ~= nil and data and data.stack and not (mine and offer.stage == "buying") or false)
+        q.check:SetEnabled(id ~= nil)
+        if invest then for _, b in ipairs(q.dayB) do if q.days == b.days then b.face:SetColorTexture(ns.Face()) else b.face:SetColorTexture(.24, .25, .27, .95) end end end
+        local line = q.said
+        if not line and id and n > 0 then
+            local c, got, top = q.cost(n)
+            if got < n then line = ("Only %d listed in these levels."):format(got)
+            else
+                line = ("%d would cost %s, %s each on average, the dearest at %s."):format(n, ns.Money(c), ns.Money(math.floor(c / n + .5)), ns.Money(top))
+                local sell = invest and ns.ParseMoney(q.aim:GetText())
+                if sell and sell > 0 then
+                    local back = sell * n * (1 - (MarketTrader_Data.cut or 5) / 100)
+                    line = line .. (" Sold at %s: %s%s after the cut."):format(ns.Money(sell), back >= c and "|cff8fd0ae+" or "|cffff7060-", ns.Money(math.floor(math.abs(back - c) + .5))) .. "|r"
+                end
+            end
+        elseif not line and id then line = #levels > 0 and "Click a price level to buy everything up to it, or type how many." or "None for sale in the last prices." end
+        q.status:SetText(line or "")
+    end
+    return q
+end
+
 local function listPage(name, check)
     local p = CreateFrame("Frame", nil, win)
     win[name], p.rows = p, {}
@@ -649,6 +894,32 @@ local function fitKits(p, w, h, t)
     p.pages:ClearAllPoints(); p.pages:SetPoint("BOTTOMLEFT", 22, 12)
 end
 
+-- 97/98: a page with a price check beside it (or under it, when the window is narrow). Returns the room left for the list.
+local function splitPane(p, w, h, t)
+    local q = p and p.pane
+    if not q then return w, h end
+    p.paneBtn:ClearAllPoints(); p.paneBtn:SetPoint("BOTTOMRIGHT", -16, 6); p.paneBtn:SetSize(100 * t, 20 * t)
+    local ph = math.floor(math.max(260 * t, math.min(h * .5, (q.invest and 380 or 356) * t)))
+    q.mode = w >= 640 * t and "side" or h - ph >= 200 * t and "under" or "alone"
+    p.paneBtn:SetShown(q.mode == "alone"); q.back:SetShown(q.mode == "alone")
+    if q.mode == "alone" then                                          -- too small for both: one at a time
+        q:ClearAllPoints(); q:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -4); q:SetSize(w - 28, h - 26)
+        q.layout(w - 28, h - 26, t)
+        return w, h
+    end
+    if q.mode == "side" then
+        local pw = math.floor(math.min(400 * t, math.max(300 * t, w * .42)))
+        p:SetPoint("BOTTOMRIGHT", -pw, 0)
+        q:ClearAllPoints(); q:SetPoint("TOPLEFT", p, "TOPRIGHT", 4, 0); q:SetSize(pw - 16, h - 26)
+        q.layout(pw - 16, h - 26, t)
+        return w - pw, h
+    end
+    p:SetPoint("BOTTOMRIGHT", 0, ph)
+    q:ClearAllPoints(); q:SetPoint("TOPLEFT", p, "BOTTOMLEFT", 14, -2); q:SetSize(w - 28, ph - 26)
+    q.layout(w - 28, ph - 26, t)
+    return w, h - ph
+end
+
 local function layoutMain(f)
     local t, w, h = ns.TextScale(), f:GetWidth(), f:GetHeight()
     local per = math.max(2, math.min(#GROUPS, math.floor((w - 20) / (74 * t))))
@@ -679,7 +950,9 @@ local function layoutMain(f)
     local low = h - top                                                               -- pages with a button of their own
     TRADE_ROWS, BANK_ROWS, CRAFT_ROWS = fitList(f.Trades, w, low, t), fitList(f.Bank, w, high, t), fitList(f.Crafting, w, low, t)
     AUCTION_ROWS = fitList(f.Auctions, w, high, t)
-    STOCK_ROWS, SHOP_ROWS, INVEST_ROWS = fitList(f.Stock, w, high, t), fitList(f.Shopping, w, high, t), fitList(f.Investments, w, high, t)
+    local sw, sh2 = splitPane(f.Shopping, w, high, t)
+    local iw, ih = splitPane(f.Investments, w, high, t)
+    STOCK_ROWS, SHOP_ROWS, INVEST_ROWS = fitList(f.Stock, w, high, t), fitList(f.Shopping, sw, sh2, t), fitList(f.Investments, iw, ih, t)
     TODAY_ROWS, RECIPE_ROWS = fitList(f.Today, w, low, t), fitList(f.Recipes, w, low, t)
     fitKits(f.Kits, w, high, t)
     at(f.Results.body, 14, -4, -14)
@@ -1191,6 +1464,7 @@ local function build()
         stopEdit(ns.EditPurchase(e.key, n, each) .. " Break-even and profit use it from now on.")
     end)
     v.editUndo = button(v, "Undo", function() if v.editing then stopEdit(ns.UndoEdit(v.editing.key)) end end)
+    pricePane(v, true)
     v.editCancel = button(v, "Cancel", function() stopEdit(nil) end)
     function v.head(width, t)
         local on = v.editing ~= nil
@@ -1342,6 +1616,7 @@ local function build()
         at(o.note, 14, y - 48 * t, -12)
         return 114 * t
     end
+    pricePane(o, false)
     -- Kits: consumables for your class and spec, raids beside battlegrounds.
     local q = CreateFrame("Frame", nil, win); win.Kits = q
     q.note, q.pages, q.pveTitle, q.pvpTitle = text(q, "small"), text(q, "dim"), text(q, "title"), text(q, "title")
@@ -1649,7 +1924,7 @@ local function buildSide()
         local c = ns.sale and ns.sale.craft; if not c then return end
         GameTooltip:SetOwner(v.craft, "ANCHOR_TOP"); GameTooltip:SetText("Craft instead")
         GameTooltip:AddLine(c.text, 1, 1, 1, true)
-        GameTooltip:AddLine(("Adds %d %s to My list%s, and skips the %s for this session."):format(math.floor(c.makes + 1e-9), ns.GoodName(c.product), c.who and c.who ~= ns.char and ", starting with sending the goods to " .. c.who or "", ns.sale.name), .8, .8, .8, true)
+        GameTooltip:AddLine(("Adds %d %s to %s's list%s, and skips the %s for this session."):format(math.floor(c.makes + 1e-9), ns.GoodName(c.product), c.who or ns.char, c.who and c.who ~= ns.char and ", starting with sending the goods to " .. c.who or "", ns.sale.name), .8, .8, .8, true)
         GameTooltip:Show()
     end)
     v.craft:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1790,7 +2065,7 @@ local function drawSide()
             r.tick:SetShown(can); r.tick:SetChecked(x.ticked and true or false)
             r.title:SetText((x.skipped and "|cff888888" or "|cffffd100") .. x.name .. "|r |cffaaaaaax" .. x.have .. (x.listed > 0 and ", " .. x.listed .. " up" or "") .. (x.who and ", " .. (x.who == ns.char and "your" or x.who .. "'s") .. " " .. x.where or "") .. "|r"
                 .. (x.invest and x.invest.days and (" |cff%sheld %dd|r"):format(x.invest.late and "ffb060" or "aaaaaa", x.invest.days) or "")
-                .. (x.craft and not x.skipped and (" |cff8fd0aecraft: +%s|r"):format(ns.Money(math.floor(x.craft.gain))) or ""))
+                .. (x.craft and not x.skipped and (" |cff8fd0aecraft: +%s%s|r"):format(ns.Money(math.floor(x.craft.gain)), x.craft.state == "unread" and "?" or "") or ""))
             x.deal = (x.who and "Good to sell, " .. (x.who == ns.char and "in your mailbox" or "on " .. x.who) or ns.STATE[x.state]) .. ((x.state == 1 or x.state == 2 or x.who) and (": %d%s"):format(x.qty, x.price > 0 and " at about " .. ns.Money(x.price) or "") or "")
             r.deal:SetText(x.skipped and "|cff888888skipped|r" or x.pin and (x.away and "|cff888888" .. x.tag .. "|r" or "|cff" .. (x.pin == 1 and "ffb060" or "8fd0ae") .. x.tag .. "|r" .. (can and (" |cffaaaaaa%d|r"):format(x.qty) or ""))
                 or can and ("%d at %s"):format(x.qty, ns.Money(x.price)) or "|cff" .. TINT[x.state] .. (x.who and (x.who == ns.char and "in your post" or "on " .. x.who) or ns.STATE[x.state]) .. "|r")
@@ -2187,6 +2462,15 @@ function ns.Refresh()
         end
     end
     for _, name in ipairs(PAGES) do if win[name] then win[name]:SetShown(name == tab) end end
+    for _, name in ipairs({ "Shopping", "Investments" }) do                -- 97/98: the price check beside, under, or instead of the page
+        local p = win[name]
+        if p and p.pane then
+            local alone = p.pane.mode == "alone"
+            if not alone then p.paneOnly = false end
+            p.pane:SetShown(name == tab and (not alone or p.paneOnly or false))
+            if name == tab and alone and p.paneOnly then p:Hide() end
+        end
+    end
     local D = MarketTrader_Data
     local from, scanned = ns.PricesFrom()
     local age = ns.PriceAge()
@@ -2242,7 +2526,7 @@ function ns.Refresh()
     elseif tab == "Bank" then pcall(ns.HoldSoon); drawBank()
     elseif tab == "Crafting" then pcall(ns.HoldSoon); drawCraft()
     elseif tab == "Stock" then pcall(ns.HoldSoon); drawStock()
-    elseif tab == "Shopping" then pcall(ns.HoldSoon); drawShop()
+    elseif tab == "Shopping" then pcall(ns.HoldSoon); drawShop(); win.Shopping.pane.draw()
     elseif tab == "Kits" then pcall(ns.HoldSoon); drawKits()
     elseif tab == "Investments" then
         local p, I = win.Investments, ns.Investments()
@@ -2251,6 +2535,7 @@ function ns.Refresh()
             or ("Invested %s in %d. Worth %s at today's prices, %s at their targets: |cff%s%s%s|r expected. Hover over a line for advice."):format(ns.Money(I.invested), #I.rows, ns.Money(I.now), ns.Money(I.expected),
                 I.expected >= I.invested and "8fd0ae" or "ff7060", I.expected >= I.invested and "+" or "-", ns.Money(math.abs(I.expected - I.invested))))
         p.table.fill(I.rows, off)
+        p.pane.draw()
     elseif tab == "Results" then
         local lines = {}
         for _, p in ipairs({ { "Last 24 hours", 86400 }, { "Last 7 days", 604800 }, { "Last 30 days", 2592000 } }) do
