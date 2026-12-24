@@ -161,6 +161,10 @@ local function place(w)
     f:SetSize(within(s.w or d.w, minW, wide / k), within(s.h or d.h, minH, high / k))
     f:ClearAllPoints()
     local y = s.y and within(s.y, math.min(high, f:GetHeight() * k), high) / k
+    if ah and w.key == "sell" and ah.GetHeight and ah:GetHeight() then         -- 104: the Sell panel runs the auction house's full height
+        local hh = ah:GetHeight() * (ah:GetEffectiveScale() / f:GetEffectiveScale())
+        if hh and hh > 0 then f:SetHeight(math.max(minH, hh)) end
+    end
     if ah and s.side == "LEFT" then f:SetPoint("TOPRIGHT", ah, "TOPLEFT", -4, 0)
     elseif ah then f:SetPoint("TOPLEFT", ah, "TOPRIGHT", 4, 0)
     elseif s.dock == "LEFT" and y then f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 0, y)

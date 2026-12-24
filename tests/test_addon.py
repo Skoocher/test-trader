@@ -141,13 +141,13 @@ class Addon(unittest.TestCase):
     def test_sell_ticks_and_session_skip(self):
         self.silk()
         self.lua.execute("""NS.sale = nil; SlashCmdList.MARKETTRADER('sell'); V = MarketTraderSideFrame; R = V.rows[1]""")
-        self.assertTrue(self.lua.eval("NS.SellList()[1].ticked")); self.assertTrue(self.lua.eval("R.tick:IsShown() and R.tick:GetChecked()"))
-        self.assertIn("1 ticked", self.lua.eval("PLAIN(V.top.text)")); self.assertIn("after the cut", self.lua.eval("V.top.text")); self.assertEqual(self.lua.eval("V.post.text"), "Start (1 ticked)")
+        self.assertTrue(self.lua.eval("NS.SellList()[1].ticked")); self.assertTrue(self.lua.eval("R.list:IsShown() and R.skipB:IsShown()"))
+        self.assertIn("Ready to sell: 1", self.lua.eval("PLAIN(V.top.text)")); self.assertIn("after the cut", self.lua.eval("V.top.text")); self.assertEqual(self.lua.eval("V.post.text"), "List Next (1 left)")
         self.lua.execute("V.post.scripts.OnClick(); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227)"); self.assertEqual(self.lua.eval("NS.sale.id"), 14227); self.assertEqual(self.lua.eval("NS.sale.stage"), "ready")
-        self.lua.execute("R.tick:SetChecked(false); R.tick.scripts.OnClick()")
+        self.lua.execute("R.skipB.scripts.OnClick()")
         self.assertEqual(self.lua.eval("NS.sale.stage"), "idle"); self.assertIn("skipped until you log out", self.lua.eval("(NS.postStatus and NS.postStatus.text or '') .. ' | ' .. (NS.sale and NS.sale.note or '')"))
         self.assertTrue(self.lua.eval("NS.SellList()[1].skipped")); self.assertIsNone(self.lua.eval("NS.SellList()[1].ticked")); self.assertEqual(self.lua.eval("PLAIN(R.deal.text)"), "skipped")
-        self.assertIn("Nothing ticked", self.lua.eval("V.top.text")); self.assertTrue(self.lua.eval("V.skipped:IsShown()")); self.assertEqual(self.lua.eval("V.skipped.text"), "1 skipped: bring back")
+        self.assertIn("Ready to sell: 0", self.lua.eval("PLAIN(V.top.text)")); self.assertTrue(self.lua.eval("V.skipped:IsShown()")); self.assertEqual(self.lua.eval("V.skipped.text"), "1 skipped: bring back")
         self.lua.execute("NS.sale = { stage = 'idle' }; NS.PrepareNext()"); self.assertEqual(self.lua.eval("NS.sale.stage"), "idle")            # not lined up again
         self.lua.execute("SAID = {}; NS.reminded = nil; NS.Remind()"); self.assertEqual(self.lua.eval("#SAID"), 0)                               # no reminders for it
         self.lua.execute("V.skipped.scripts.OnClick()"); self.assertTrue(self.lua.eval("NS.SellList()[1].ticked")); self.assertEqual(self.lua.eval("NS.sale.id"), 14227); self.assertFalse(self.lua.eval("V.skipped:IsShown()"))
@@ -528,12 +528,9 @@ class Addon(unittest.TestCase):
 
     def test_amount_slider_and_box_move_together(self):
         self.silk(); self.prepare(); self.lua.execute("V = MarketTraderSideFrame; function typed(box, s) if box.Type then box:Type(s) else box.text = s; box.scripts.OnTextChanged(box, true) end end")
-        self.assertEqual((self.lua.eval("V.slide.min"), self.lua.eval("V.slide.max"), self.lua.eval("V.slide.value"), self.lua.eval("V.qty.text")), (1, 400, 100, "100"))
-        self.lua.execute("V.slide:SetValue(400)"); self.assertEqual(self.lua.eval("V.qty.text"), "400")
-        self.lua.execute("typed(V.qty, '37')"); self.assertEqual((self.lua.eval("V.slide.value"), self.lua.eval("V.qty.text")), (37, "37"))
+        self.assertEqual(self.lua.eval("V.qty.text"), "100")
         self.lua.execute("typed(V.qty, '')"); self.assertEqual(self.lua.eval("V.qty.text"), "")                  # you can clear it to type a new number
-        self.lua.execute("typed(V.qty, '9999')"); self.assertEqual((self.lua.eval("V.slide.value"), self.lua.eval("V.qty.text")), (400, "9999"))
-        self.lua.execute("V.slide:SetValue(1); click('Post')"); self.assertEqual(self.posts(), ["14227x1@7299/2"])
+        self.lua.execute("typed(V.qty, '1'); click('List Next')"); self.assertEqual(self.posts(), ["14227x1@7299/2"])
 
     OWN = """SAID = {}; OWNED = { { auctionID = 11, itemKey = { itemID = 14227 }, quantity = 60, buyoutAmount = 7500, status = 0, timeLeftSeconds = 7200 }, { auctionID = 12, itemKey = { itemID = 14227 }, quantity = 40, buyoutAmount = 7500, status = 0, timeLeftSeconds = 7200 },
             { auctionID = 13, itemKey = { itemID = 13463 }, quantity = 5, buyoutAmount = 9000, status = 0 } }; MarketTraderDB.owned.Alt = { '14227:9:9000', 0, T }
@@ -647,7 +644,7 @@ class Addon(unittest.TestCase):
             R = P.table.rows; function names() local t = {}; for _, r in ipairs(R) do if r:IsVisible() then t[#t + 1] = r.x.name end end return table.concat(t, ',') end
             function cells(i) local t = {}; for k, c in ipairs(R[i].cells) do if c:IsShown() then t[#t + 1] = PLAIN(c.text) end end return table.concat(t, ' | ') end
             function tip(i) local title, lines = P.table.tip(R[i].x); return title .. ': ' .. PLAIN(table.concat(lines, ' ')) end""")
-        self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Fur"); self.assertIn("3 of 5 trades, best expected profit a day first.", self.lua.eval("P.note.text"))
+        self.assertEqual(self.lua.eval("names()"), "Gem,Weed,Fur"); self.assertIn("3 of 5 trades · best expected profit a day first", self.lua.eval("P.note.text"))
         self.assertTrue(self.lua.eval("cells(2)").endswith("Weed falling | Any time | 10s 40c | 13s | +97s 50c | +76s 44c")); self.assertEqual(self.lua.eval("R[2].box.text"), "50")
         self.assertTrue(self.lua.eval("R[2].x.best"))                                                   # one of the three best
         t = self.lua.eval("tip(2)")
@@ -774,8 +771,8 @@ class Addon(unittest.TestCase):
         self.lua.execute("""SlashCmdList.MARKETTRADER()
             for _, n in ipairs({ 'Results', 'Export', 'Settings', 'Auctions', 'Trades', 'Sell' }) do click(n) end
             SlashCmdList.MARKETTRADER('sell'); NS.CloseSide(); fire('AUCTION_HOUSE_SHOW')
-            for _, f in ipairs(ALL) do if rawget(f, 'row') and f.kind == 'Button' and f:IsVisible() then f.scripts.OnClick(f); break end end
-            fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227); click('8 hours'); click('Post')""")
+            MarketTraderSideFrame.rows[1].hit.scripts.OnClick()
+            fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227); click('8 hours'); click('List Next')""")
         self.assertEqual(self.posts(), ["14227x100@7299/3"])
 
     def test_gear_is_recorded_when_it_changes(self):
@@ -795,7 +792,7 @@ class Addon(unittest.TestCase):
         self.lua.execute("BAGS = { { itemID = 14227, stackCount = 50 } }; NS.Hold(); I = NS.Investments()"); self.assertEqual(list((r.name, r.n) for r in self.lua.eval("I.rows").values()), [("Ironweb Spider Silk", 50)])   # used up or moved elsewhere
         self.lua.execute("SlashCmdList.MARKETTRADER('invest')"); self.assertTrue(self.lua.eval("MarketTraderFrame.Investments:IsShown()"))
         self.lua.execute("SlashCmdList.MARKETTRADER('cooldowns')"); self.assertTrue(self.lua.eval("MarketTraderFrame.Crafting:IsShown() and MarketTraderFrame.Crafting.cool"))
-        self.lua.execute("NS.Open('main'); click('Investments')"); self.assertIn("Invested 20g in 1. Worth 45g 12s at today's prices, 42g 75s at their targets: +22g 75s expected.", self.lua.eval("PLAIN(MarketTraderFrame.Investments.note:GetText())"))
+        self.lua.execute("NS.Open('main'); click('Investments')"); self.assertIn("Invested 20g · 1 lots · now 45g 12s · at target 42g 75s · +22g 75s", self.lua.eval("PLAIN(MarketTraderFrame.Investments.note:GetText())"))
         self.assertEqual(self.lua.eval("PLAIN(MarketTraderFrame.Investments.table.rows[1].cells[8].text)"), "Due")
         self.assertIn("\nI|%d|all|14227~50~4000~3 days~9000~1897638200" % self.lua.eval("T"), self.lua.eval("NS.Export()"))
         # Remove one line (two clicks), then clear the rest from Settings (two clicks). The log keeps them.

@@ -242,5 +242,5 @@ end
 function ns.WatchReady(id)
     local x = ns.WatchInfo(id)
     if not x or x.n <= 0 then return x and x.purpose == "me" and ("You already hold %d, and keep %d."):format(x.have, x.keep) or "Type how many first." end
-    return ns.AddJob(id, x.n)
+    return ns.AddJob(id, x.n, "Cheap ingredients")
 end

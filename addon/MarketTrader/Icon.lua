@@ -124,7 +124,7 @@ function ns.MemoScope(fn, ...)
     if not ok then error(err, 0) end
 end
 function ns.Changed() if ns.memo then ns.memo = {} end end
-for _, name in ipairs({ "SellList", "Investments", "InvestIndex", "MailPlan", "Auctions", "PaidLots" }) do
+for _, name in ipairs({ "SellList", "Investments", "InvestIndex", "MailPlan", "Auctions", "PaidLots", "KnownRecipes" }) do
     local f = ns[name]
     if f then
         ns[name] = function(...)

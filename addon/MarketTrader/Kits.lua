@@ -19,7 +19,7 @@ local num = ns.num
 
 -- What each kind lasts (minutes) until the game has told us, and how many to carry until you say.
 local LASTS = { flask = 120, elixir = 60, food = 15, alcohol = 15, firewater = 30, weapon = 30, blasted = 60 }
-local CARRY = { elixir = 5, food = 10, alcohol = 5, firewater = 5, weapon = 4, potion = 10, rune = 10, tea = 10, stone = 0 }
+local CARRY = { flask = 2, elixir = 5, food = 10, alcohol = 5, firewater = 5, weapon = 4, potion = 10, rune = 10, tea = 10, stone = 0 }
 local SHORT = { ["Elixir of Shadow Power"] = 30, ["Elixir of Nature Power"] = 30, ["Elixir of Fire Power"] = 30, ["Elixir of Frost Power"] = 30, ["Greater Cleric's Elixir"] = 30,
     ["Greater Mageblood Elixir"] = 30, ["Elixir of the Phalanx"] = 30, ["Arcane Elixir"] = 30 }
 -- What each food gives, so "cheapest" only compares foods for the same stat.
@@ -246,8 +246,7 @@ local function line(m, slot, name, kind, k, extra)
     if kind == "food" and mins then mins = math.floor(mins * (1 + .33 * gourmand()) + .5) end
     local r = { key = slot.key, slot = slot, name = name, id = id, kind = kind, each = each, usual = usual, minutes = mins, read = read, note = slot.note, craft = crafter(id), have = held(id), effect = id and ns.Effect(id) }
     if extra then for a, b in pairs(extra) do r[a] = b end end
-    if kind == "flask" then r.carry = math.ceil(num(k.raids) * num(k.hours) / 2 - 1e-9); r.fixed = "raids"
-    elseif kind == "stone" then r.carry, r.free = 0, true
+    if kind == "stone" then r.carry, r.free = 0, true
     else r.carry = m.carry[name] or CARRY[kind] or 5 end
     return r
 end
@@ -401,7 +400,7 @@ function ns.KitPlan(k)
                     end
                     if type(ns.DB.kitHandin) ~= "table" then ns.DB.kitHandin = {} end
                     ns.DB.kitHandin[ns.char or "?"] = r.name
-                elseif r.craft and r.id then ns.AddJob(r.id, r.get); made[#made + 1] = r.get .. " " .. r.name
+                elseif r.craft and r.id then ns.AddJob(r.id, r.get, "Kits"); made[#made + 1] = r.get .. " " .. r.name
                 elseif r.id and r.each > 0 then B[r.id] = math.max(B[r.id] or 0, r.carry); buy[#buy + 1] = r.get .. " " .. r.name
                 elseif not r.free then none[#none + 1] = r.name end
             end

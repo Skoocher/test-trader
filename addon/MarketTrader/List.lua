@@ -37,11 +37,20 @@ function ns.ListPlan(id, price, have, cost)
         for _, r in ipairs(t) do if r[1] >= price and (not row or r[1] < row[1]) then row = r end end      -- the nearest price at or above yours: fewer sell there, so it's the careful choice
         if not row then row, dearer = t[#t], true end
     end
+    -- 99. Busy goods priced at or under the cheapest are first in line: half of what sells in the listing time on a slow day.
+    local slow = MarketTrader_Data.slow and num(MarketTrader_Data.slow[id])
+    local front
+    if slow and slow > 0 then
+        local levels = ns.Book and ns.Book(id)
+        local cheapest = levels and levels[1] and levels[1][1] or d and d.min or 0
+        front = cheapest <= 0 or price <= cheapest
+    end
     local per, best = price * cut() - num(cost), nil
     for k = 1, 3 do
         local n
         if row then n = row[k + 1][which()]; if dearer then n = math.floor(n / 2) end              -- dearer than anything seen: half as many
         elseif d and num(d.rate) > 0 then n = math.floor(d.rate / 24 * HOURS[k] * SHARE) end       -- only a rough idea: a quarter of all sales in that time
+        if front then n = math.max(n or 0, math.floor(slow / 24 * HOURS[k] * .5)) end
         local dep = ns.DepositEach(id, k)
         if n and n >= 1 and dep <= per and (not best or n / HOURS[k] > best.n / HOURS[best.k] * 1.1) then best = { k = k, n = n, dep = dep } end
     end
@@ -50,15 +59,23 @@ function ns.ListPlan(id, price, have, cost)
         return nil, row and "Too few sell at this price to list any safely." or "Not enough is known about its sales to suggest a batch."
     end
     local qty = math.min(have, best.n)
-    local out = { qty = qty, duration = best.k, hours = HOURS[best.k], batch = best.n, deposit = best.dep * qty, each = best.dep, left = have - qty, rough = not row }
+    local out = { qty = qty, duration = best.k, hours = HOURS[best.k], batch = best.n, deposit = best.dep * qty, each = best.dep, left = have - qty, rough = not row, front = front }
     out.why = ("List %d for %d hours, deposit %s: %s."):format(qty, out.hours, ns.Money(out.deposit),
-        row and ("that many of yours would have sold within %d hours %s when the price was like this"):format(out.hours, inTen())
+        front and best.n >= math.floor(slow / 24 * out.hours * .5) and ("you're the cheapest, so first in line: half of a slow day's %d sales in %d hours"):format(slow, out.hours) or row and ("that many of yours would have sold within %d hours %s when the price was like this"):format(out.hours, inTen())
         or "a rough guess from how many sell a day, so watch how it goes")
     if out.left > 0 then out.why = out.why .. (" %d more to list after that."):format(out.left) end
     return out
 end
 
 -- Auction house or vendor, for the whole amount: { vendor = true when a vendor pays more, safer = true when it's a close call, ah, shop, why }.
+-- 102. The least to ask each so the auction house brings at least what a vendor pays, after the cut and the deposits on
+-- listings that don't sell. 0 when no vendor buys it.
+function ns.VendorFloor(id, k)
+    local each = ns.VendorPays(id)
+    if each <= 0 then return 0 end
+    local loss = (1 - ns.Sure() / 100) * ns.DepositEach(id, k or 2)
+    return math.ceil((each + loss) / cut())
+end
 function ns.VendorCheck(id, qty, price, plan)
     local each = ns.VendorPays(id)
     if each <= 0 or not price or price <= 0 then return { ah = (price or 0) * cut() * qty, shop = 0 } end

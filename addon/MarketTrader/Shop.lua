@@ -230,9 +230,8 @@ function ns.CraftInsteadNow(id, qty)
     end
     if not best then return end
     local mins = best.secs / 60
-    best.text = ("Worth more crafted: %d %s into %d %s, %s more than selling them, %s of crafting (about %s an hour).%s"):format(best.uses, ns.GoodName(id), math.floor(best.makes + 1e-9), ns.GoodName(best.product),
-        ns.Money(math.floor(best.gain)), mins < 1 and "under a minute" or "about " .. math.floor(mins + .5) .. " min", ns.Money(math.floor(best.hour)),
-        ns.CrafterText(best))
+    best.text = ("Craft: +%s · %d %s into %d %s · %s · %s/h.%s"):format(ns.Money(math.floor(best.gain)), best.uses, ns.GoodName(id), math.floor(best.makes + 1e-9), ns.GoodName(best.product),
+        mins < 1 and "<1 min" or math.floor(mins + .5) .. " min", ns.Money(math.floor(best.hour)), ns.CrafterText(best))
     return best
 end
 
@@ -399,4 +398,37 @@ function ns.PaneBuy(id, n, limit, cost, invest, say)
         ns.Intend(id, kind, invest.sell, invest.days)
     else ns.DB.intent[id] = { kind = "own", sell = 0, by = 0, at = ns.now() } end
     ns.BuyGoods({ id = id, n = n, cost = cost, limit = limit, whose = "your" }, say)
+end
+
+---------------------------------------------------------------------------------------------------
+-- 101. Every recipe your characters know, priced now: ingredients bought at today's prices, sold at today's cheapest.
+function ns.KnownRecipes()
+    local out, done = {}, {}
+    local cut = 1 - (MarketTrader_Data.cut or 5) / 100
+    for _, r in ipairs(MarketTrader_Data.recipes or {}) do
+        local id = r[1]
+        if not done[id] then
+            done[id] = true
+            local state, who = ns.RecipeState(r[3], id, r[4])
+            if state == "known" or state == "unread" then
+                local m, d = ns.MatsCost(id), ns.Item(id)
+                local sell = d and (d.min > 0 and d.min or d.usual) or 0
+                local vendor = ns.VendorPays and ns.VendorPays(id) or 0
+                local cost = m and m.each or 0
+                local back = math.max(sell * cut, vendor)
+                local secs = ns.CastTime and ns.CastTime(id) or 3
+                local per = m and m.makes or 1
+                local profit = m and back - cost or nil
+                out[#out + 1] = { id = id, name = ns.GoodName(id), prof = r[3], skill = r[4], who = who, state = state, cost = cost, sell = sell, back = back, profit = profit,
+                    hour = profit and profit * per * 3600 / math.max(1, num(secs)) or 0, rate = d and d.rate, missing = m and #m.missing > 0 and m.missing or nil, vendor = vendor > sell * cut, per = per }
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        local pa, pb = a.profit or -1e12, b.profit or -1e12
+        if (pa > 0) ~= (pb > 0) then return pa > 0 end
+        if pa ~= pb then return pa > pb end
+        return a.name < b.name
+    end)
+    return out
 end

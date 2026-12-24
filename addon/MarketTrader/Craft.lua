@@ -101,7 +101,8 @@ local function put(way, crafts, cost, sub)
 end
 
 -- Adds n of a product, and anything your characters should make for it themselves. Returns a message.
-function ns.AddJob(id, n)
+-- from: where it was added (110), e.g. "Worth making" or "Craft instead: 64 Elemental Fire".
+function ns.AddJob(id, n, from)
     n = math.floor(num(n))
     if n < 1 or n > 100000 then return "Type how many to make, from 1 to 100000." end
     local plan = ns.ShopPlan(id, n, false)
@@ -109,6 +110,7 @@ function ns.AddJob(id, n)
     local full = ns.ShopPlan(id, n, true)
     local j = put(plan.way, math.ceil(plan.makes / plan.per - 1e-9), full.total > 0 and math.ceil(full.total / full.makes) or nil)
     if not j then return "None of your characters can make this yet." end
+    if from then j.from = (j.from == nil or j.from == from) and from or "Several places" end
     for _, r in ipairs(plan.rows) do
         if r.how == "craft" then
             for _, way in ipairs(ns.Recipes(r.id)) do if way[5] == 0 and put(way, math.ceil(r.buy / ns.PerCraft(way)), nil, id) then break end end
@@ -139,7 +141,7 @@ function ns.CraftAnswer(x, answer)
     if answer == "buy" then
         local search = ns.atAuctionHouse and ns.ShopSearch(x.name) or "Open the auction house to buy them."
         return ("Buy %d %s at up to about %s each. %s"):format(x.makes, x.name, ns.Money(math.ceil(x.buy * 1.05)), search)
-    elseif answer == "craft" then return ns.AddJob(x.id, x.n)
+    elseif answer == "craft" then return ns.AddJob(x.id, x.n, x.from)
     else
         ns.Watch(x.id, true)
         local w = ns.Watched(x.id)
@@ -380,7 +382,20 @@ function ns.JobRows()
                     table.sort(t)
                     if #t > 0 then out[#out + 1] = { kit = who, depth = 1, title = ("   Kit  |cffaaaaaacarry %s|r"):format(table.concat(t, ", ")), deal = "|cff8fd0aeBuying only what's missing|r", why = "From the Kits page. Everything your characters hold counts, except what's on auction." } end
                 end
-                for _, j in ipairs(jobs) do jobRow(j, 1) end
+                -- 110: grouped by where each craft came from, so a whole group can go at once.
+                local groups, order = {}, {}
+                for _, j in ipairs(jobs) do
+                    local from = j.from or "Added before this update"
+                    if not groups[from] then groups[from] = {}; order[#order + 1] = from end
+                    table.insert(groups[from], j)
+                end
+                for _, from in ipairs(order) do
+                    local g, value = groups[from], 0
+                    for _, j in ipairs(g) do local d = ns.Item(j.id); if d and j.cost and d.min > 0 then value = value + (d.min * (1 - (MarketTrader_Data.cut or 5) / 100) - j.cost) * j.left * j.per end end
+                    out[#out + 1] = { group = g, from = from, who = who, depth = 1, title = ("   |cffd8c98aFrom %s|r"):format(from),
+                        deal = ("%d %s%s"):format(#g, #g == 1 and "craft" or "crafts", value ~= 0 and " · " .. ns.Signed(value) or ""), why = "Remove takes every craft in this group off the list, with the ingredient crafts made for them." }
+                    for _, j in ipairs(g) do jobRow(j, 2) end
+                end
             end
         end
     end
@@ -573,11 +588,37 @@ function ns.MailArrived(list)
 end
 
 local LINE = { alchemy = 171, blacksmithing = 164, leatherworking = 165, tailoring = 197, engineering = 202, enchanting = 333, cooking = 185, ["first-aid"] = 129, mining = 186 }
-local function craft(s, say)
+-- 100. The spell that opens each profession's window (Smelting for mining), by its name in your game's language.
+local OPENS = { alchemy = 2259, blacksmithing = 2018, leatherworking = 2108, tailoring = 3908, engineering = 4036, enchanting = 7411, cooking = 2550, ["first-aid"] = 3273, mining = 2656 }
+local ENGLISH = { alchemy = "Alchemy", blacksmithing = "Blacksmithing", leatherworking = "Leatherworking", tailoring = "Tailoring", engineering = "Engineering", enchanting = "Enchanting", cooking = "Cooking", ["first-aid"] = "First Aid", mining = "Smelting" }
+function ns.ProfSpell(prof)
+    local id = OPENS[prof]
+    local name = id and (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id) or GetSpellInfo and (GetSpellInfo(id)))
+    return name or ENGLISH[prof] or pretty(prof)
+end
+-- Is this profession's window open and ready?
+function ns.ProfOpen(prof)
     local T = C_TradeSkillUI
     local ok, base = pcall(function() return T.IsTradeSkillReady() ~= false and T.GetBaseProfessionInfo() or {} end)
-    local line = LINE[s.job.prof]
-    if not ok or num(base.professionID) ~= line and num(base.parentProfessionID) ~= line then return say(("Open your %s window, then press Craft."):format(pretty(s.job.prof))) end
+    local line = LINE[prof]
+    return ok and base and (num(base.professionID) == line or num(base.parentProfessionID) == line) or false
+end
+-- A Craft pressed with the window shut opens it (the button casts the profession), then crafts once it's ready.
+ns.craftWhenOpen = nil
+function ns.CraftWhenOpen(s, say) ns.craftWhenOpen = { s = s, say = say, at = ns.now() } end
+local craft
+function ns.ProfWindowReady()
+    local w = ns.craftWhenOpen
+    if not w or ns.now() - w.at > 20 or not ns.ProfOpen(w.s.job.prof) then return end
+    ns.craftWhenOpen = nil
+    craft(w.s, w.say)
+end
+craft = function(s, say)
+    local T = C_TradeSkillUI
+    if not ns.ProfOpen(s.job.prof) then
+        ns.CraftWhenOpen(s, say)
+        return say(("Opening %s: it crafts as soon as the window is ready. If it doesn't open, open it yourself and press Craft."):format(ns.ProfSpell(s.job.prof)))
+    end
     local spell = ns.DB.spell[s.job.id]
     if not spell then return say("The addon is still reading your recipes. Try again in a moment.") end
     T.CraftRecipe(spell, s.n)
@@ -596,7 +637,7 @@ function ns.DoStep(s, say)
     elseif s.kind == "collect" then return collect(s, say)
     elseif s.kind == "send" then return send(s, say)
     elseif s.kind == "craft" then return craft(s, say)
-    elseif s.kind == "cooldown" then return say(ns.AddJob(s.id, s.n))
+    elseif s.kind == "cooldown" then return say(ns.AddJob(s.id, s.n, "Cooldowns"))
     elseif s.kind == "handin" then return say(("Talk to Bloodmage %s at the north entrance of the Blasted Lands and hand in the parts. You get %s."):format(s.giver, s.buff))
     elseif s.kind == "list" then
         for _, r in ipairs(ns.SellList()) do

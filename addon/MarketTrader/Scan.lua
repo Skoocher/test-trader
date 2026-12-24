@@ -71,6 +71,9 @@ end
 local live, books = {}, {}
 function ns.Live(id, levels) live[id] = { at = ns.now(), levels = levels }; if ns.Target and ns.Target(id) then pcall(ns.CheckTargets) end end
 function ns.IsLive(id) return live[id] and ns.now() - live[id].at < 900 or false end
+-- The live levels if they're no older than `most` seconds.
+function ns.LiveLevels(id, most) local l = live[id]; if l and ns.now() - l.at <= (most or 120) then return l.levels, l.at end end
+function ns.LiveAt(id) return live[id] and live[id].at end
 local function mine(id)
     local t = {}
     for _, own in pairs(ns.DB.owned) do

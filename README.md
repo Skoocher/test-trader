@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 21 December 2026, for addon version 1.28.0.
+For WoW Forever, EU PvP Horde. Guide written 24 December 2026, for addon version 1.29.0.
 
 You get two things:
 
@@ -349,6 +349,12 @@ The history doesn't say how many were for sale at each price, so those figures a
 
 ## The Crafting tab
 
+**All known (1.29)** lists every recipe any of your characters knows, priced now: who knows it, the ingredients bought at today's prices, the sale price (or a vendor's, marked **v**, when that pays more), profit each, gold an hour and roughly how many sell a day. Profitable ones come first; losses are red at the bottom, and **Hide losses** hides them. A name with **?** is a character whose profession window the addon hasn't read: open it once. **Add** puts it on My list.
+
+**Opening the profession window (1.29).** On My list, a craft whose profession window is shut shows **Open**: clicking it casts the profession (it's the game's own button, so it isn't blocked), and the craft starts as soon as the window is ready. If it doesn't start, press **Craft**. Not in combat.
+
+**My list by source (1.29).** Each character's crafts are grouped by where they came from: Worth making, All known, Search, Craft instead (with the goods it replaces), Kits, Cheap ingredients or Cooldowns. Each group has **Remove** for all of it, and each craft its own **Remove**, which also takes away the ingredient crafts made only for it; both ask **Sure?** first. Crafts added before 1.29 sit under "Added before this update".
+
 **Worth making** lists crafts that should sell at a profit. Each one says what it costs to make, what to list it at and one of two things:
 
 - **List when made** (green): it pays at today's price and normally sells within a day. If today's price is under its usual one, it says **below usual**, and the tooltip says by how much.
@@ -450,10 +456,11 @@ Open **Shopping > Kits** (or `/mkt kits`). Choose a class and spec, a tier and t
 - **Also covered:** an alcohol slot (Stamina; on for tanks, off for others), Thistle Tea for rogues and ferals (it shares the runes' cooldown, not the potions'), and Mighty Rage Potion for warriors and druids only. In Cat Form only its +60 Strength counts.
 - **Durations** are read from each item's tooltip in game, as hotfixes keep changing them. The guides' figures are used only until then.
 
-**How many.** Flasks last 2 hours and survive death, so they're counted from **Raid nights** × **hours each**. Everything else is how many you want to **Carry**: type it in the box. The starting amounts are:
+**How many.** Everything, flasks included, is how many you want to **Carry**: type it in the box (1.29 dropped Raid nights and hours each). The raid picker stays, because it decides which flask suits you. The starting amounts are:
 
 | Kind | Carry |
 |---|---|
+| Flask | 2 |
 | Elixirs | 5 |
 | Food | 10 |
 | Alcohol and firewater | 5 |
@@ -468,7 +475,7 @@ Open **Shopping > Kits** (or `/mkt kits`). Choose a class and spec, a tier and t
 - **Next best for the gold:** no flask.
 - **Budget:** the main elixir, food and the cheapest stone or oil.
 
-The top shows the flasks for your raid nights, and what topping up the rest costs, now and at usual prices.
+The top shows what topping up costs, now and at usual prices.
 
 **Blasted Lands buffs.** Press **Use** on the Blasted Lands line and **Switch** to choose R.O.I.D.S., Ground Scorpok Assay, Lung Juice Cocktail, Cerebral Cortex Compound or Gizzard Gum. Its parts appear under it with their prices. The buff binds when you get it, you can carry only one, and it's lost on death, so it's one set of parts per character.
 
@@ -619,7 +626,20 @@ It can only show a bank you have opened with the addon on.
 
 ## Listing in batches (the Sell panel)
 
-The panel opens beside the auction house by itself. You can also type `/mkt sell`. To open it by hand instead, untick **Open the Sell panel with the auction house** in Settings.
+The panel opens beside the auction house by itself, fixed to its right side, and closes with it. You can also type `/mkt sell`. To open it by hand instead, untick **Open the Sell panel with the auction house** in Settings.
+
+**How it's laid out (1.29).**
+- **Top:** "Ready to sell: 13" and what they'd bring after the cut; how many prices are checked and how long ago; **Scan** (checks every ticked price again) and **Full window**.
+- **Tabs:** **Sell** (this list), **Buy** (the price check, for you) and **Auctions** (your auctions here, undercut ones marked; click one for the Auctions page).
+- **Ticks:** **Crafted only**, **Hide losses** (anything below your break-even or vendor value; "At a loss: 1" counts them) and **Investments first** (on by default).
+- **Each row:** the name in its quality colour with its tag (at target, 2 days overdue, held 3d, craft: +9g); "checked" in green once its live price is in, and the deposit; then **46 @ 45s 29c = 20g 83s · paid 30s 12c · +15s 17c each** (crafted goods say "made"; no record says "paid –"). On the right: the amount, **List** (posts that row now) and **x** (skips it this session; **+** brings it back). A coloured mark on the left edge: green ready, amber overdue, red a loss.
+- **Prices are checked in the background** while the panel is open at the auction house, one at a time, so List and List Next never wait. Your own searches always go first.
+- **Click a row's name** to open its choices above the footer: the advice, the choices, amount, price, length, what you paid for exactly these and the break-even, what you'd get back, **Craft instead**, **Report** and **Skip**.
+- **Footer:** the listing length for everything (**Auto** picks per item; click for 2, 8 or 24 hours), the deposit total, the status line ("Listed 46 Elixir of the Mongoose at 45s 29c"), and **List Next (13 left)**, which posts the item shown, or the top ticked one. Your Post key does the same. One click, one auction.
+
+**Bigger batches for busy goods (1.29).** When your price is at or under the cheapest on the auction house and the item sells 100 or more a day, it lists half of what sold in the listing time on a slow day (the one that 9 days in 10 beat), rather than the careful amount. The advice says so: "you're the cheapest, so first in line". Otherwise the careful rule stays: a quarter of past sales at your price, on the worst day in ten.
+
+**Never below vendor value (1.29).** Suggested prices never go under what a vendor pays, after the 5% cut and the deposit lost on listings that don't sell. A price you type below that says "Sell to a vendor instead" and needs a second click of List to post.
 
 **Investments to list now.** At the top of Up next, under that heading, are investments at their target, past their sell-by, or in their best selling hours now, each with a tag ("at target", "2 days overdue", "sells best now"). Overdue ones come first, then those at target, then the rest, most profit first. Those in your bags are ticked, so Post goes through them first, unless the price is below what you paid. Ones in the bank, the mailbox or on another character are grey ("in your bank", "on Wárr") and never lined up for posting. The filters below apply to them too.
 
@@ -634,7 +654,7 @@ Where and Show are remembered. The line under the list says how many match, e.g.
 
 **Before you over-list.** If the amount would make more listed across all your characters than usually sells in the listing time, it says so under what you'd get back, e.g. "That makes 400 listed across your characters (300 already), but about 120 usually sell in 24 hours."
 
-It has three parts, divided by lines:
+Before 1.29 it had three parts; the opened item still shows them:
 - **Now listing:** the item being prepared, how many are in your bags, and the advice for that item only. While it fetches the live price it says **Checking [item]...**, and the boxes stay empty, so you never see the last item's figures. For investments, a line gives the target and sell-by date, e.g. "Target 32s 97c by Wed 23, on track", amber once the sell-by date has passed. **Report** (top right) opens a box with everything about the item to copy: each purchase and sale, the letter each came from, how the price and break-even were worked out, and the addon's last 20 steps. Character names only. `/mkt report Minor Arcane Elixir` does the same for any item.
 - **Your listing:** the choices, amount, price, listing length, what you paid for exactly these (oldest first) and the break-even, what you'd get back, then **Post** and **Skip**. Under Post, a status line says what happened to the last post: "Listed 1 Star Ruby at 82s 47c" in green until the next post, problems in amber ("Not listed: ..."), and "Listing..." in grey while it waits. It stays in the compact panel. **Skip** leaves this item for the session, like unticking it, and lines up the next one. For goods you bought, it also shows the profit on what you paid after the cut, updating as you type, or **Loses** in amber.
 - **Up next:** the tick list below. Rows alternate light and dark, the item being prepared is in your class colour, and skipped ones are grey. Goods you bought carry a small **held 5d** tag, amber once past the sell-by date.
@@ -736,6 +756,16 @@ Beside the Shopping page is a **Price check** for things you buy for yourself, a
 - **To resell (Investments):** each buy goes on Investments with a price to sell at and a sell-by. If the Trades page suggests the item, its target and hold time are filled in (and named). Otherwise the target starts at the usual price and you pick **1 day**, **3 days** or **7 days**. The line under Buy also shows the profit at that price after the cut.
 - Gear and other goods that don't stack show their prices, but buy them on the game's Browse tab.
 - Trades keeps its own **Buy** buttons, which also record investments. Daily-cycle trades bought there now show on Investments too.
+
+## Tables (1.29)
+
+- **Sort by any heading:** click a heading; click again to reverse (an arrow shows which way). Numbers sort biggest first, names A to Z. Each table remembers its order.
+- **Column widths:** drag the edge of a heading. Each table remembers its widths.
+- **Put back:** Settings, **Put every table's columns and sorting back to normal**.
+- **Clearer rows:** stripes on every other row (**Row stripes** slider in Settings), thin lines between columns (**Lines between table columns**), and rows coloured by state with a mark on the left edge: green act now, amber wait or check, red a loss.
+- **Numbers by meaning:** profit green with +, loss red with -, chance from grey to green, today's price green over what you paid and red under.
+- **Shorter words:** headings are short (Buy, Sell, Each, Qty, Profit, Exp/day, Ret, Odds, Gold/h) and page notes are one line of figures; the explanations are in the tooltips.
+- **Scrolling** only redraws the rows: the lists are kept from the last full redraw, so the mouse wheel doesn't lag.
 
 ## Windows and settings
 

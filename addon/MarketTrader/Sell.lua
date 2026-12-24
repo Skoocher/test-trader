@@ -259,7 +259,7 @@ function ns.SellList(all)
         if stored > 0 and not have[id] then row(id, stored, true) end
     end
     if all then for _, r in ipairs(ns.AwayList()) do if not ns.sessionSkip[r.id] then out[#out + 1] = r end end end
-    ns.PinInvestments(out, held, all)
+    if ns.DB.ui.investFirst ~= false then ns.PinInvestments(out, held, all) end
     -- 94: investments to list now at the top; then this character's goods (by state, then profit), this character's
     -- mailbox, and the other characters' goods, most profitable first.
     local function group(r) return r.pin and 0 or not r.who and 1 or r.who == ns.char and 2 or 3 end
@@ -458,11 +458,18 @@ function ns.Reprice()
         s.duration, period = ns.Period(d, s.qty)
         period = (lwhy and lwhy .. " " or "") .. period
     end
+    if ns.DB.ui.sellHours then s.duration = ns.DB.ui.sellHours end           -- 104: one listing length for everything, if you picked one
     local was = s.paid
     paidNow()
     if s.paid and s.paid ~= was then                                      -- a different amount: a different set of goods
         floor = ns.BreakEven(s.paid, deposit)
         if s.price < floor then note = ("The price is %s, below your break-even of %s for these %d. Set to break-even; it may be better to wait."):format(ns.Money(s.price), ns.Money(floor), s.qty); s.price = floor end
+    end
+    local vf = ns.VendorFloor(s.id, s.duration)
+    s.vendorFloor = vf > 0 and vf or nil
+    if vf > 0 and s.price < vf then                                   -- 102: never suggested below what a vendor pays
+        note = ("Never below vendor: a vendor pays %s each, so %s here after the cut and deposits. Or sell it to a vendor."):format(ns.Money(ns.VendorPays(s.id)), ns.Money(vf)) .. " " .. note
+        s.price = vf
     end
     local vc = ns.VendorCheck(s.id, s.have, s.price, lp)
     if vc.vendor then note = vc.why .. " " .. note elseif vc.safer then note = note .. " " .. vc.why end
@@ -490,16 +497,18 @@ function ns.Fetch(row)
     if ns.atBank then ns.TakeOut(tell) else tell(ns.sale.note) end
 end
 
-function ns.Prepare(row)
+-- quick: the List buttons (104), which use prices checked in the last 2 minutes rather than asking again.
+function ns.Prepare(row, quick)
     if row.state == AWAY then ns.sale = { note = row.name .. " x" .. row.have .. ": " .. row.why, stage = "idle" }; return tell(ns.sale.note) end
     if row.bank then return ns.Fetch(row) end
     if not ns.atAuctionHouse then ns.sale = { note = "Open the auction house first.", stage = "idle" }; return tell(ns.sale.note) end
     local old = ns.sale
     if old and old.stage == "checking" and old.id and old.id ~= row.id then ns.CancelSearch(old.id) end
     if not ns.Location(row.id) then ns.sale = { note = row.name .. " isn't a stacking good. List it on the game's own Sell tab" .. (row.price > 0 and " at about " .. ns.Money(math.max(row.price, row.paid and ns.BreakEven(row.paid) or 0)) or "") .. ".", stage = "idle" }; return tell(ns.sale.note) end
-    ns.sale = { id = row.id, name = row.name, qty = math.max(1, row.qty > 0 and row.qty or math.min(row.have, ns.Batch(row.id))), have = row.have,
+    local want = ns.rowQty and ns.rowQty[row.id]                          -- 104: an amount typed on the row
+    ns.sale = { id = row.id, name = row.name, qty = want and want > 0 and math.min(want, row.have) or math.max(1, row.qty > 0 and row.qty or math.min(row.have, ns.Batch(row.id))), have = row.have,
         paid = row.paid, price = row.price, guess = row.price, listed = row.listed, duration = 2, stage = "checking", target = row.target, hours = row.hours, craft = row.craft, invest = row.invest }
-    ns.sale.asked = ns.sale.qty
+    ns.sale.asked = not (want and want > 0) and ns.sale.qty or nil
     ns.Trace("prepare", row.name .. " x" .. ns.sale.qty)
     if ns.postStatus and ns.postStatus.tone ~= "good" then ns.postStatus = nil end        -- a problem with the last item isn't one with this
     tell("Checking live prices for " .. row.name .. "...")
@@ -509,7 +518,23 @@ function ns.Prepare(row)
         this.levels, this.stage, this.nolive = levels or {}, "ready", not levels
         ns.Reprice()
     end
+    local fresh = quick and ns.LiveLevels(row.id, 120)                   -- 104: checked in the last 2 minutes: ready at once
+    if fresh then return ready(fresh) end
     ns.Levels(row.id, ready)
+end
+
+-- 104. While the Sell panel is open at the auction house, the prices of what's ticked are checked in the background, one at
+-- a time, so posting never waits. Your own searches always go first.
+function ns.CheckAllSoon(force)
+    if not ns.atAuctionHouse or (ns.Scanning and ns.Scanning()) then return end
+    local n = 0
+    for _, r in ipairs(ns.SellList()) do
+        if r.ticked and not r.who and not r.bank and n < 20 then
+            n = n + 1
+            local at = ns.LiveAt(r.id)
+            if (force or not at or ns.now() - at > 600) and not ns.Checking(r.id) then ns.Levels(r.id, function() ns.RefreshSoon() end, true) end
+        end
+    end
 end
 
 -- Craft instead: the crafts go on My list, and the raw goods are skipped for the session.
@@ -517,7 +542,7 @@ function ns.CraftInsteadSale()
     local s = ns.sale
     local c = s and s.craft
     if not c then return end
-    local said = ns.AddJob(c.product, math.floor(c.makes + 1e-9))
+    local said = ns.AddJob(c.product, math.floor(c.makes + 1e-9), ("Craft instead: %d %s"):format(math.floor(num(c.uses) + .5), ns.sale and ns.sale.name or "goods"))
     ns.Trace("craft", ("%s into %s"):format(s.name, ns.GoodName(c.product)))
     ns.SetSkip(s.id, true)
     ns.Say(said)
@@ -638,6 +663,12 @@ function ns.Post(qtyText, priceText)
         return status(("Only %d %s left in your bags: change the amount, then click Post."):format(inBags, s.name))
     end
     if s.stage == "confirm" and (qty ~= s.qty or price ~= s.price) then s.stage = "ready" end
+    -- 102: a typed price under the vendor floor needs a second click.
+    local vf = ns.VendorFloor(s.id, s.duration)
+    if vf > 0 and price < vf and s.belowVendor ~= price then
+        s.belowVendor = price
+        return status(("Sell to a vendor instead: a vendor pays %s each, more than %s brings after the cut. Click Post again to list anyway."):format(ns.Money(ns.VendorPays(s.id)), ns.Money(price)))
+    end
     s.qty, s.price, s.bagsAtPost = qty, price, inBags
     if C_AuctionHouse.IsThrottledMessageSystemReady and C_AuctionHouse.IsThrottledMessageSystemReady() == false then
         return status("The auction house is still busy with the last request. Click Post again in a moment.")
@@ -722,19 +753,19 @@ function ns.SellFilterText()
     return table.concat(t, ", ")
 end
 
-function ns.PrepareNext(done)
+function ns.PrepareNext(done, quick)
     if not ns.atAuctionHouse or (ns.sale and ns.sale.stage ~= "idle") then return end
     local list = ns.SellList()
     for _, r in ipairs(list) do                                       -- goods you just cancelled to relist come first
         if r.ticked and not r.bank and ns.SellFilter(r) and ns.DB.cancelled and ns.DB.cancelled[r.id] then
-            ns.Prepare(r)
+            ns.Prepare(r, quick)
             if done and ns.sale then ns.sale.done = done end
             return
         end
     end
     for _, r in ipairs(list) do
         if r.ticked and not r.bank and ns.SellFilter(r) then
-            ns.Prepare(r)
+            ns.Prepare(r, quick)
             if done and ns.sale then ns.sale.done = done end
             return
         end

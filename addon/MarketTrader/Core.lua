@@ -369,7 +369,7 @@ local pump
 local function send(req)
     checking = req
     req.tries = req.tries + 1
-    ns.Trace("search", ns.GoodName and ns.GoodName(req.id) or req.id)
+    if not req.bg then ns.Trace("search", ns.GoodName and ns.GoodName(req.id) or req.id) end
     C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(req.id), { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }, false)
     C_Timer.After(5, function()
         if checking ~= req then return end
@@ -385,13 +385,37 @@ function pump()
     if not ready() then C_Timer.After(.5, pump); return end
     send(table.remove(queue, 1))
 end
-function ns.Levels(id, done)
-    if checking and checking.id == id then table.insert(checking.done, done); return end
-    for _, q in ipairs(queue) do if q.id == id then table.insert(q.done, done); return end end
-    queue[#queue + 1] = { id = id, done = { done }, tries = 0 }
+-- bg: a background check for the Sell list (104). Yours always go first: a background check in the way waits its turn again.
+function ns.Levels(id, done, bg)
+    if checking and checking.id == id then table.insert(checking.done, done); if not bg then checking.bg = nil end; return end
+    for k, q in ipairs(queue) do
+        if q.id == id then
+            table.insert(q.done, done)
+            if not bg and q.bg then q.bg = nil; table.remove(queue, k); table.insert(queue, 1, q) end
+            if not bg and checking and checking.bg then local old = checking; checking = nil; old.tries = 0; queue[#queue + 1] = old end
+            pump(); return
+        end
+    end
+    local req = { id = id, done = { done }, tries = 0, bg = bg or nil }
+    if bg then queue[#queue + 1] = req
+    else
+        local at = 1
+        while queue[at] and not queue[at].bg do at = at + 1 end
+        table.insert(queue, at, req)
+        if checking and checking.bg then local old = checking; checking = nil; old.tries = 0; queue[#queue + 1] = old end
+    end
     pump()
 end
-function ns.SearchBusy() return checking ~= nil or #queue > 0 end
+function ns.SearchBusy()
+    if checking and not checking.bg then return true end
+    for _, q in ipairs(queue) do if not q.bg then return true end end
+    return false
+end
+function ns.Checking(id)
+    if checking and checking.id == id then return true end
+    for _, q in ipairs(queue) do if q.id == id then return true end end
+    return false
+end
 -- You moved on to another item: stop waiting for the old one's answer.
 function ns.CancelSearch(id)
     for k = #queue, 1, -1 do if queue[k].id == id then table.remove(queue, k) end end
@@ -613,7 +637,7 @@ local reading
 local function readSoon()                                -- the window fills in over a moment, and announces it several times
     if reading then return end
     reading = true
-    C_Timer.After(.6, function() reading = false; pcall(ns.ReadRecipes) end)
+    C_Timer.After(.6, function() reading = false; pcall(ns.ReadRecipes); if ns.ProfWindowReady then pcall(ns.ProfWindowReady) end end)
 end
 on.TRADE_SKILL_SHOW, on.TRADE_SKILL_LIST_UPDATE, on.NEW_RECIPE_LEARNED = readSoon, readSoon, readSoon
 function on.OWNED_AUCTIONS_UPDATED()

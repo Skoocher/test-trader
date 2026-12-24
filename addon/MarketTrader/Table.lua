@@ -4,7 +4,37 @@
 local _, ns = ...
 local GAP, BUTTON, BOX, ROW, HEAD = 6, 56, 46, 28, 26
 local function widths(name) if type(ns.DB.cols) ~= "table" then ns.DB.cols = {} end; if not name then return {} end; ns.DB.cols[name] = ns.DB.cols[name] or {}; return ns.DB.cols[name] end
-function ns.ResetColumns() ns.DB.cols = {} end
+function ns.ResetColumns() ns.DB.cols = {}; ns.DB.sorts = {} end
+
+-- 106/107: sort by any heading, stripes, guide lines, and rows and numbers coloured by what they mean.
+local function sorts(name) if type(ns.DB.sorts) ~= "table" then ns.DB.sorts = {} end; return name and ns.DB.sorts[name] end
+local TINT = { good = { .35, .85, .55 }, warn = { 1, .72, .25 }, bad = { 1, .35, .3 } }
+function ns.StripeAlpha() return (ns.DB.ui and tonumber(ns.DB.ui.stripe) or 8) / 100 end
+function ns.Guides() return not (ns.DB.ui and ns.DB.ui.guides == false) end
+-- A cell's words as something to sort by: money in copper, else the first number, else the words.
+local function plainText(t) return tostring(t or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("^%s+", "") end
+function ns.SortValue(text)
+    local t = plainText(text)
+    if t == "" or t == "–" or t == "-" then return nil end
+    local sign = t:match("^([%+%-])") == "-" and -1 or 1
+    local money = t:match("^[%+%-]?%s*(%d+[gsc][%d%sgsc]*)")
+    if money and ns.ParseMoney then local m = ns.ParseMoney(money); if m then return sign * m end end
+    local n = t:match("^[%+%-]?(%d+%.?%d*)")
+    if n then return sign * tonumber(n) end
+    return t:lower()
+end
+-- Profit and loss: green with a +, red with a -.
+function ns.Signed(copper, exact)
+    copper = math.floor((copper or 0) + .5)
+    return (copper >= 0 and "|cff8fd0ae+" or "|cffff7060-") .. ns.Money(math.abs(copper), exact) .. "|r"
+end
+-- A chance, grey when unlikely to green when likely.
+function ns.ChanceText(p)
+    if not p then return "–" end
+    local pct = math.floor(p * 100 + .5)
+    local c = pct >= 80 and "8fd0ae" or pct >= 60 and "c8d88a" or pct >= 40 and "ffd100" or "999999"
+    return ("|cff%s%d%%|r"):format(c, pct)
+end
 
 -- cols: { key, label, wide = width at normal text size, keep = lower ones go first when it's narrow, right = numbers, sort = key, get = function(x) }
 --       A column with box = true holds the amount box instead of text.
@@ -18,7 +48,16 @@ function ns.Table(parent, cols, o)
         local h = CreateFrame("Button", nil, parent)
         h.label = ns.Text(h, "small"); h.label:SetPoint("TOPLEFT"); h.label:SetPoint("BOTTOMRIGHT"); h.label:SetJustifyH(c.right and "RIGHT" or "LEFT"); h.label:SetJustifyV("BOTTOM")
         h.label:SetWordWrap(true); h.label:SetMaxLines(2)
-        if c.sort then h:SetScript("OnClick", function() o.sort(c.sort) end) end
+        h:SetScript("OnClick", function()
+            if o.nosort then return end
+            local st = sorts(o.name) or {}
+            local key = c.sort or c.key
+            if o.sort and not c.sort then return end                          -- tables that sort themselves: only their own headings
+            st = { key = key, rev = st.key == key and not st.rev or false }
+            if o.name then ns.DB.sorts[o.name] = st end
+            if o.sort then o.sort(c.sort) end
+            if ns.Refresh then ns.Refresh() end
+        end)
         -- The grip on the heading's right edge: drag it to resize the column.
         local g = CreateFrame("Frame", nil, h); h.grip = g; g:EnableMouse(true); g:SetPoint("TOPRIGHT", GAP / 2 + 3, 0); g:SetPoint("BOTTOMRIGHT", GAP / 2 + 3, 0); g:SetWidth(GAP + 2)
         g.mark = g:CreateTexture(nil, "OVERLAY"); g.mark:SetColorTexture(1, .82, 0, .6); g.mark:SetAllPoints(); g.mark:Hide()
@@ -35,6 +74,8 @@ function ns.Table(parent, cols, o)
         T.head[k] = h
     end
     T.line = parent:CreateTexture(nil, "ARTWORK"); T.line:SetColorTexture(.5, .5, .5, .35); T.line:SetHeight(1)
+    T.guides = {}
+    for k = 2, #cols do T.guides[k] = parent:CreateTexture(nil, "BORDER"); T.guides[k]:SetColorTexture(1, 1, 1, .07); T.guides[k]:SetWidth(1) end
     local boxCol
     for k, c in ipairs(cols) do if c.box then boxCol = k; c.get = c.get or function() return "" end end end
     if o.box and not boxCol then T.boxHead = ns.Text(parent, "small"); T.boxHead:SetWordWrap(false); T.boxHead:SetText("|cffd8c98aHow many|r") end
@@ -48,9 +89,17 @@ function ns.Table(parent, cols, o)
         local r = T.rows[i]
         if r then return r end
         r = CreateFrame("Frame", nil, parent); T.rows[i] = r; r:EnableMouse(true)
-        r.shade = r:CreateTexture(nil, "BACKGROUND"); r.shade:SetAllPoints(); r.shade:SetColorTexture(1, 1, 1, i % 2 == 0 and .04 or 0)
-        r:SetScript("OnEnter", function() r.shade:SetColorTexture(1, 1, 1, .1); tip(r) end)
-        r:SetScript("OnLeave", function() r.shade:SetColorTexture(1, 1, 1, i % 2 == 0 and .04 or 0); GameTooltip:Hide() end)
+        r.shade = r:CreateTexture(nil, "BACKGROUND"); r.shade:SetAllPoints()
+        r.edge = r:CreateTexture(nil, "ARTWORK"); r.edge:SetPoint("TOPLEFT"); r.edge:SetPoint("BOTTOMLEFT"); r.edge:SetWidth(3); r.edge:Hide()
+        function r.paint(hover)
+            local c = r.state and TINT[r.state]
+            local a = (i % 2 == 0 and ns.StripeAlpha() or 0) + (hover and .08 or 0)
+            if c then r.shade:SetColorTexture(c[1], c[2], c[3], .07 + a) else r.shade:SetColorTexture(1, 1, 1, a) end
+            r.edge:SetShown(c ~= nil); if c then r.edge:SetColorTexture(c[1], c[2], c[3], .9) end
+        end
+        r.paint()
+        r:SetScript("OnEnter", function() r.paint(true); tip(r) end)
+        r:SetScript("OnLeave", function() r.paint(); GameTooltip:Hide() end)
         r.cells = {}
         for k, c in ipairs(cols) do local f = ns.Text(r, "small"); f:SetWordWrap(true); f:SetMaxLines(2); f:SetJustifyH(c.right and "RIGHT" or "LEFT"); f:SetJustifyV("MIDDLE"); r.cells[k] = f end
         if o.box then
@@ -108,6 +157,10 @@ function ns.Table(parent, cols, o)
         T.line:ClearAllPoints(); T.line:SetPoint("TOPLEFT", x, y - (HEAD + 1) * t); T.line:SetWidth(w)
         local top = y - (HEAD + 4) * t
         T.n = math.max(1, math.floor((h - (HEAD + 4) * t) / high))
+        for k, g in pairs(T.guides) do                                     -- guide lines between the columns
+            g:SetShown(shown[k] and ns.Guides() or false)
+            if shown[k] then g:ClearAllPoints(); g:SetPoint("TOPLEFT", xs[k][1] - GAP / 2, y); g:SetHeight((HEAD + 4) * t + T.n * high) end
+        end
         for i = 1, T.n do
             local r = row(i)
             r:ClearAllPoints(); r:SetPoint("TOPLEFT", x, top - (i - 1) * high); r:SetSize(w, high)
@@ -128,15 +181,52 @@ function ns.Table(parent, cols, o)
         return T.n
     end
 
+    -- The list in the order you picked by clicking a heading (worked out once per list and order).
+    local function ordered(list)
+        local st = sorts(o.name)
+        if o.nosort or not st or not st.key then return list end
+        if o.sort then                                                     -- sorted by its own code: only the direction is ours
+            if not st.rev or (o.sorted and o.sorted() ~= st.key) then return list end
+        end
+        if T.cacheFor == list and T.cacheKey == st.key and T.cacheRev == st.rev then return T.cache end
+        local out = {}
+        if o.sort then for i = #list, 1, -1 do out[#out + 1] = list[i] end
+        else
+            local col
+            for _, c in ipairs(cols) do if c.key == st.key then col = c end end
+            if not col then return list end
+            local vals = {}
+            for i, x in ipairs(list) do out[i] = x; local v = col.val and col.val(x); if v == nil then v = ns.SortValue(col.get(x)) end; vals[x] = v end
+            local pos = {}; for i, x in ipairs(out) do pos[x] = i end
+            table.sort(out, function(a, b)
+                local va, vb = vals[a], vals[b]
+                if va == nil or vb == nil then if (va == nil) ~= (vb == nil) then return vb == nil end return pos[a] < pos[b] end
+                if type(va) ~= type(vb) then va, vb = tostring(va), tostring(vb) end
+                if va == vb then return pos[a] < pos[b] end
+                if st.rev then return va < vb end
+                if type(va) == "number" then return va > vb end                 -- numbers: biggest first; words: A to Z
+                return va < vb
+            end)
+        end
+        T.cacheFor, T.cacheKey, T.cacheRev, T.cache = list, st.key, st.rev, out
+        return out
+    end
     function T.fill(list, from)
         local sorted = o.sorted and o.sorted()
+        local st = sorts(o.name)
+        list = ordered(list)
+        T.list = list
         for k, h in ipairs(T.head) do
             local c = cols[k]
-            h.label:SetText(c.sort and c.sort == sorted and "|cffffffff" .. c.label .. "|r" or "|cffd8c98a" .. c.label .. "|r")
+            local on = (c.sort and c.sort == sorted and not (st and st.key and st.key ~= c.sort and not o.sort)) or (not o.sort and st and st.key == (c.sort or c.key))
+            local arrow = on and st and st.key == (c.sort or c.key) and (st.rev and " ^" or " v") or ""
+            h.label:SetText(on and "|cffffffff" .. c.label .. arrow .. "|r" or "|cffd8c98a" .. c.label .. "|r")
         end
         for i = 1, T.n do
             local r, x = T.rows[i], list[from + i]
             r.x = x; r:SetShown(x ~= nil)
+            r.state = x and o.state and o.state(x) or nil
+            r.paint()
             if x then
                 for k, c in ipairs(cols) do if T.shown[k] then r.cells[k]:SetText(c.get(x) or "") end end
                 if r.box then

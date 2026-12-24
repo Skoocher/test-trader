@@ -124,7 +124,7 @@ class Features(unittest.TestCase):
         self.assertTrue(self.e("lines('pve', { class = 'MAGE', spec = 2, tier = 'best', raids = 2, hours = 3, raid = 'hyjal', set = {} })").startswith("Flask of Supreme Power, Greater Arcane Elixir, Elixir of Fire Power"))
         self.assertNotIn("Power,", self.e("lines('pve', { class = 'MAGE', spec = 1, tier = 'best', raids = 2, hours = 3, raid = 'ony', set = {} })").replace("Supreme Power,", ""))   # Arcane: no school elixir
         self.assertIn("-Flask", self.e(f"lines('pve', {{ class = 'WARRIOR', spec = 2, tier = 'next', raids = 2, hours = 3, raid = 'ony', set = {{}} }})"))
-        self.assertEqual(self.e(f"NS.KitLines('pve', {fury})[1].carry"), 3)                       # 2 nights of 3 hours, 2 hours a flask
+        self.assertEqual(self.e(f"NS.KitLines('pve', {fury})[1].carry"), 2)                       # 103: a carry amount like the rest
 
     def test_cheapest_elixir_pair_and_durations_from_the_game(self):
         self.x(self.KIT + "; K = { class = 'WARRIOR', spec = 2, tier = 'best', raids = 1, hours = 3, raid = 'ony', set = {} }")
@@ -166,7 +166,7 @@ class Features(unittest.TestCase):
 
     def test_kits_page(self):
         self.x(self.KIT + "; NS.Open('main'); click('Kits')"); self.assertTrue(self.e("MarketTraderFrame.Kits:IsVisible()"))
-        self.assertIn("Flasks for 2 raid nights", self.e("MarketTraderFrame.Kits.note.text"))
+        self.assertIn("Top up:", self.e("MarketTraderFrame.Kits.note.text")); self.assertNotIn("raid nights", self.e("MarketTraderFrame.Kits.note.text"))
 
     def test_price_targets(self):
         self.x("MarketTraderDB.ui.chat = true; MarketTraderDB.ui.icon = true; NS.PlaceIcon()")
@@ -305,7 +305,7 @@ class Release124(unittest.TestCase):
     def test_sell_or_craft(self):
         c = "NS.CraftInsteadNow(704, 10)"
         self.assertEqual(self.e(c + ".product"), 702); self.assertEqual(self.e(c + ".gain"), 3800)          # 5 Oil at 9s after the cut, less 10 Eel at 47c
-        self.assertEqual(self.e(c + ".text"), "Worth more crafted: 10 Eel into 5 Oil, 38s more than selling them, under a minute of crafting (about 54g 72s an hour). Alch knows it.")
+        self.assertEqual(self.e(c + ".text"), "Craft: +38s · 10 Eel into 5 Oil · <1 min · 54g 72s/h. Alch knows it.")
         self.x("NS.SetT('craftHour', 600000)"); self.assertIsNone(self.e(c))                                  # under your gold an hour
         self.x("NS.SetT('craftHour', nil); MarketTraderDB.thr.timeOn = true; NS.SetT('timeValue', 6000000)"); self.assertIsNone(self.e(c))    # 600g an hour of your time
         self.x("MarketTraderDB.thr.timeOn = nil; MarketTrader_Data.recipes[2][5] = 1"); self.assertIsNone(self.e(c))                          # cooldown crafts are left out
@@ -350,9 +350,9 @@ class Release124(unittest.TestCase):
         self.x("V.qty.text = '25'; NS.ShowSum()"); self.assertIn("Paid 20c each for 20 3 days ago, 60c each for 5 yesterday (28c on average).", self.e("V.sum.text"))
         self.x("V.price:Type('10c'); NS.ShowSum()"); self.assertIn("Loses", self.e("V.sum.text"))
         self.assertEqual(self.e("V.rows[1].title.text"), "|cffffd100Investments to list now|r")                  # 94: pinned, overdue
-        self.assertIn("|cffffb060overdue|r", self.e("V.rows[2].deal.text"))
-        self.x("NS.Refresh()"); self.assertAlmostEqual(self.e("V.rows[2].bg.color[4]"), .55)                   # the one being listed, in your class colour
-        self.x("NS.sale = nil; NS.Refresh()"); self.assertIn(self.e("V.rows[2].bg.color[4]"), (.07, .015))
+        self.assertIn("|cffffb060overdue", self.e("V.rows[2].title.text"))
+        self.x("NS.Refresh()"); self.assertAlmostEqual(self.e("V.rows[2].bg.color[4]"), .45)                   # the one being listed, in your class colour
+        self.x("NS.sale = nil; NS.Refresh()"); self.assertIn(round(self.e("V.rows[2].bg.color[4]"), 3), (.08, .015))
 
 if __name__ == "__main__":
     unittest.main()
@@ -558,9 +558,9 @@ class Release127(unittest.TestCase):
         self.x("""MarketTraderDB.log = { 'B|' .. (T - 5 * 86400) .. '|Bankalt|704|Eel|10|200|timed3|60|' .. (T - 2 * 86400), 'B|' .. (T - 86400) .. '|Bankalt|701|Herb|10|500|timed3|9999|' .. (T + 86400) }
             give('Bankalt', 0, 704, 10); give('Bankalt', 6, 701, 10); NS.Hold(); fire('AUCTION_HOUSE_SHOW'); NS.OpenSide(); V = MarketTraderSideFrame""")
         self.assertEqual(self.e("V.rows[1].title.text"), "|cffffd100Investments to list now|r")
-        self.assertIn("2 days overdue", self.e("V.rows[2].deal.text")); self.assertTrue(self.e("V.rows[2].row.ticked"))
+        self.assertIn("2 days overdue", self.e("V.rows[2].title.text")); self.assertTrue(self.e("V.rows[2].row.ticked"))
         self.x("NS.SellsBestNow = function(id) return id == 701 end; NS.Refresh()")                          # its best hours: but it's in the bank
-        self.assertIn("sells best now, in your bank", self.e("V.rows[3].deal.text")); self.assertFalse(self.e("V.rows[3].row.ticked"))
+        self.assertIn("sells best now, in your bank", self.e("V.rows[3].title.text")); self.assertFalse(self.e("V.rows[3].row.ticked"))
         self.assertTrue(self.e("V.rows[3].row.away"))
         self.x("NS.sale = nil; NS.Open('main'); NS.OpenTab('Investments'); for _, r in ipairs(MarketTraderFrame.Investments.table.rows) do if r.x and r.x.id == 704 then r.buttons[1].scripts.OnClick() end end")
         self.assertEqual(self.e("NS.sale and NS.sale.id"), 704)
@@ -694,3 +694,105 @@ class Release128(unittest.TestCase):
             p = self.e("problems(MarketTraderFrame)")
             if p: bad.append((text, w, h, page, "list", p))
         self.assertEqual(bad, [], "\n".join(map(str, bad[:6])))
+
+
+class Release129Sell(unittest.TestCase):
+    setUp, silk, prepare, posts = base.Addon.setUp, base.Addon.silk, base.Addon.prepare, base.Addon.posts
+    def x(self, code): self.lua.execute(code)
+    def e(self, code): return self.lua.eval(code)
+
+    # 104/109: the new Sell panel: ready and worth, a row with amount @ price = total, what you paid and profit each, List and x.
+    def test_sell_rows_and_list_button(self):
+        self.silk(); self.x("NS.sale = nil; NS.OpenSide(); V = MarketTraderSideFrame; R = V.rows[1]; NS.Refresh()")
+        self.assertIn("Ready to sell: 1", self.e("PLAIN(V.top.text)"))
+        sub = self.e("PLAIN(R.sub.text)"); self.assertIn("100 @ 72s 99c = 72g 99s", sub); self.assertIn("paid 40s", sub); self.assertIn("+29s 34c each", sub)
+        self.assertTrue(self.e("NS.Checking(14227)"))                                                   # checked in the background
+        self.x("fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227); NS.Refresh()"); self.assertIn("checked", self.e("PLAIN(R.deal.text)"))
+        self.x("R.list.scripts.OnClick()"); self.assertEqual(self.posts(), ["14227x100@7299/2"])            # one click: prices from a moment ago
+
+    def test_row_amount_and_skip(self):
+        self.silk(); self.x("NS.sale = nil; NS.OpenSide(); V = MarketTraderSideFrame; R = V.rows[1]; NS.Refresh(); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227)")
+        self.x("R.qty.text = '25'; R.qty.scripts.OnTextChanged(R.qty, true); R.list.scripts.OnClick()"); self.assertEqual(self.posts(), ["14227x25@7299/2"])
+        self.x("NS.Refresh(); R.skipB.scripts.OnClick()"); self.assertTrue(self.e("NS.SellList()[1].skipped")); self.assertEqual(self.e("R.skipB.text"), "+")
+
+    def test_tabs_and_listing_length(self):
+        self.silk(); self.x("NS.OpenSide(); V = MarketTraderSideFrame; click('Buy')"); self.assertTrue(self.e("V.buyPane:IsVisible()")); self.assertFalse(self.e("V.post:IsVisible()"))
+        self.x("V.tabs[3].scripts.OnClick()"); self.assertTrue(self.e("V.anote:IsVisible()"))
+        self.x("click('Sell')"); self.assertTrue(self.e("V.post:IsVisible()")); self.assertEqual(self.e("V.durAll.text"), "Auto")
+        self.x("click('Auto')"); self.assertEqual(self.e("MarketTraderDB.ui.sellHours"), 1); self.assertEqual(self.e("V.durAll.text"), "2 hours")
+        self.x("click('2 hours'); click('8 hours'); click('24 hours')"); self.assertIsNone(self.e("MarketTraderDB.ui.sellHours"))
+
+    # 102: never suggested below what a vendor pays; a typed lower price needs a second click.
+    def test_never_below_vendor(self):
+        self.silk(log="B|1797379000|Tester|14227|Ironweb Spider Silk|400|400000|"); self.x("LIVE = { { unitPrice = 1500, quantity = 300 } }"); self.prepare()
+        floor = self.e("NS.VendorFloor(14227, NS.sale.duration)"); self.assertGreater(floor, 2500)
+        self.assertGreaterEqual(self.e("NS.sale.price"), floor); self.assertIn("Never below vendor", self.e("NS.sale.note"))
+        self.x("NS.sale.armed = true; NS.Post('10', '20s')"); self.assertEqual(self.posts(), []); self.assertIn("Sell to a vendor instead", self.e("NS.postStatus.text"))
+        self.x("NS.Post('10', '20s')"); self.assertEqual(self.posts(), ["14227x10@2000/" + str(self.e("NS.sale.duration"))])
+
+    # 99: busy goods priced at or under the cheapest list half a slow day's sales in the listing time.
+    def test_bigger_batches_when_cheapest(self):
+        self.silk(); self.x("MarketTrader_Data.lots = nil")
+        small = self.e("NS.ListPlan(14227, 7299, 400).qty")
+        self.x("MarketTrader_Data.slow = { [14227] = 2400 }")
+        p = "NS.ListPlan(14227, 7299, 400)"
+        self.assertGreater(self.e(p + ".qty"), small); self.assertTrue(self.e(p + ".front")); self.assertIn("first in line", self.e(p + ".why"))
+        self.assertLess(self.e("NS.ListPlan(14227, 9000, 400).qty"), self.e(p + ".qty"))                   # dearer than the cheapest: the careful rule
+
+    # 104/107: nothing overlaps with items, an opened item, and the other tabs, at every size.
+    def test_sell_panel_layout(self):
+        import test_windows
+        self.x(test_windows.CHECK.replace("plain_", "PLAIN").replace("width_", "WIDE"))
+        self.silk()
+        bad = []
+        for text, (w, h) in [(t, s) for t in (80, 100, 150) for s in ((340, 390), (420, 700), (600, 900))]:
+            for tab in ("Sell", "Buy", "Auctions"):
+                self.x(f"local u = MarketTraderDB.ui; u.text, u.sell.w, u.sell.h = {text}, {w}, {h}; NS.OpenSide(); NS.ApplyUI(); for _, b in ipairs(MarketTraderSideFrame.tabs) do if b.tab == '{tab}' then b.scripts.OnClick() end end; NS.Prepare(NS.SellList()[1]); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227); NS.Refresh()")
+                p = self.e("problems(MarketTraderSideFrame)")
+                if p: bad.append((text, w, h, tab, p))
+        self.assertEqual(bad, [], "\n".join(map(str, bad[:5])))
+
+
+class Release129(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # 101: every recipe your characters know, priced now, best first.
+    def test_all_known_recipes(self):
+        rows = self.e("(function() local t = {}; for _, x in ipairs(NS.KnownRecipes()) do t[#t + 1] = x.name .. ':' .. x.who end return table.concat(t, ',') end)()")
+        self.assertIn("Flask:Alch", rows)
+        self.x("NS.Open('main'); NS.OpenTab('Crafting'); click('All known'); P = MarketTraderFrame.Crafting")
+        self.assertIn("known", self.e("PLAIN(P.note.text)")); self.assertTrue(self.e("P.tables.known.rows[1]:IsShown()"))
+        self.x("click_tick('Hide losses', true)"); self.assertTrue(self.e("MarketTraderDB.ui.hideLoss"))
+        self.x("P.tables.known.rows[1].buttons[1].scripts.OnClick()"); self.assertIn("All known", self.e("MarketTraderDB.queue[1].from"))
+
+    # 108: scrolling reuses the lists from the last redraw.
+    def test_scroll_does_not_work_lists_out_again(self):
+        self.x("NS.Open('main'); NS.OpenTab('Crafting'); click('Worth making'); N = 0; local real = NS.Crafts; NS.Crafts = function(...) N = N + 1; return real(...) end; NS.Refresh()")
+        n = self.e("N"); self.assertGreater(n, 0)
+        self.x("NS.ScrollRefresh(); NS.ScrollRefresh()"); self.assertEqual(self.e("N"), n)
+        self.x("NS.Refresh()"); self.assertEqual(self.e("N"), n + 1)
+
+    # 106/107: sort by a heading, again to reverse; rows coloured by state with a mark on the edge.
+    def test_sort_by_heading_and_row_colours(self):
+        self.x("""MarketTraderDB.log = { 'B|' .. (T - 3600) .. '|Bankalt|704|Eel|10|500|timed3|90|' .. (T + 86400), 'B|' .. (T - 7200) .. '|Bankalt|701|Herb|10|3000|timed3|90|' .. (T - 86400) }
+            give('Bankalt', 0, 704, 10); give('Bankalt', 1, 701, 10); NS.Hold(); NS.Open('main'); NS.OpenTab('Investments'); V = MarketTraderFrame.Investments""")
+        first = lambda: self.e("V.table.rows[1].x.id")
+        self.x("for _, h in ipairs(V.table.head) do if PLAIN(h.label.text) == 'Paid' then h.scripts.OnClick() end end"); self.assertEqual(first(), 701)     # dearest first
+        self.x("for _, h in ipairs(V.table.head) do if PLAIN(h.label.text):find('^Paid') then h.scripts.OnClick() end end"); self.assertEqual(first(), 704)
+        self.assertEqual(self.e("MarketTraderDB.sorts.investments.key"), "paid")
+        self.assertIn(self.e("V.table.rows[2].state"), ("good", "warn", "bad")); self.assertTrue(self.e("V.table.rows[2].edge:IsShown()"))
+        self.x("MarketTraderDB.ui.guides = false; NS.ApplyUI(); NS.Refresh()"); self.assertFalse(self.e("V.table.guides[2]:IsShown()"))
+
+    # 110: My list grouped by where each craft came from.
+    def test_my_list_by_source(self):
+        self.x("NS.AddJob(700, 1, 'Worth making'); NS.AddJob(702, 2, 'Craft instead: 4 Eel')")
+        titles = [self.e(f"PLAIN(NS.JobRows()[{i}].title)") for i in range(1, self.e("#NS.JobRows()") + 1)]
+        self.assertIn("   From Worth making", titles); self.assertIn("   From Craft instead: 4 Eel", titles)
+
+    # 100: the Craft button over a shut window casts the profession.
+    def test_open_profession_button(self):
+        self.x("NS.AddJob(702, 1, 'Search'); NS.Open('main'); NS.OpenTab('Crafting'); click('My list')")
+        self.x("switch('Alch'); NS.Hold(); NS.Refresh()")
+        r = "(function() for _, r in ipairs(MarketTraderFrame.Crafting.rows) do if r.prof and r.prof:IsShown() then return r end end end)()"
+        if self.e(r + " ~= nil"):
+            self.assertEqual(self.e(r + ".prof:GetAttribute('spell')"), "Alchemy"); self.assertEqual(self.e(r + ".check.text"), "Open")

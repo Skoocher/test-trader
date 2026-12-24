@@ -890,3 +890,18 @@ class Release126(unittest.TestCase):
         made = workshop.find(cat, info, books, pasts, {**CFG, "min_chance_profit_copper": 0, "export_profit_copper": 0})
         self.assertEqual(len(made), 1); c = made[0]
         self.assertLess(c["sell"], 299); self.assertIn("The price is high today", c["why"]); self.assertIn("still pays", c["why"])
+
+
+class SlowDay(unittest.TestCase):
+    # 99: a slow day's sales: of the last 14 whole days, the one that 9 in 10 beat.
+    def test_slow_day(self):
+        from tracker import analysis as a
+        now = 1797379200
+        rows = []
+        for d in range(14):
+            per = 100 + d * 10                                   # 2,400 to 5,520 a day
+            for h in range(24):
+                rows.append([now - d * 86400 - h * 3600, 100, 100, 100, 500, 5, per, 0, 0, 0])
+        rows.sort()
+        d = a.describe(rows, now)
+        self.assertEqual(d["slow"], 2400)                       # 14 days: the slowest is the one 9 in 10 beat

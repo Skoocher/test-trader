@@ -130,6 +130,8 @@ function M:StartSizing(p) self.sizingFrom = p end
 function M:StopMovingOrSizing() self.dragging, self.sizingFrom = nil, nil end
 for _, k in ipairs({ "SetJustifyH", "SetJustifyV", "SetFrameStrata", "SetToplevel", "SetClampedToScreen", "SetMovable", "SetResizable", "SetDontSavePosition", "EnableMouse", "RegisterForDrag", "RegisterForClicks", "SetVertexColor", "SetTexCoord",
     "SetOrientation", "SetThumbTexture", "SetValueStep", "SetObeyStepOnDrag", "SetHitRectInsets", "SetMultiLine", "SetAutoFocus", "SetMaxLetters", "SetNumeric", "ClearFocus", "SetOwner", "AddLine" }) do M[k] = function() end end
+function M:SetAttribute(k, v) self.attr = self.attr or {}; self.attr[k] = v end
+function M:GetAttribute(k) return self.attr and self.attr[k] end
 UIParent = new("Frame"); UIParent.vis = true
 GameTooltip = new("Frame", UIParent, "GameTooltip"); GameTooltip.vis = false
 -- Just enough of a tooltip: lines of text, each in its own GameTooltipTextLeftN, and scripts that can be hooked.

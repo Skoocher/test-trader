@@ -61,6 +61,12 @@ def describe(rows, now, daily=(), about=None):
     if len(past) >= 24: d["sold_before"] = round(sum(past) / len(past) * 24, 1)
     if live and before:
         d["change24"] = round((live[LOW] / min(before, key=lambda r: abs(r[T] - (now - DAY)))[LOW] - 1) * 100, 1)
+    # A slow day's sales (99): of the last 14 whole days, the one that 9 in 10 beat. For the size of each listing when you're cheapest.
+    days = {}
+    for r in recent(rows, now, 14 * DAY):
+        if r[SOLD] is not None: days.setdefault((now - r[T]) // DAY, []).append(r[SOLD])
+    full = sorted(sum(v) * 24 / len(v) for v in days.values() if len(v) >= 20)
+    if len(full) >= 5: d["slow"] = round(full[max(0, int(len(full) * .1 + .5) - 1)])
     # The best figure for how many sell in a day. None = nobody knows yet.
     d["rate"] = round(sold / hours * 24, 1) if hours >= 12 and sold else round(d["sold7"] / 7, 2) if d["sold7"] is not None else about
     if hours < 12:
