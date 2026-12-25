@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 24 December 2026, for addon version 1.29.0.
+For WoW Forever, EU PvP Horde. Guide written 25 December 2026, for addon version 1.30.0.
 
 You get two things:
 
@@ -130,7 +130,7 @@ Do this on your gaming PC, after the first green tick.
 `/mkt` opens on **Today**: a checklist in the order you'd do things (mail, buying, crafting, the bank, listing, cooldowns, undercut auctions, overdue investments, alerts). Each line says what's waiting and has a button that takes you there. Lines with nothing waiting are ticked off.
 
 1. When **New prices** appears at the top of the window, press it to load them. Do this before you open the auction house, because the screen reloads.
-2. Open the auction house. The Sell panel opens beside it.
+2. Open the auction house. Market Trader opens beside it on its Sell page.
 3. Click **Scan** at the top of the window to get live prices. It takes about 10 to 30 seconds.
 4. Untick anything you want to keep, then click **Post** once for each ticked item.
 5. Open **Trades** in `/mkt` for what to buy and resell, filtered to how long you'll hold and when you play, and **My goods > Auctions** for what has been undercut.
@@ -170,7 +170,7 @@ With automatic updates off, **New prices** still appears. Run **Update prices.ba
 | Type | To |
 |---|---|
 | `/mkt` | Open or close the main window (it opens on Today) |
-| `/mkt sell` | Open the Sell panel |
+| `/mkt sell` | Open the Sell page |
 | `/mkt craft` | Open the crafting list |
 | `/mkt cooldowns` | See every character's cooldowns |
 | `/mkt invest` | See what you hold to sell, and what's due |
@@ -251,7 +251,7 @@ One **Trades** page holds every trade: buy now and sell within a day, 3 days or 
 **Buy and List.** Each line has three buttons:
 - **Check:** is the price still there?
 - **Buy:** two clicks, as on My list. The first asks the auction house for the real total for the number in **How many**, the second (**Confirm**) buys. If the real price is over the trade's limit, nothing is bought and it says so. Daily-cycle trades warn you if it isn't their cheap hour yet. Each purchase goes under Investments with the trade's target and deadline. Gear and other goods that don't stack can't be bought from here: use the game's Browse tab.
-- **List:** shows once you have some in your bags. It opens the Sell panel at the trade's price and listing length; then you click **Post**. If they're in the bank, the button says **Take out** instead.
+- **List:** shows once you have some in your bags. It opens the Sell page at the trade's price and listing length; then you click **Post**. If they're in the bank, the button says **Take out** instead.
 
 **Hover over a line for when to do it**, in three steps:
 1. **Buy**: now, when you're next on, or for a daily-cycle trade, at the hour it's usually cheapest. If that hour is outside your playtimes, the cheapest hour you're on, as long as it still pays.
@@ -295,7 +295,7 @@ The tracker sends looser suggestions too, down to a 50% chance, a 3% margin and 
 
 **Value my time.** Unticked (standard), crafting time isn't counted: buying or making an in-between ingredient is chosen on price alone. Ticked, each minute of crafting counts at your rate, so a route that saves crafting can win even if it costs a little more. The amount is kept while unticked, and it is separate from **Gold an hour of crafting, at least**. Tooltips say which is in use.
 
-**Typing money.** Every money box (the Sell panel price, the Trades filters, money thresholds and price targets) has a gold, a silver and a copper box. Tab moves from one to the next. Silver or copper over 99 carries over when you leave the box (150s becomes 1g 50s), empty boxes count as 0, and pasting "1g 20s" into any of them fills all three. For goods that only sell in whole silver, the copper box is greyed out.
+**Typing money.** Every money box (the Sell page price, the Trades filters, money thresholds and price targets) has a gold, a silver and a copper box. Tab moves from one to the next. Silver or copper over 99 carries over when you leave the box (150s becomes 1g 50s), empty boxes count as 0, and pasting "1g 20s" into any of them fills all three. For goods that only sell in whole silver, the copper box is greyed out.
 
 The dashboard has its own **Thresholds** page for the chances, profits and margin, kept in your browser. Gold an hour is only in the game, because only the game can read cast times.
 
@@ -312,12 +312,12 @@ Playtimes decide the buy time in the tooltips, which listing length is chosen, a
 - **Spare room is shared.** In a wide window, the columns you haven't sized get up to half as much room again, and the item column takes the rest.
 - **Long text wraps** onto a second line instead of being cut off. The full text is also in the tooltip when you hover over the line.
 
-**Profit allows for expired listings.** A listing that expires loses its deposit. Each suggestion's profit takes off the deposits likely to be lost before each one sells, worked out from the price history at the batch size and listing length the Sell panel will suggest. It always allows for at least one batch in five expiring. Hover over a line to see the allowance. Anything that wouldn't make a profit after that, or that a vendor would pay more for, isn't suggested.
+**Profit allows for expired listings.** A listing that expires loses its deposit. Each suggestion's profit takes off the deposits likely to be lost before each one sells, worked out from the price history at the batch size and listing length the Sell page will suggest. It always allows for at least one batch in five expiring. Hover over a line to see the allowance. Anything that wouldn't make a profit after that, or that a vendor would pay more for, isn't suggested.
 
 | Column | What it means |
 |---|---|
 | **Buy at** | What each one costs now. Hover to see the most it's worth paying. A `~` means the price is rough: it comes from the hourly update, not a scan. Press **Check** first. |
-| **Sell at** | The price to list it at. Type this in the Sell panel; it may be above today's cheapest. |
+| **Sell at** | The price to list it at. Type this in the Sell page; it may be above today's cheapest. |
 | **Profit each** | After the 5% cut and the deposits you can expect to lose |
 | **How many** | A box you can type in. It starts at what one seller can expect to sell in that time: at most 5% of all sales, and about 50g. |
 | **Total profit** | For the number in the box. Hover to see the total cost. |
@@ -348,6 +348,23 @@ The dashboard also shows where most sales happened in the last two weeks when yo
 The history doesn't say how many were for sale at each price, so those figures are partly a guess, and the weekly ones cover little more than a week of starting points. The tracker now follows every call as practice. Once 20 have finished, the tooltips show those results instead. New items need 10 days of history before they can appear.
 
 ## The Crafting tab
+
+**Profit a craft and an hour (1.30).** Worth making, All known and Search have **/craft** (profit each x how many one craft makes) and **/hour** (that x crafts an hour, from the cast time), at today's cheapest prices, and both sort. A `~` means the cast time is a guess until the profession window has been opened.
+
+**Which recipes (1.30).** The menu on Worth making has **Recipes my characters know** (every character, the standard), **Recipes this character knows**, **Recipes I can learn** and **Every recipe**. A character whose profession window the addon hasn't read shows as "Zug?". Crafts for a profession none of your characters has stay out, unless you untick **Only crafts my characters have the profession for**.
+
+**Search by the recipe's name (1.30).** Search (and **Find** on the Recipes page) also matches the recipe's own name, so "Transmute" lists every transmute, not only items with that word in them.
+
+## Professions (1.30)
+
+**Crafting > Professions** is a recipe browser. Pick a character (or all of them), a profession (or every one, including ones none of your characters has) and which recipes: they know, to learn, or every recipe; **Find** narrows it.
+- **Left:** recipes grouped by kind (Potion, Flask, Cloth...), each heading clicks to fold, with **/craft** and **/hour** in green or red, and for gear **DE** and **DE+Salv**: the profit from disenchanting it instead of selling, without and with the Arcane Salvager. **Pays back** shows how many crafts pay for a recipe you'd have to buy.
+- **Right, the recipe you pick:** its icon, who knows it (or who could learn it), what it does, each reagent with what you have against what's needed and its price from the auction house or a vendor, cost, sale price, /craft and /hour, the disenchant values, and for recipes to learn the recipe's price, where from and how many crafts pay it back.
+- **A realistic idea of sales:** "Sells about 120 a day, 70 on a slow day. With 9 other sellers near the usual price, expect to sell about 10 a day at 4g without pushing it down. Pays back in about 4 days." It starts from a slow day's sales (the 10th percentile of the last 14 days), takes at most 15% of them, less when many are selling, and only near the usual price.
+- **Keep on hand:** how many you want in stock. **Track** adds what's missing to My list.
+- **Beside the game's profession window** the same browser opens for the character and profession you have open, with **Create** (type how many) and **Create all [n]** (as many as your bags allow). Close it with its **x**.
+
+**Disenchanting and the Arcane Salvager (1.30).** Disenchant values use the collector's table (Classic's item-level brackets with community chances) at today's prices, after the cut, leaving out Nexus Crystals. The Salvager's tooltip gives no figure; the community's is a 50% chance of one extra dust or essence, never a shard, and that's where it starts. Tick **I have an Arcane Salvager** in Settings. Every disenchant is recorded with whether the Salvager's buff was on you, and compared with what the table says that item gives (your luck without the Salvager is measured too, so only the Salvager's part counts). After 100 disenchants beside one, your own figure takes over, e.g. "Salvager bonus: 34% (from 212 disenchants: dust 31%, essence 39%)". **Reset** goes back to 50%.
 
 **All known (1.29)** lists every recipe any of your characters knows, priced now: who knows it, the ingredients bought at today's prices, the sale price (or a vendor's, marked **v**, when that pays more), profit each, gold an hour and roughly how many sell a day. Profitable ones come first; losses are red at the bottom, and **Hide losses** hides them. A name with **?** is a character whose profession window the addon hasn't read: open it once. **Add** puts it on My list.
 
@@ -386,7 +403,7 @@ If an ingredient is cheaper to make than to buy, that is added to the list as it
 | Collect them | **Collect** | Mailbox |
 | Craft | **Craft**, with that profession window open | Anywhere, or at a forge and so on |
 | Send the goods to your seller | **Send** | Mailbox |
-| List them | **List** fills in the Sell panel, then you click **Post** | Auction house |
+| List them | **List** fills in the Sell page, then you click **Post** | Auction house |
 
 - It counts what all your characters hold and what is in the post, so it doesn't buy or send anything twice.
 - **Buy** warns you if the price has gone up since it was worked out. Nothing is bought until you press **Confirm**.
@@ -433,6 +450,7 @@ For each one it shows who can learn it (or the skill needed), the profit a craft
 - **Auction house**: the cheapest copy at the last price update. When both are there, the cheaper is marked.
 - **Pays back in**: for each price, how many crafts at that profit pay for the recipe, e.g. "vendor: 4 crafts, auction house: 3 crafts".
 - Drops, quests and trainers say so. Trainer fees aren't known, so trainer recipes have no payback.
+- **Where to get it, in detail (1.30):** hover a recipe for the Horde and neutral trainers who teach it (zone, skill and fee), the vendors who sell it (zone, price, limited stock, and any reputation needed with your standing on this character, e.g. "Timbermaw Hold: Friendly needed · you're Neutral 1,200/3,000", green once you have it), quests that give it, and the 10 mobs most likely to drop it with the chance, level and zone. A world drop says "World drop: any mob level 45-60" first. This comes from the public Classic world database (shipped as Sources.lua); recipes new in Forever aren't in it and still say "Not known yet".
 
 Sort by fastest payback, most profit a craft or name, and filter by profession and by "can learn now" or "need more skill". **For** picks whose recipes you see: **Everyone** (recipes none of your characters know), or one character (recipes that character doesn't know, for their professions, judged by their skill; one another character knows is marked, e.g. "Wárr knows it", in case you want a second crafter).
 
@@ -512,7 +530,7 @@ The totals show the gold invested, what it is worth today and the profit expecte
 
 - Purchases are recorded when you empty your mail with the addon on. Goods you bought for yourself aren't counted.
 - **One letter is one purchase**, however many stacks you take out of it. Before 1.23, a letter was recorded again each time you took a stack out (65, then 45, 25 and 5 left), so big purchases looked bigger and cheaper than they were. Version 1.23 corrects those records once, at login, and says in chat how many lines it removed. `/mkt repair undo` puts them back. The game's "You won an auction for ...x65 for 14g 28s 99c" line is also read, as a check on the real total.
-- **List** shows on lines that are ready (at target, overdue, or in their best selling hours now). It opens the Sell panel with that item prepared.
+- **List** shows on lines that are ready (at target, overdue, or in their best selling hours now). It opens the Sell page with that item prepared.
 - **Edit** corrects a purchase: how many you bought and the price you paid each. **Save**, then **Sure?**, saves it. What was recorded stays in your records as it was, and **Undo** (Edit again) puts it back. Break-even and profit use your figures straight away.
 - **Remove** on a line takes it off this page, after a second click on **Sure?**. **Settings** has **Clear investment history** for all of them, which also asks first. Either way they leave this page only: your gold records and weekly report still count them. Anything you buy afterwards shows up as usual.
 - Anything sold, sold to a vendor, disenchanted or no longer held on any character is taken off, oldest first.
@@ -594,7 +612,7 @@ The starting averages for herbs, veins and the better beasts come from what play
 
 ## The Mail panel
 
-It opens beside the game's mailbox, the same way the Sell panel opens beside the auction house. If you folded it to a tab, it still opens when there's gold or goods worth taking.
+It opens beside the game's mailbox, the same way the Sell page opens beside the auction house. If you folded it to a tab, it still opens when there's gold or goods worth taking.
 
 **Gold.** First, the gold waiting in letters (sales, refunds, outbid money) and how much in all. **Take all the gold** takes it from every letter, one after another. The game's own mailbox works as normal next to it. To open it by hand instead, untick **Open the Mail panel with the mailbox** in Settings, and type `/mkt mail` when you want it.
 
@@ -617,47 +635,32 @@ Each line has a **Take** button, and **Take all of these** takes the lot. Attach
 ## Taking goods out of the bank
 
 1. Open **Bank** in `/mkt`, anywhere. It lists what this character's bank and the shared bank hold, with the goods to sell now first.
-2. Press **Take**, type an amount, or press **Use suggestions**. Suggestions are only the next batch of each thing that's ready to sell, less what is already in your bags or listed. Goods better sold to a vendor, or not ready to sell, aren't suggested. You can also press **Take out** on the trade tabs, or click a bank item in the Sell panel.
+2. Press **Take**, type an amount, or press **Use suggestions**. Suggestions are only the next batch of each thing that's ready to sell, less what is already in your bags or listed. Goods better sold to a vendor, or not ready to sell, aren't suggested. You can also press **Take out** on the trade tabs.
 3. Open your bank. What you chose moves to your bags by itself.
 
 It tells you how many bag slots you need and warns you if you don't have enough. If your bags fill up, it takes what fits and keeps the rest chosen. Herb, ore and other special bags don't count as free space. Untick **Take them out as soon as I open the bank** to press **Take out now** yourself instead.
 
 It can only show a bank you have opened with the addon on.
 
-## Listing in batches (the Sell panel)
+## Listing in batches (the Sell page)
 
-The panel opens beside the auction house by itself, fixed to its right side, and closes with it. You can also type `/mkt sell`. To open it by hand instead, untick **Open the Sell panel with the auction house** in Settings.
+Since 1.30 selling happens in the main window. Opening the auction house opens Market Trader on its **Sell** page, docked to the auction house's right side and as tall as it. Closing the auction house puts the window back where and how big it was, or closes it again if it was closed. If the window is already open on another page (buying from Shopping, say), it stays on that page beside the auction house. You can also type `/mkt sell`, or right-click the coin icon. To stop it opening by itself, untick **Open Market Trader on the Sell tab with the auction house** in Settings.
 
-**How it's laid out (1.29).**
-- **Top:** "Ready to sell: 13" and what they'd bring after the cut; how many prices are checked and how long ago; **Scan** (checks every ticked price again) and **Full window**.
-- **Tabs:** **Sell** (this list), **Buy** (the price check, for you) and **Auctions** (your auctions here, undercut ones marked; click one for the Auctions page).
-- **Ticks:** **Crafted only**, **Hide losses** (anything below your break-even or vendor value; "At a loss: 1" counts them) and **Investments first** (on by default).
-- **Each row:** the name in its quality colour with its tag (at target, 2 days overdue, held 3d, craft: +9g); "checked" in green once its live price is in, and the deposit; then **46 @ 45s 29c = 20g 83s · paid 30s 12c · +15s 17c each** (crafted goods say "made"; no record says "paid –"). On the right: the amount, **List** (posts that row now) and **x** (skips it this session; **+** brings it back). A coloured mark on the left edge: green ready, amber overdue, red a loss.
-- **Prices are checked in the background** while the panel is open at the auction house, one at a time, so List and List Next never wait. Your own searches always go first.
-- **Click a row's name** to open its choices above the footer: the advice, the choices, amount, price, length, what you paid for exactly these and the break-even, what you'd get back, **Craft instead**, **Report** and **Skip**.
-- **Footer:** the listing length for everything (**Auto** picks per item; click for 2, 8 or 24 hours), the deposit total, the status line ("Listed 46 Elixir of the Mongoose at 45s 29c"), and **List Next (13 left)**, which posts the item shown, or the top ticked one. Your Post key does the same. One click, one auction.
+**How it works: scan once, then Post, Post, Post.**
+- **Top line:** Posting N · Skipping N · Posted N · Potential sale (after the cut). On the right are **My auctions** (opens My goods > Auctions), **Scan** and **Stop**.
+- **Scan** checks the live price of every item ready to post, one after another, and the bar at the bottom says "Scanning 6 / 14". Once that's done, **Post** uses those prices with no new search: one click posts the item, ticks it off and lines up the next one at once. An item is searched again only if its price is more than 5 minutes old. Clicking, sorting and scrolling never search; they only redraw.
+- **Left, the queue:** one line per item, with a dot. Green means ready, red means not this time (holding, below what you paid, better sold to a vendor, already listed), a tick means posted this visit, and grey means skipped. Each line shows the name in its quality colour with any investment tag ("2 days overdue"), the amount and your price. Click a line to look at it. Click a grey one to bring it back. Hover for the advice. Above the queue are **Find** and **Investments first**.
+- **Right, the item you're on:** its name, **Report** and **Edit**. Below that is a summary of price, deposit, duration, quantity, what you paid and the profit. **Edit** turns price, duration and quantity into boxes. Then come the choice buttons (Suggested, Most profit, Quick profit, Fastest), the advice (with the investment target, what you paid for exactly these and the break-even, and any over-listing warning), **Craft instead** when it pays, and the full price ladder: every price level and how many are listed there, your own listings marked "(yours)". Click a level to price just under it. At the foot is "Never below vendor: X". **Post below the cheapest** is above it.
+- **Bottom:** the status line ("Listed 46 Elixir of the Mongoose at 45s 29c"), the progress bar ("Posting 4 / 14"), and big **Skip** and **Post** buttons. Your Post and Skip keys do the same. One click (or key press), one auction: nothing is ever posted for you.
+- When the window is small, the item sits under the queue, and the price ladder, then the advice, are dropped first.
 
 **Bigger batches for busy goods (1.29).** When your price is at or under the cheapest on the auction house and the item sells 100 or more a day, it lists half of what sold in the listing time on a slow day (the one that 9 days in 10 beat), rather than the careful amount. The advice says so: "you're the cheapest, so first in line". Otherwise the careful rule stays: a quarter of past sales at your price, on the worst day in ten.
 
 **Never below vendor value (1.29).** Suggested prices never go under what a vendor pays, after the 5% cut and the deposit lost on listings that don't sell. A price you type below that says "Sell to a vendor instead" and needs a second click of List to post.
 
-**Investments to list now.** At the top of Up next, under that heading, are investments at their target, past their sell-by, or in their best selling hours now, each with a tag ("at target", "2 days overdue", "sells best now"). Overdue ones come first, then those at target, then the rest, most profit first. Those in your bags are ticked, so Post goes through them first, unless the price is below what you paid. Ones in the bank, the mailbox or on another character are grey ("in your bank", "on Wárr") and never lined up for posting. The filters below apply to them too.
+**Investments to list now.** At the top of the queue are investments at their target, past their sell-by, or in their best selling hours now, each with a tag ("at target", "2 days overdue", "sells best now"). Overdue ones come first, then those at target, then the rest, most profit first. Those in your bags are ticked, so Post goes through them first, unless the price is below what you paid. Ones in the bank, the mailbox or on another character aren't in the queue, since only this character's bags can be posted from; the Investments page says where they are.
 
-**Search and filters.** Above **Up next**:
-- **Find**: type part of a name and the list narrows as you type; **x** clears it.
-- **Where**: everywhere, in my bags, in my bank, in my mailbox, other characters, or one character.
-- **Show**: everything, good to list now, investments, worth crafting instead, or skipped this session.
-
-Where and Show are remembered. The line under the list says how many match, e.g. "9 of 23 shown, in my bags". When you post, the next item lined up is one that matches, so with **In my bags** it never lines up something from the bank or another character. In the compact panel, the two menus are one **Filter** button.
-
-**Compact.** Press **Compact** above the Up next list (or tick **Compact Sell panel** in Settings) for a small panel: just the item, one price line, **Post** and **Skip**, and the list. Hover the item for the advice, what you paid, the choices and what you'd get back. **Full view** puts it back.
-
-**Before you over-list.** If the amount would make more listed across all your characters than usually sells in the listing time, it says so under what you'd get back, e.g. "That makes 400 listed across your characters (300 already), but about 120 usually sell in 24 hours."
-
-Before 1.29 it had three parts; the opened item still shows them:
-- **Now listing:** the item being prepared, how many are in your bags, and the advice for that item only. While it fetches the live price it says **Checking [item]...**, and the boxes stay empty, so you never see the last item's figures. For investments, a line gives the target and sell-by date, e.g. "Target 32s 97c by Wed 23, on track", amber once the sell-by date has passed. **Report** (top right) opens a box with everything about the item to copy: each purchase and sale, the letter each came from, how the price and break-even were worked out, and the addon's last 20 steps. Character names only. `/mkt report Minor Arcane Elixir` does the same for any item.
-- **Your listing:** the choices, amount, price, listing length, what you paid for exactly these (oldest first) and the break-even, what you'd get back, then **Post** and **Skip**. Under Post, a status line says what happened to the last post: "Listed 1 Star Ruby at 82s 47c" in green until the next post, problems in amber ("Not listed: ..."), and "Listing..." in grey while it waits. It stays in the compact panel. **Skip** leaves this item for the session, like unticking it, and lines up the next one. For goods you bought, it also shows the profit on what you paid after the cut, updating as you type, or **Loses** in amber.
-- **Up next:** the tick list below. Rows alternate light and dark, the item being prepared is in your class colour, and skipped ones are grey. Goods you bought carry a small **held 5d** tag, amber once past the sell-by date.
+**Before you over-list.** If the amount would make more listed across all your characters than usually sells in the listing time, the advice says so, e.g. "That makes 400 listed across your characters (300 already), but about 120 usually sell in 24 hours."
 
 **A reminder.** Once each visit to the auction house, chat lists any investments past their sell-by date and how long you've held them.
 
@@ -678,11 +681,6 @@ Before 1.29 it had three parts; the opened item still shows them:
 - **Send a report.** If a price or break-even looks wrong, click **Report** and paste what it shows.
 - **A record is kept.** The last 50 listing steps are saved: searches, answers, clicks and the game's error messages. `/mkt trace` shows the last ten in chat, and your saved data file has them all.
 
-1. **A tick list.** One short line per item. Everything good to list now starts ticked. Untick anything you want to keep: it stays unticked until you log out or `/reload`, and the addon won't suggest taking it from the bank or the post, or tell you to list more of it. **N skipped: bring back** ticks them all again. The top says how many are ticked and what they'd bring in after the cut. Hover over a line for the advice, how long a listing would run, and when it usually sells.
-2. It lists what is in your bags, with the things to list now at the top. Below them come goods that are good to sell now but sit elsewhere: this character's mailbox, then your other characters' bags, banks and mailboxes, most profitable first. Those say what to do (log on to Name and send it to your trading character, take it out of the bank first, and so on) and how old that information is. Only this character's bags can be posted from. **Goods of** at the top shows one character.
-3. **It fills itself in.** When you arrive at the auction house, the first ticked item is prepared: the live price, the batch and the listing length. After each post, the next one is prepared. Click any other item to prepare that instead. Nothing is listed yet.
-4. Change anything you like, then click **Post**. One click makes one listing, and the next ticked item is prepared. If nothing is prepared, the button says **Start (N ticked)** and lines up the first one.
-
 What the labels mean:
 - **List now**: the price is around or above its usual level, and no better hour is coming up soon.
 - **Wait**: the price is usually at least 5% higher later in the day, or the trade tabs expect a clearly better price within a week. It tells you the hour, in UK time. If an item is too new to have its own pattern, it uses how the whole market moves and says so.
@@ -697,7 +695,7 @@ You can still click and post anything, whatever its label. Your mailbox and bank
 How it fills in the listing:
 - **Amount and time, cautiously.** It suggests a batch and a listing length together, e.g. "List 300 for 8 hours, deposit 75s". The batch is what would have sold within that time 9 times in 10, whenever your price was among the cheapest, counting a quarter of those sales as yours. Shorter listings come first: a longer one has to sell clearly more for each hour it is up. It never suggests a listing whose lost deposit would cost more than the sale makes. Settings can make it 4 in 5 or 19 in 20.
 - If the tracker doesn't have enough history for an item, it makes a rough guess: a quarter of what sells across the market in that time. It says so.
-- What is already listed is taken off the batch. Use the slider or type a number to change it: the far left is 1, the far right is everything in your bags. Post a different amount when none are listed and it remembers that for the item.
+- What is already listed is taken off the batch. Press **Edit** and type a number to change it. Post a different amount when none are listed and it remembers that for the item.
 - **Price:** 1 copper below the listings that matter. See **How the price is chosen** below.
 - **Floor:** it never suggests less than your break-even, counting the cut and the deposits you can expect to lose.
 - **Time:** chosen with the amount, above. Longer listings cost a bigger deposit: 5%, 20% or 60% of what a vendor pays for 2, 8 or 24 hours.
@@ -710,7 +708,7 @@ You're told with a chat line, a sound and a blue mark on the coin icon. Hover ov
 
 **At the mailbox.** The first time you open it each session, once the sale letters are read, it says what sold while you were away and what's worth listing next. Letters with goods are deleted after 30 days, so it warns you when any have under 5 days left. Crafted goods sent to your seller are collected only a batch at a time, once it's time to sell them. Each attachment is a whole stack, so it may take a little more.
 
-The labels are only as fresh as your last scan or price update, so click **Scan** before a selling session. The live check happens when you click an item. It lists goods that stack. Use the game's own Sell tab for gear.
+The labels are only as fresh as your last scan or price update, so press **Scan** at the start of a selling session. It lists goods that stack. Use the game's own Sell tab for gear.
 
 ## How the price is chosen
 
@@ -764,51 +762,69 @@ Beside the Shopping page is a **Price check** for things you buy for yourself, a
 - **Put back:** Settings, **Put every table's columns and sorting back to normal**.
 - **Clearer rows:** stripes on every other row (**Row stripes** slider in Settings), thin lines between columns (**Lines between table columns**), and rows coloured by state with a mark on the left edge: green act now, amber wait or check, red a loss.
 - **Numbers by meaning:** profit green with +, loss red with -, chance from grey to green, today's price green over what you paid and red under.
-- **Shorter words:** headings are short (Buy, Sell, Each, Qty, Profit, Exp/day, Ret, Odds, Gold/h) and page notes are one line of figures; the explanations are in the tooltips.
+- **Shorter words:** headings are short (Buy, Sell, Each, Qty, Profit, Exp/day, Ret, Odds, /craft, /hour) and page notes are one line of figures; the explanations are in the tooltips.
 - **Scrolling** only redraws the rows: the lists are kept from the last full redraw, so the mouse wheel doesn't lag.
+- **Every list is a table (1.30):** My goods (Stock, Bank, Auctions), Today, Crafting > My list and Cooldowns are one-line rows with headings now, the explanation in the hover. My list keeps its groups (each character, then where each craft came from) as heading lines. A table's column lines go with it, so another view's lines never show through.
 
 ## Windows and settings
 
-- **Icon**: a gold coin that starts beside the minimap. Click it to open or close the window, or right-click for the Sell panel. Drag it anywhere on the screen and it stays there. Hover over it for the age of your prices and how many auctions are undercut. A green marker means new prices are ready.
-- **Move**: drag a window anywhere. Let go near the left or right of the screen, or beside the auction house window, and it snaps into place. The Sell panel starts beside the auction house. To undo a snap, drag the window away.
+- **Icon**: a gold coin that starts beside the minimap. Click it to open or close the window, or right-click for the Sell page. Drag it anywhere on the screen and it stays there. Hover over it for the age of your prices and how many auctions are undercut. A green marker means new prices are ready.
+- **Move**: drag a window anywhere. Let go near the left or right of the screen, or beside the auction house window, and it snaps into place. At the auction house the main window docks beside it by itself. To undo a snap, drag the window away.
 - **Resize**: drag the bottom corner. A taller window shows more rows, and a narrow one stacks the text.
 - **Scroll**: long lists scroll with the mouse wheel, three rows at a time, or by dragging the bar on their right. The line at the bottom says which rows you're seeing.
-- **Collapse**: press **-** to shrink a window to a small tab at the edge. Click the tab to open it again, or drag it up, down or to the other side. The number on **MT** is how many auctions are undercut; on **Sell** it is how many goods are good to list now. A collapsed window stays collapsed next time you play.
+- **Collapse**: press **-** to shrink a window to a small tab at the edge. Click the tab to open it again, or drag it up, down or to the other side. The number on **MT** is how many auctions are undercut. A collapsed window stays collapsed next time you play.
 - **Close**: press **x** or Escape.
 - **Back**: sends the window behind the game's own windows (bags, auction house, mailbox, character sheet). Click anywhere on it to bring it forward again. Tick **Keep Market Trader behind game windows** in Settings to make that the standard: the windows come forward while you use them and go back when you click somewhere else.
 - **Tooltips**: show the first three lines. Hold **Shift** for the rest, or tick **Always show full tooltips** in Settings.
 - **Colours**: title bars, borders, scroll bars and the chosen buttons take the logged-in character's class colour, darkened so the text stays easy to read.
 
+**Settings in boxes (1.30).** Each group sits in its own framed box with a heading and a line on what it's for. **General**: Windows and look, Tables, Selling and suggestions, Sold alerts and messages, Tooltips and hover, This character and account (Master Chef, Bartering, Greenhouse, your **bank alt**, the **Arcane Salvager**), My playtimes, and Clean up. **Thresholds**: Presets, then Crafting: what counts as worth making; Crafting: cooldowns and your time; Buying: Trades and deals; How busy an item must be; Selling and listing; Gold limits; and Weekday and hour timing. Every box shows its unit (%, a day, of 4 weeks) and its standard value when you've changed it, with **Reset** beside it.
+
 Open **Settings** in `/mkt`, or type `/mkt settings`, to change:
-- the size of each window, and the text size
+- the size of the main window and the text size
 - background opacity, and how far windows fade while your mouse is elsewhere
-- locking windows in place, snapping, and opening the Sell panel with the auction house
+- locking windows in place, snapping, and opening the Sell page with the auction house
 - fitting chances to the gold you are carrying: no more than a quarter of it goes into one thing, and anything you can't afford one of is hidden
 - hiding the windows in combat, item tooltips, chat messages and the chime
 - how sure a batch should be to sell before it expires: 80%, 85%, 90% or 95%
 - the chat line, sound and icon mark when a batch has sold
 - showing the icon, and locking it in place
 - what herbs, ore veins and beasts are worth when you hover over them, each with its own tick
-- keeping the windows behind game windows, full tooltips, and the compact Sell panel
+- keeping the windows behind game windows, and full tooltips
 
 Settings are shared by the characters on your account. If a window goes missing, type `/mkt reset`. That also puts the settings back to normal, but keeps your trades.
+
+## The Ledger (1.30)
+
+**Ledger** at the top of `/mkt` has two views. Only the addon's own records are used, kept on your computer.
+- **Account:** everything the account is worth now: each character's gold (as last seen), goods at today's cheapest price (or a vendor's when higher), auctions up and goods in the mail, with how much it moved today, this week and this month. A bar for each day shows the account's value over 14, 30 or 90 days (from the hourly snapshots, with goods at today's prices); hover a bar for that day's split.
+- **Transactions:** every sale, purchase, expiry, cancellation, posting, vendor sale and buy, craft, disenchant and letter you mailed, newest first: when, type, item, amount, each, total, fees (deposit and cut), profit against what you paid (oldest purchases first, as on the Sell page), character and where it came from (Deal, Craft, Price check and so on). Filter by period (today, yesterday, 7 days, 30 days, this month, all, or from one date to another as 2026-12-01), type (pick several), character, item, source, profit or losses only, and a smallest amount. The line on top totals what's shown, e.g. "212 rows · 180 sales · 1,084g in · 63g fees · +402g profit · 38 expired". **Copy as CSV** puts the rows in a box to copy.
+
+## Selling junk to a vendor (1.30)
+
+At any vendor, a button under the vendor's window offers **Sell 23 to vendor · 4g 12s**: everything on this character that's grey, has no auction price, or is worth more to a vendor than on the auction house after the cut and a deposit. It never offers My list or kit goods, investments, quest items, keys or pet carriers. Hover it for the list. The arrow beside it opens the list with ticks: untick anything to keep it (remembered). It sells only when you click, a stack at a time, and the vendor's buyback tab can undo a mistake. Untick **Show the sell-junk button at vendors** in Settings to hide it.
+
+## A bank alt for overflow (1.30)
+
+Pick a **Bank alt** in Settings (This character and account). My goods > Stock then shows what to send there in a **Bank alt** column: slow sellers (more than 3 days of your own selling, at about 15% of a day's sales), investments waiting for their price, and anything you mark **Send** (the button cycles Send, Keep, Auto). Your sell queue, My list and kit goods stay with you. The mailbox prepares the letters, one click per letter as for any other letter.
 
 ## Your auctions and stock
 
 Open **My stock** on the dashboard, or **My goods** (Stock, Bank, Auctions) in `/mkt`.
 
 - **My auctions** lists every character's auctions with undercut ones first, how many cheaper units are ahead of yours, and whether to leave it or relist.
-- **Who holds what** lists your tradeable goods by character: bags, bank, mailbox and on auction. You can search it or pick one character. In game, **Stock** shows the same list, and you can search it by item or character. Also in game, hovering over an item shows who holds it.
+- **Who holds what** lists your tradeable goods by character: bags, bank, mailbox and on auction. You can search it or pick one character. In game, **Stock** is a table you can sort and search by item or character: Item, Total, Bags, Bank, Mail, Listed, Each (today's cheapest, or a vendor's price marked **v** when higher), Value, Who, and Bank alt. The note says e.g. "212 items · worth 1,834g". Also in game, hovering over an item shows who holds it.
+- **Auctions** in game is a table too: Item, Qty, Who, Yours, Cheapest, Under you (how many are listed cheaper), Value and a short verdict: **Cheapest**, **Leave · 161 cheaper** or **Relist**, coloured green, amber or red.
 
 Each character's list is as fresh as your last visit on it. The game only shows your auctions to the character that posted them, so the addon can't see a sale on another character until you log in to it. Auctions recorded more than a day ago are hidden, because they have probably ended.
 
 When you open your auctions at the auction house, the addon says in chat how many are undercut. The prices it compares are from your last scan or price update. For the character you are on there are two buttons:
 - **Check** gets the live price.
-- **Cancel** appears on undercut auctions. One click cancels one auction. The goods go straight to your mailbox. The Mail panel lists them first to collect, and the Sell panel lines up their relist first.
+- **Cancel** appears on undercut auctions. One click cancels one auction. The goods go straight to your mailbox. The Mail panel lists them first to collect, and the Sell page lines up their relist first.
 
 **Leave it or cancel?** Each undercut auction says which is better. Hover over it, or its Cancel button, for the figures:
 - **Leave it:** the chance it all sells in the time left. That depends on how many are listed cheaper than yours, and how fast it sells (counting three quarters of sales, because new sellers keep arriving). It also shows what you'd get back.
-- **Cancel and relist** just under the others, for the length the Sell panel would choose: the chance, what you'd get back, and the new deposit.
+- **Cancel and relist** just under the others, for the length the Sell page would choose: the chance, what you'd get back, and the new deposit.
 - **The deposit:** cancelling loses the one you paid. An expired listing loses it too, so the real cost of cancelling is the chance it would still have sold, plus the new deposit.
 - It says **Cancel and relist** only when that's expected to bring in more than the new deposit. It never suggests relisting under what you paid.
 
@@ -970,7 +986,7 @@ Open `config.json` on GitHub and press the pencil. Prices are in copper: 1 silve
 
 **Which version am I on?** It's in the main window's title, next to "Market Trader", at the bottom of Settings, and in the coin icon's tooltip. Or type `/mkt version`.
 
-**A break-even or price looks wrong.** Click **Report** in the Sell panel (or type `/mkt report` and the item's name), press Ctrl+A then Ctrl+C in the box, and send it to Claude.
+**A break-even or price looks wrong.** Click **Report** in the Sell page (or type `/mkt report` and the item's name), press Ctrl+A then Ctrl+C in the box, and send it to Claude.
 
 **A herb or vein shows no price.** Hover over it, then type `/mkt tip`. It says what the tooltip said, whether it matched a herb or vein in the price file, and any error.
 

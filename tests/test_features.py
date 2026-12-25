@@ -24,7 +24,7 @@ class Features(unittest.TestCase):
         self.x("""MarketTrader_Data.recipes[3] = { 705, 1, 'tailoring', 250, 0, { 701, 3, 703, 2 } }; MarketTrader_Data.names = { [705] = 'Odd' }
             NS.Open('main'); click('Crafting'); P = MarketTraderFrame.Crafting; P.search.scripts.OnClick(); P.find.text = 'Odd'; P.find.scripts.OnTextChanged(P.find, true)""")
         row = "table.concat((function() local t = {}; for _, c in ipairs(P.table.rows[1].cells) do if c:IsShown() then t[#t + 1] = PLAIN(c.text) end end return t end)(), ' | ')"
-        self.assertEqual(self.e(row), "Odd | Nobody: Tailoring | 3s 12c | not sold")        # 3 Herb at 1s and 2 Vials at 6c
+        self.assertEqual(self.e(row), "Odd | Nobody: Tailoring | 3s 12c | not sold | -3s 7c")        # 3 Herb at 1s and 2 Vials at 6c
         self.assertIn("None of your characters can make this", " ".join(self.e("table.concat(select(2, P.table.tip(P.table.rows[1].x)), ' ')").split()))
         self.x("P.table.rows[1].buttons[3].scripts.OnClick()"); self.assertEqual(self.e("NS.Tab()"), "Shopping"); self.assertEqual(self.e("MarketTraderDB.shop.id"), 705)
         self.x("NS.Open('main'); click('Crafting'); P.search.scripts.OnClick(); P.table.rows[1].buttons[2].scripts.OnClick()"); self.assertTrue(self.e("NS.Watched(705) ~= nil"))
@@ -187,7 +187,6 @@ class Features(unittest.TestCase):
         r = self.e("(function() for _, r in ipairs(NS.SellList(true)) do if r.who == 'Alch' and r.id == 702 then return r end end end)()")
         self.assertIn("Log on to Alch and send it to Bankalt", r.why); self.assertIn("As of 2 hours ago", r.why)
         self.assertEqual(self.e("#NS.SellList()"), self.e("(function() local n = 0; for _, r in ipairs(NS.SellList(true)) do if not r.who then n = n + 1 end end return n end)()"))     # the plain list stays this character's
-        self.x("MarketTraderDB.ui.sellWho = 'Alch'; NS.Refresh()"); self.assertIn("Alch", self.e("MarketTraderSideFrame.rows[1].title.text"))
 
     def test_consumables_before_the_weekly_rush(self):
         self.x("C_Item.GetItemInfoInstant = function(id) return id, '', '', '', 0, 0 end; MarketTrader_Data.reset = { (math.floor(T / 86400) + 3 + 1) % 7, 4 }")   # the reset is tomorrow
@@ -333,7 +332,7 @@ class Release124(unittest.TestCase):
         self.x("B.box[1].text = '2g 20s'; B.box[1].scripts.OnTextChanged(B.box[1], true)"); self.assertEqual(self.e("NS.T('least')"), 22000); self.assertEqual(self.e("B.box[2].text"), "20")
         self.x("B:SetStep(100); B:SetText(12345)"); self.assertEqual(self.e("B:GetText()"), "1g 23s"); self.assertEqual(self.e("B.box[3].text"), "")
 
-    # The Sell panel: what you paid and how long ago, profit as you type, a held tag, a reminder, and alternating rows.
+    # The Sell page: what you paid and how long ago, profit as you type, a held tag, a reminder, and alternating rows.
     def test_paid_and_held_on_the_sell_panel(self):
         self.x("""MarketTraderDB.log = { 'B|' .. (T - 3 * 86400) .. '|Bankalt|704||20|400|timed3|60|' .. (T - 60), 'B|' .. (T - 86400) .. '|Bankalt|704||10|600|timed3|90|' .. (T + 86400) }
             give('Bankalt', 0, 704, 30); NS.Hold(); X = NS.InvestIndex()[704]""")
@@ -341,18 +340,17 @@ class Release124(unittest.TestCase):
         self.assertEqual(self.e("NS.InvestCost(X, 25)"), 20 * 20 + 5 * 60)
         self.assertTrue(self.e("NS.HeldText(X)").startswith("Paid 20c each, 3 days ago. "), self.e("NS.HeldText(X)"))
         self.x("SAID = {}"); self.assertEqual(self.e("NS.OverdueReminder()"), 1); self.assertIn("1 investment is past its sell-by date: Eel (held 3 days).", self.e("table.concat(SAID, ' ')"))
-        self.x("NS.OpenSide(); NS.Refresh(); V = MarketTraderSideFrame")
-        self.assertIn("held 3d", self.e("(function() for _, r in ipairs(V.rows) do if r.row and r.row.id == 704 then return r.title.text end end end)()"))
-        self.x("fire('AUCTION_HOUSE_SHOW'); for _, x in ipairs(NS.SellList()) do if x.id == 704 then NS.Prepare(x) end end; for _ = 1, #LATE do LATE[1](); table.remove(LATE, 1) end; NS.ShowSale()")
-        self.assertIn("Target 60c by", self.e("V.info.text"))
-        self.x("V.qty.text = '20'; V.price:Type('1s'); NS.ShowSum()"); self.assertIn("Profit +", self.e("V.sum.text"))      # 20 at 95c back, cost 4s
-        self.assertIn("Paid 20c each, 3 days ago.", self.e("V.sum.text"))                                      # 91: these 20 are the oldest
-        self.x("V.qty.text = '25'; NS.ShowSum()"); self.assertIn("Paid 20c each for 20 3 days ago, 60c each for 5 yesterday (28c on average).", self.e("V.sum.text"))
-        self.x("V.price:Type('10c'); NS.ShowSum()"); self.assertIn("Loses", self.e("V.sum.text"))
-        self.assertEqual(self.e("V.rows[1].title.text"), "|cffffd100Investments to list now|r")                  # 94: pinned, overdue
-        self.assertIn("|cffffb060overdue", self.e("V.rows[2].title.text"))
-        self.x("NS.Refresh()"); self.assertAlmostEqual(self.e("V.rows[2].bg.color[4]"), .45)                   # the one being listed, in your class colour
-        self.x("NS.sale = nil; NS.Refresh()"); self.assertIn(round(self.e("V.rows[2].bg.color[4]"), 3), (.08, .015))
+        self.x("fire('AUCTION_HOUSE_SHOW'); NS.OpenSide(); NS.Refresh(); V = MarketTraderFrame.Sell")
+        row = "(function() for _, r in ipairs(V.queue.rows) do if r:IsShown() and r.x and r.x.id == 704 then return r end end end)()"
+        self.assertIn("overdue", self.e(row + ".cells[1].text")); self.assertEqual(self.e(row + ".x.id"), self.e("V.queue.rows[1].x.id"))      # 94: pinned first, overdue
+        self.assertIn("3 days ago", self.e("table.concat(select(2, V.queue.tip(" + row + ".x)), ' ')"))
+        self.x("for _, x in ipairs(NS.SellList()) do if x.id == 704 then NS.Prepare(x) end end; NS.sale.levels, NS.sale.stage = {}, 'ready'; NS.Reprice(); NS.Refresh()")
+        self.assertIn("Target 60c by", self.e("V.detail.note.text"))
+        self.x("NS.sale.qty, NS.sale.price = 20, 100; NS.Refresh()"); self.assertIn("+", self.e("PLAIN(V.detail.values[6].text)"))      # 20 at 95c back, cost 4s
+        self.assertIn("Paid 20c each, 3 days ago.", self.e("V.detail.note.text"))                                      # 91: these 20 are the oldest
+        self.x("NS.sale.qty = 25; NS.Refresh()"); self.assertIn("Paid 20c each for 20 3 days ago, 60c each for 5 yesterday (28c on average).", self.e("V.detail.note.text"))
+        self.x("NS.sale.price = 10; NS.Refresh()"); self.assertIn("Loses", self.e("V.detail.note.text"))
+        self.x("NS.Refresh()"); self.assertEqual(self.e(row + ".state"), "sel")                   # the one being listed, highlighted
 
 if __name__ == "__main__":
     unittest.main()
@@ -427,8 +425,8 @@ class Release125(unittest.TestCase):
         rows = {x["key"]: x for x in self.e("NS.TodayList()").values()}
         self.assertGreater(rows["buy"]["n"] + rows["craft"]["n"] + rows["bank"]["n"], 0)
         self.assertEqual(rows["under"]["n"], 0); self.assertEqual(rows["under"]["why"], "None undercut.")
-        self.x("NS.OpenTab('Today')"); self.assertIn("steps have something waiting", self.e("MarketTraderFrame.Today.note.text"))
-        self.assertIn("ReadyCheck-Ready", self.e("(function() for _, r in ipairs(MarketTraderFrame.Today.rows) do if r.row and r.row.n == 0 then return r.title.text end end end)()"))
+        self.x("NS.OpenTab('Today')"); self.assertIn("steps waiting, in order", self.e("MarketTraderFrame.Today.note.text"))
+        self.assertIn("ReadyCheck-Ready", self.e("(function() for _, r in ipairs(MarketTraderFrame.Today.table.rows) do if r:IsShown() and r.x and r.x.n == 0 then return r.cells[1].text end end end)()"))
 
     # 66: the Recipes page: worth making today (green) or sometimes (amber), where to get it, and payback for each price.
     def test_recipes_page(self):
@@ -483,20 +481,13 @@ class Release126(unittest.TestCase):
         self.x("NS.OpenTab('Recipes'); P = MarketTraderFrame.Recipes; P.char.scripts.OnClick(); click('Bankalt (Alchemy 150)')")
         self.assertEqual(self.e("P.char.text"), "For: Bankalt"); self.assertIn("that Bankalt doesn't know", self.e("P.note.text")); self.assertIn("paid on only 1 day", self.e("P.note.text"))
 
-    # 88: the Sell panel's search and filters, which Post follows too.
-    def test_sell_search_and_filters(self):
-        self.x("give('Bankalt', 0, 704, 30); give('Bankalt', 0, 701, 6); NS.Hold(); fire('AUCTION_HOUSE_SHOW'); NS.OpenSide(); V = MarketTraderSideFrame")
-        names = "(function() local t = {}; for _, r in ipairs(V.rows) do if r:IsShown() and r.row then t[#t + 1] = r.row.name end end table.sort(t); return table.concat(t, ',') end)()"
+    # 88: the Sell page's search and filters, which Post follows too.
+    def test_sell_search(self):
+        self.x("give('Bankalt', 0, 704, 30); give('Bankalt', 0, 701, 6); NS.Hold(); fire('AUCTION_HOUSE_SHOW'); NS.OpenSide(); V = MarketTraderFrame.Sell")
+        names = "(function() local t = {}; for _, r in ipairs(V.queue.rows) do if r:IsShown() and r.x then t[#t + 1] = r.x.name end end table.sort(t); return table.concat(t, ',') end)()"
         everything = self.e(names); self.assertIn("Eel", everything)
-        self.x("V.search.text = 'ee'; V.search.scripts.OnTextChanged(V.search, true)"); self.assertEqual(self.e(names), "Eel")
-        self.assertIn('"ee"', self.e("V.pages.text")); self.assertIn("shown", self.e("V.pages.text"))
-        self.x("V.searchX.scripts.OnClick()"); self.assertEqual(self.e(names), everything)
-        self.x("V.who.scripts.OnClick(); click('In my bank')"); self.assertEqual(self.e("V.who.text"), "Where: In my bank"); self.assertEqual(self.e("MarketTraderDB.ui.sellWhere"), "bank")
-        self.assertNotIn("Eel", self.e(names) or "")
-        self.x("V.who.scripts.OnClick(); click('In my bags'); V.show.scripts.OnClick(); click('Skipped this')"); self.assertEqual(self.e("V.show.text"), "Show: Skipped this session")
-        self.x("NS.sale = nil; NS.PrepareNext()"); self.assertIsNone(self.e("NS.sale"))                 # nothing matches, so nothing is lined up
-        self.x("V.show.scripts.OnClick(); click('Everything'); NS.sale = nil; NS.PrepareNext()"); self.assertIsNotNone(self.e("NS.sale"))
-        self.x("MarketTraderDB.ui.compactSell = true; NS.ApplyUI(); NS.Refresh()"); self.assertTrue(self.e("V.filter:IsShown()")); self.assertFalse(self.e("V.show:IsShown()"))
+        self.x("V.find.text = 'ee'; V.find.scripts.OnTextChanged(V.find, true)"); self.assertEqual(self.e(names), "Eel")
+        self.x("V.find.text = ''; V.find.scripts.OnTextChanged(V.find, true)"); self.assertEqual(self.e(names), everything)
 
 
 class Release127(unittest.TestCase):
@@ -556,21 +547,20 @@ class Release127(unittest.TestCase):
     # 94: investments that are ready go first and are ticked; ones elsewhere are greyed. List on Investments prepares one.
     def test_ready_investments_first(self):
         self.x("""MarketTraderDB.log = { 'B|' .. (T - 5 * 86400) .. '|Bankalt|704|Eel|10|200|timed3|60|' .. (T - 2 * 86400), 'B|' .. (T - 86400) .. '|Bankalt|701|Herb|10|500|timed3|9999|' .. (T + 86400) }
-            give('Bankalt', 0, 704, 10); give('Bankalt', 6, 701, 10); NS.Hold(); fire('AUCTION_HOUSE_SHOW'); NS.OpenSide(); V = MarketTraderSideFrame""")
-        self.assertEqual(self.e("V.rows[1].title.text"), "|cffffd100Investments to list now|r")
-        self.assertIn("2 days overdue", self.e("V.rows[2].title.text")); self.assertTrue(self.e("V.rows[2].row.ticked"))
-        self.x("NS.SellsBestNow = function(id) return id == 701 end; NS.Refresh()")                          # its best hours: but it's in the bank
-        self.assertIn("sells best now, in your bank", self.e("V.rows[3].title.text")); self.assertFalse(self.e("V.rows[3].row.ticked"))
-        self.assertTrue(self.e("V.rows[3].row.away"))
+            give('Bankalt', 0, 704, 10); give('Bankalt', 6, 701, 10); NS.Hold(); fire('AUCTION_HOUSE_SHOW'); NS.OpenSide(); V = MarketTraderFrame.Sell""")
+        self.assertIn("2 days overdue", self.e("V.queue.rows[1].cells[1].text")); self.assertTrue(self.e("V.queue.rows[1].x.ticked"))      # pinned first
+        self.x("NS.SellsBestNow = function(id) return id == 701 end")                          # its best hours: but it's in the bank, so not in the queue
+        rows = self.e("(function() local t = {}; for _, r in ipairs(NS.SellList(true)) do if r.id == 701 then t[#t + 1] = r.tag or '' end end return table.concat(t, ',') end)()")
+        self.assertIn("sells best now, in your bank", rows)
         self.x("NS.sale = nil; NS.Open('main'); NS.OpenTab('Investments'); for _, r in ipairs(MarketTraderFrame.Investments.table.rows) do if r.x and r.x.id == 704 then r.buttons[1].scripts.OnClick() end end")
         self.assertEqual(self.e("NS.sale and NS.sale.id"), 704)
 
-    # 89: the post status line stays in the compact panel.
-    def test_status_line_in_compact_panel(self):
-        self.x("MarketTraderDB.ui.compactSell = true; NS.OpenSide(); NS.ApplyUI(); NS.PostStatus('Listed 1 Eel at 50c.', 'good'); V = MarketTraderSideFrame")
+    # 89: the post status line, at the foot of the Sell page.
+    def test_status_line(self):
+        self.x("NS.OpenSide(); NS.PostStatus('Listed 1 Eel at 50c.', 'good'); NS.Refresh(); V = MarketTraderFrame.Sell")
         self.assertTrue(self.e("V.status:IsShown()")); self.assertIn("Listed 1 Eel at 50c.", self.e("V.status.text"))
 
-    # 92: the report on one item, from the Sell panel or /mkt report.
+    # 92: the report on one item, from the Sell page or /mkt report.
     def test_report(self):
         self.x("""MarketTraderDB.log = { 'B|' .. (T - 3600) .. '|Bankalt|704|Eel|20|400|timed7|90|' .. (T + 86400), 'S|' .. (T - 60) .. '|Bankalt|704|Eel|5|250|0|12' }
             MarketTraderDB.seen = { { 'B|704|400', T + 86400 * 29 } }; give('Bankalt', 0, 704, 15); NS.Hold(); NS.Trace('test', 'a step')""")
@@ -581,8 +571,8 @@ class Release127(unittest.TestCase):
         self.x("SlashCmdList.MARKETTRADER('report eel')"); self.assertIn("Report on Eel.", self.e("MarketTraderFrame.Export.help.text"))
         self.assertIn("report on Eel (704)", self.e("MarketTraderFrame.Export.box.text"))
         self.x("click('Export')"); self.assertNotIn("Report on", self.e("MarketTraderFrame.Export.help.text"))    # the usual export again
-        self.x("fire('AUCTION_HOUSE_SHOW'); NS.OpenSide(); for _, x in ipairs(NS.SellList()) do if x.id == 704 then NS.Prepare(x) end end; MarketTraderSideFrame.report.scripts.OnClick()")
-        self.assertIn("In the Sell panel:", self.e("MarketTraderFrame.Export.box.text"))
+        self.x("fire('AUCTION_HOUSE_SHOW'); NS.OpenSide(); for _, x in ipairs(NS.SellList()) do if x.id == 704 then NS.Prepare(x) end end; NS.Refresh(); MarketTraderFrame.Sell.detail.report.scripts.OnClick()")
+        self.assertIn("On the Sell page:", self.e("MarketTraderFrame.Export.box.text"))
 
     # 90: when to buy and when to sell, in the Trades table.
     def test_buy_and_sell_timing(self):
@@ -701,26 +691,22 @@ class Release129Sell(unittest.TestCase):
     def x(self, code): self.lua.execute(code)
     def e(self, code): return self.lua.eval(code)
 
-    # 104/109: the new Sell panel: ready and worth, a row with amount @ price = total, what you paid and profit each, List and x.
-    def test_sell_rows_and_list_button(self):
-        self.silk(); self.x("NS.sale = nil; NS.OpenSide(); V = MarketTraderSideFrame; R = V.rows[1]; NS.Refresh()")
-        self.assertIn("Ready to sell: 1", self.e("PLAIN(V.top.text)"))
-        sub = self.e("PLAIN(R.sub.text)"); self.assertIn("100 @ 72s 99c = 72g 99s", sub); self.assertIn("paid 40s", sub); self.assertIn("+29s 34c each", sub)
-        self.assertTrue(self.e("NS.Checking(14227)"))                                                   # checked in the background
-        self.x("fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227); NS.Refresh()"); self.assertIn("checked", self.e("PLAIN(R.deal.text)"))
-        self.x("R.list.scripts.OnClick()"); self.assertEqual(self.posts(), ["14227x100@7299/2"])            # one click: prices from a moment ago
+    # 118: Scan checks every ready item once; then Post goes straight out with no new search, and ticks it off.
+    def test_scan_then_post(self):
+        self.silk(); self.x("NS.sale = nil; NS.OpenSide(); V = MarketTraderFrame.Sell; R = V.queue.rows[1]; NS.Refresh()")
+        self.assertEqual([self.e(f"PLAIN(R.cells[{k}].text)") for k in (2, 3)], ["100", "72s 99c"])
+        self.x("V.scanB.scripts.OnClick(); NS.Refresh()"); self.assertTrue(self.e("NS.Checking(14227)")); self.assertIn("Scanning 0 / 1", self.e("V.progress.text"))
+        self.x("fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227); NS.Refresh()"); self.assertIn("Posting 0 / 1", self.e("V.progress.text"))
+        self.x("SEARCHED = 0; local old = C_AuctionHouse.SendSearchQuery; C_AuctionHouse.SendSearchQuery = function(...) SEARCHED = SEARCHED + 1; if old then return old(...) end end")
+        self.x("V.post.scripts.OnClick()"); self.assertEqual(self.posts(), ["14227x100@7299/2"]); self.assertEqual(self.e("SEARCHED"), 0)      # one click, prices from the scan
+        self.x("fire('AUCTION_HOUSE_AUCTION_CREATED', 1); NS.Refresh()"); self.assertIn("Posted 1", self.e("PLAIN(V.top.text)"))
 
-    def test_row_amount_and_skip(self):
-        self.silk(); self.x("NS.sale = nil; NS.OpenSide(); V = MarketTraderSideFrame; R = V.rows[1]; NS.Refresh(); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227)")
-        self.x("R.qty.text = '25'; R.qty.scripts.OnTextChanged(R.qty, true); R.list.scripts.OnClick()"); self.assertEqual(self.posts(), ["14227x25@7299/2"])
-        self.x("NS.Refresh(); R.skipB.scripts.OnClick()"); self.assertTrue(self.e("NS.SellList()[1].skipped")); self.assertEqual(self.e("R.skipB.text"), "+")
-
-    def test_tabs_and_listing_length(self):
-        self.silk(); self.x("NS.OpenSide(); V = MarketTraderSideFrame; click('Buy')"); self.assertTrue(self.e("V.buyPane:IsVisible()")); self.assertFalse(self.e("V.post:IsVisible()"))
-        self.x("V.tabs[3].scripts.OnClick()"); self.assertTrue(self.e("V.anote:IsVisible()"))
-        self.x("click('Sell')"); self.assertTrue(self.e("V.post:IsVisible()")); self.assertEqual(self.e("V.durAll.text"), "Auto")
-        self.x("click('Auto')"); self.assertEqual(self.e("MarketTraderDB.ui.sellHours"), 1); self.assertEqual(self.e("V.durAll.text"), "2 hours")
-        self.x("click('2 hours'); click('8 hours'); click('24 hours')"); self.assertIsNone(self.e("MarketTraderDB.ui.sellHours"))
+    # 118: the item you're on shows every price level; clicking one sets your price just under it.
+    def test_price_ladder(self):
+        self.silk(); self.x("LIVE = { { unitPrice = 7300, quantity = 300 }, { unitPrice = 8000, quantity = 20 } }"); self.prepare()
+        self.x("V = MarketTraderFrame.Sell; NS.Refresh(); Q = V.detail")
+        self.assertEqual((self.e("PLAIN(Q.ladder[1].l.text)"), self.e("Q.ladder[1].r.text")), ("73s", "300")); self.assertEqual(self.e("PLAIN(Q.ladder[2].l.text)"), "80s")
+        self.x("Q.ladder[2].scripts.OnClick()"); self.assertEqual(self.e("NS.sale.price"), 7999)
 
     # 102: never suggested below what a vendor pays; a typed lower price needs a second click.
     def test_never_below_vendor(self):
@@ -739,17 +725,16 @@ class Release129Sell(unittest.TestCase):
         self.assertGreater(self.e(p + ".qty"), small); self.assertTrue(self.e(p + ".front")); self.assertIn("first in line", self.e(p + ".why"))
         self.assertLess(self.e("NS.ListPlan(14227, 9000, 400).qty"), self.e(p + ".qty"))                   # dearer than the cheapest: the careful rule
 
-    # 104/107: nothing overlaps with items, an opened item, and the other tabs, at every size.
-    def test_sell_panel_layout(self):
+    # 118: nothing overlaps on the Sell page, with an item open, at every size.
+    def test_sell_page_layout(self):
         import test_windows
         self.x(test_windows.CHECK.replace("plain_", "PLAIN").replace("width_", "WIDE"))
         self.silk()
         bad = []
-        for text, (w, h) in [(t, s) for t in (80, 100, 150) for s in ((340, 390), (420, 700), (600, 900))]:
-            for tab in ("Sell", "Buy", "Auctions"):
-                self.x(f"local u = MarketTraderDB.ui; u.text, u.sell.w, u.sell.h = {text}, {w}, {h}; NS.OpenSide(); NS.ApplyUI(); for _, b in ipairs(MarketTraderSideFrame.tabs) do if b.tab == '{tab}' then b.scripts.OnClick() end end; NS.Prepare(NS.SellList()[1]); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227); NS.Refresh()")
-                p = self.e("problems(MarketTraderSideFrame)")
-                if p: bad.append((text, w, h, tab, p))
+        for text, (w, h) in [(t, s) for t in (80, 100, 150) for s in ((340, 390), (620, 560), (900, 800))]:
+            self.x(f"local u = MarketTraderDB.ui; u.text, u.main.w, u.main.h = {text}, {w}, {h}; NS.mainOnAH = nil; NS.OpenSide(); NS.ApplyUI(); NS.Prepare(NS.SellList()[1]); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227); NS.Refresh()")
+            p = self.e("problems(MarketTraderFrame)")
+            if p: bad.append((text, w, h, p))
         self.assertEqual(bad, [], "\n".join(map(str, bad[:5])))
 
 
@@ -796,3 +781,80 @@ class Release129(unittest.TestCase):
         r = "(function() for _, r in ipairs(MarketTraderFrame.Crafting.rows) do if r.prof and r.prof:IsShown() then return r end end end)()"
         if self.e(r + " ~= nil"):
             self.assertEqual(self.e(r + ".prof:GetAttribute('spell')"), "Alchemy"); self.assertEqual(self.e(r + ".check.text"), "Open")
+
+
+class Release130(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # 112: "Recipes my characters know" counts every character; "this character" only the one you're on.
+    def test_recipe_filters(self):
+        self.x("MarketTraderDB.prof.Bankalt = { alchemy = 300 }; MarketTraderDB.known['Bankalt/alchemy'] = 'K|1|Bankalt|alchemy|702'")
+        self.assertTrue(self.e("(NS.RecipeFilter('alchemy', 700, 300, 'known'))")); self.assertFalse(self.e("(NS.RecipeFilter('alchemy', 700, 300, 'mine'))"))      # Alch knows it, Bankalt doesn't
+        self.assertTrue(self.e("(NS.RecipeFilter('alchemy', 702, 200, 'mine'))")); self.assertFalse(self.e("(NS.RecipeFilter('tailoring', 999, 1, 'known'))"))        # nobody has tailoring
+
+    # 114: search by the recipe's own name; 116: where it comes from, in detail.
+    def test_recipe_names_and_sources(self):
+        self.x("""NS.SOURCES = { r = { [702] = { 9999 } }, n = { [9999] = 'Recipe: Transmute Eel to Oil' },
+            i = { [9999] = { v = { { 'Meilosh', 'Moonglade', 15000, 'Timbermaw Hold', 'Friendly', 0 } }, d = { { 'Deadwood Shaman', 0.42, '48-49', 'Felwood' } }, w = { 45, 55, 900 } } },
+            t = { [700] = { { 'Doctor Halsey', 'Artisan Alchemist', 'Undercity, Tirisfal', 9000, 215 } } } }
+            GetNumFactions = function() return 1 end; GetFactionInfo = function() return 'Timbermaw Hold', '', 4, 0, 3000, 1200 end""")
+        self.assertEqual([r.id for r in self.e("NS.ShopFind('transmute')").values()], [702])
+        lines = " / ".join(self.e("NS.SourceLines(702)").values())
+        for bit in ("Meilosh · Moonglade · 1g 50s", "Timbermaw Hold: Friendly needed", "you're Neutral 1,200/3,000", "World drop|r: any mob level 45-55", "Deadwood Shaman · 0.4% · level 48-49 · Felwood"):
+            self.assertIn(bit, lines.replace("1200/3000", "1,200/3,000"))
+        self.assertIn("Doctor Halsey (Artisan Alchemist) · Undercity, Tirisfal · skill 215 · 90s", " / ".join(self.e("NS.SourceLines(700)").values()))
+        self.assertEqual(self.e("NS.SourceShort(702)"), "Vendor (Friendly)")
+
+    # 115: a table's guide lines go when another view's table is shown.
+    def test_guides_follow_their_table(self):
+        self.x("NS.Open('main'); click('Crafting'); P = MarketTraderFrame.Crafting; P.search.scripts.OnClick()")
+        self.assertFalse(self.e("P.tables.worth.guides[2]:IsShown()")); self.assertTrue(self.e("P.tables.search.guides[2]:IsShown()"))
+
+    # 120: one click sells the junk; My list goods and anything you untick stay.
+    def test_sell_junk(self):
+        self.x("""C_Item.GetItemInfo = function(id) return NAME[id] or 'Junk', nil, id == 705 and 0 or 1, 1, 1, '', '', STACK, '', 0, id == 705 and 7 or 5 end
+            NAME[705] = 'Odd'; give(WHO, 0, 705, 3); give(WHO, 0, 701, 4); MerchantFrame = CreateFrame('Frame', nil, UIParent); SOLD = {}
+            C_Container.UseContainerItem = function(b, s) local x = C_Container.GetContainerItemInfo(b, s); SOLD[#SOLD + 1] = x.itemID .. 'x' .. x.stackCount end
+            fire('MERCHANT_SHOW')""")
+        ids = sorted(r.id for r in self.e("(NS.JunkList())").values()); self.assertIn(705, ids)                                    # grey
+        self.x("NS.AddJob(700, 1)"); self.assertNotIn(701, [r.id for r in self.e("(NS.JunkList())").values()])                    # My list needs Herb
+        self.x("MarketTraderDB.vendorKeep = { [705] = true }"); self.assertEqual(self.e("select(2, NS.JunkList())"), 0)
+        self.x("MarketTraderDB.vendorKeep = {}; NS.SellJunk(function(m) LAST = m end)"); self.assertIn("705x3", list(self.e("SOLD").values())); self.assertIn("Sold", self.e("LAST"))
+
+    # 121: a bank alt: what to send, and what stays.
+    def test_bank_alt(self):
+        self.x("MarketTrader_Data.items[704][11] = 100; give(WHO, 0, 704, 160); NS.Hold(); MarketTraderDB.bankAlt = 'Alch'; NS.InSellList = function() return false end")       # not in this session's sell queue
+        self.assertEqual(self.e("(NS.BankAltAdvice(704, 160))"), "send")                                       # about 15 a day is yours to sell: 160 is more than 3 days
+        self.assertEqual([g[1] for g in self.e("NS.BankAltGoods()").values()], [704])
+        self.x("NS.AddJob(702, 1)"); self.assertEqual(self.e("(NS.BankAltAdvice(704, 160))"), "keep")      # Oil needs Eel
+
+    # 123/124: the browser groups by kind, folds, and says how many you could really sell.
+    def test_professions_browser(self):
+        self.x("C_Item.GetItemInfo = function(id) return NAME[id], nil, 1, 1, 1, 'Consumable', id == 700 and 'Flask' or 'Potion', STACK, '', 0, 5 end; NS.ForgetProfessionRows()")
+        rows = self.e("NS.ProfessionRows({ show = 'all' })")
+        heads = [r.head for r in rows.values() if r.head]; self.assertEqual(heads, ["Flask", "Potion"])
+        self.x("NS.ToggleProfFold('Flask')"); self.assertEqual(self.e("#NS.ProfessionRows({ show = 'all' })"), 3)                # Flask folded: its heading only
+        self.assertIn("Sells about 400 a day", self.e("select(4, NS.RealisticSales(700))"))
+        self.x("NS.Open('main'); click('Professions'); NS.Refresh()"); self.assertTrue(self.e("MarketTraderFrame.Professions:IsVisible()"))
+
+    # 125/126: disenchanting with and without the Salvager, and its bonus learned after 100 disenchants.
+    def test_disenchant_and_salvager(self):
+        self.x("MarketTrader_Data.items[16204] = { 'Illusion Dust', 10000, 10000, 100, 100, 'Moving', 0, false, 28, 0, 100 }; MarketTrader_Data.items[16203] = { 'Greater Eternal Essence', 30000, 30000, 100, 100, 'Moving', 0, false, 28, 0, 100 }")
+        self.x("C_Item.GetItemInfo = function(id) return 'Gloves', nil, 2, 60, 1, '', '', 1, '', 0, 5, 4 end")
+        plain, salv = self.e("NS.DEValue(900, false)"), self.e("NS.DEValue(900, true)")
+        self.assertGreater(salv, plain); self.assertEqual(self.e("(NS.SalvagerBonus('dust'))"), .5)
+        self.x("for _ = 1, 120 do NS.LearnDisenchant(900, { [16204] = 1.5 + 0.3 }, true) end")                         # a third of a unit more than the table, every time
+        b = self.e("(NS.SalvagerBonus('dust'))"); self.assertLess(b, .4); self.assertGreater(b, .3)
+        self.assertIn("from 120 disenchants", self.e("NS.SalvagerText()"))
+
+    # 127: the Ledger: profit against what you paid, oldest first, and the filters.
+    def test_ledger(self):
+        self.x("""MarketTraderDB.log = { 'B|' .. (T - 3600) .. '|Alch|704|Eel|10|500|deal|0|0', 'B|' .. (T - 1800) .. '|Alch|704|Eel|10|1000|deal|0|0', 'S|' .. (T - 60) .. '|Alch|704|Eel|15|3000|30|150', 'X|' .. (T - 30) .. '|Alch|701|Herb|5' }""")
+        rows, sum_ = self.e("NS.LedgerRows({})")
+        sale = next(r for r in rows.values() if r.code == "S")
+        self.assertEqual(sale.source, "Deal"); self.assertEqual(round(sale.profit), 3000 - 180 - (500 + 500))        # 10 at 50c and 5 at 1s
+        self.assertEqual((sum_.sales, sum_.expired, sum_.gold), (1, 1, 3000))
+        self.assertEqual(self.e("#NS.LedgerRows({ kinds = { Purchase = true } })"), 2); self.assertEqual(self.e("#NS.LedgerRows({ pl = 'profit' })"), 1)
+        self.assertIn("Sale", self.e("NS.LedgerCSV(NS.LedgerRows({}))"))
+        self.x("NS.Open('main'); click('Ledger'); click('Transactions')"); self.assertIn("4 rows", self.e("PLAIN(MarketTraderFrame.Ledger.note.text)"))
+        self.x("click('Account')"); self.assertIn("Account:", self.e("PLAIN(MarketTraderFrame.Account.note.text)"))

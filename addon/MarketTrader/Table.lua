@@ -8,7 +8,7 @@ function ns.ResetColumns() ns.DB.cols = {}; ns.DB.sorts = {} end
 
 -- 106/107: sort by any heading, stripes, guide lines, and rows and numbers coloured by what they mean.
 local function sorts(name) if type(ns.DB.sorts) ~= "table" then ns.DB.sorts = {} end; return name and ns.DB.sorts[name] end
-local TINT = { good = { .35, .85, .55 }, warn = { 1, .72, .25 }, bad = { 1, .35, .3 } }
+local TINT = { good = { .35, .85, .55 }, warn = { 1, .72, .25 }, bad = { 1, .35, .3 }, sel = { 1, .82, .2 } }
 function ns.StripeAlpha() return (ns.DB.ui and tonumber(ns.DB.ui.stripe) or 8) / 100 end
 function ns.Guides() return not (ns.DB.ui and ns.DB.ui.guides == false) end
 -- A cell's words as something to sort by: money in copper, else the first number, else the words.
@@ -98,6 +98,7 @@ function ns.Table(parent, cols, o)
             r.edge:SetShown(c ~= nil); if c then r.edge:SetColorTexture(c[1], c[2], c[3], .9) end
         end
         r.paint()
+        if o.click then r:SetScript("OnMouseUp", function(_, b) if r.x then o.click(r.x, b, r) end end) end
         r:SetScript("OnEnter", function() r.paint(true); tip(r) end)
         r:SetScript("OnLeave", function() r.paint(); GameTooltip:Hide() end)
         r.cells = {}
@@ -140,7 +141,7 @@ function ns.Table(parent, cols, o)
             for k in ipairs(cols) do if shown[k] and k ~= 1 and not set[cols[k].key] and not cols[k].box then give[k] = (spare - item) * wide(k) / grow; used = used + give[k] end end
         end
         local left, xs = x, {}
-        T.shown = shown
+        T.shown, T.xs, T.x0, T.w, T.side = shown, xs, x, w, side
         for k in ipairs(cols) do
             if shown[k] then
                 local width = k == 1 and math.max(20, set[cols[1].key] and math.min(wide(1), room - used - GAP) or room - used - GAP) or wide(k) + (give[k] or 0)
@@ -226,8 +227,19 @@ function ns.Table(parent, cols, o)
             local r, x = T.rows[i], list[from + i]
             r.x = x; r:SetShown(x ~= nil)
             r.state = x and o.state and o.state(x) or nil
+            if x and o.selected then r.state = o.selected(x) and "sel" or r.state end
             r.paint()
-            if x then
+            local head = x and o.heading and o.heading(x)
+            if x and T.xs[1] then                                                   -- a heading row spans the whole line
+                local f = r.cells[1]; f:ClearAllPoints(); f:SetPoint("TOPLEFT", T.xs[1][1] - T.x0, -1 * (T.t or 1))
+                f:SetSize(head and T.w - (T.side or 0) - (T.xs[1][1] - T.x0) - 4 or T.xs[1][2], (ROW - 2) * (T.t or 1))
+            end
+            if head then
+                for k, f in ipairs(r.cells) do f:SetShown(k == 1) end
+                r.cells[1]:SetText(head)
+                if r.box then r.box:Hide() end
+            elseif x then
+                for k, c in ipairs(cols) do r.cells[k]:SetShown(T.shown[k] and (k ~= boxCol or cols[k].plain) or false) end
                 for k, c in ipairs(cols) do if T.shown[k] then r.cells[k]:SetText(c.get(x) or "") end end
                 if r.box then
                     local n = o.box(x)
@@ -237,6 +249,8 @@ function ns.Table(parent, cols, o)
                     end
                     if n and not r.box:HasFocus() then r.box:SetText(tostring(n)) end
                 end
+            end
+            if x then
                 for k, b in ipairs(o.buttons or {}) do
                     local show = not b.show or b.show(x)
                     r.buttons[k]:SetShown(show and true or false)
@@ -246,7 +260,8 @@ function ns.Table(parent, cols, o)
         end
     end
     T.tip = o.tip
-    function T.hide() for _, h in ipairs(T.head) do h:Hide() end; T.line:Hide(); if T.boxHead then T.boxHead:Hide() end; for _, r in ipairs(T.rows) do r:Hide() end end
+    -- 115: a table's guide lines go with it, so another view's lines never show through.
+    function T.hide() for _, h in ipairs(T.head) do h:Hide() end; T.line:Hide(); if T.boxHead then T.boxHead:Hide() end; for _, r in ipairs(T.rows) do r:Hide() end; for _, g in pairs(T.guides) do g:Hide() end end
     function T.show() T.line:Show(); if T.boxHead then T.boxHead:Show() end end
     return T
 end

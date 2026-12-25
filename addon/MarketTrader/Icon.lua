@@ -59,7 +59,7 @@ local function tip()
     for _, t in ipairs(ns.soldWaiting or {}) do GameTooltip:AddLine(t, .5, .72, 1, true) end
     local hit = ns.TargetsUnseen()
     if #hit > 0 then GameTooltip:AddLine("Price target reached: " .. table.concat(hit, ", "), 1, .38, .38, true) end
-    GameTooltip:AddLine("Click to open or close. Right-click for the Sell panel." .. (ns.DB.ui.iconLock and "" or " Drag to move."), .6, .6, .6)
+    GameTooltip:AddLine("Click to open or close. Right-click for the Sell page." .. (ns.DB.ui.iconLock and "" or " Drag to move."), .6, .6, .6)
     GameTooltip:Show()
 end
 local function make()
@@ -80,7 +80,7 @@ local function make()
         local hit = #ns.TargetsUnseen() > 0
         if hit then ns.TargetsSeen() end                                   -- and the price-target mark, which opens the targets
         if hit and button ~= "RightButton" then ns.OpenTargets(); return end
-        if button ~= "RightButton" then MarketTrader_Toggle() elseif ns.IsOpen("sell") then ns.Close("sell") else ns.OpenSide() end
+        if button ~= "RightButton" then MarketTrader_Toggle() elseif ns.SideOpen() then ns.Close("main") else ns.OpenSide() end
     end)
     icon:SetScript("OnEnter", tip); icon:SetScript("OnLeave", function() GameTooltip:Hide() end)
     icon:SetScript("OnDragStart", function() if not ns.DB.ui.iconLock then icon.moving = true; GameTooltip:Hide(); icon:StartMoving() end end)

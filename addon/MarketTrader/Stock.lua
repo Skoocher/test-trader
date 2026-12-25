@@ -147,6 +147,8 @@ function ns.Holders(id, free)
 end
 
 -- Everything your characters hold whose name, or holder, contains the search. Most valuable first.
+-- 113: each row has where it is (bags, bank, mail, listed), today's cheapest each, a vendor's price, and its value: the
+-- cheapest after nothing, or the vendor's price when that is higher (vend = true).
 function ns.StockList(search)
     local out, total = {}, 0
     search = tostring(search or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
@@ -155,13 +157,78 @@ function ns.StockList(search)
         local hit = name:lower():find(search, 1, true)
         for who in pairs(x.who) do hit = hit or who:lower():find(search, 1, true) end
         if hit then
-            local worth = ns.PriceOf(id) * x.total
-            total = total + worth
-            out[#out + 1] = { id = id, name = name, total = x.total, worth = worth }
+            local each = ns.PriceOf(id)
+            local vendor = ns.VendorPays and ns.VendorPays(id) or 0
+            local r = { id = id, name = name, total = x.total, bags = 0, bank = 0, mail = 0, listed = 0, each = each, vendor = vendor, who = {} }
+            for who, w in pairs(x.who) do
+                r.bags, r.bank, r.mail, r.listed = r.bags + w[1], r.bank + w[2], r.mail + w[3], r.listed + w[4]
+                if w[1] + w[2] + w[3] + w[4] > 0 then r.who[#r.who + 1] = who end
+            end
+            table.sort(r.who)
+            r.vend = vendor > each
+            r.worth = math.max(each, vendor) * x.total
+            total = total + r.worth
+            out[#out + 1] = r
         end
     end
     table.sort(out, function(a, b) if a.worth ~= b.worth then return a.worth > b.worth end if a.name ~= b.name then return a.name < b.name end return a.id < b.id end)
     return out, total
+end
+
+---------------------------------------------------------------------------------------------------
+-- 121. A bank alt for what you don't need to carry: slow sellers, investments waiting for their price, crafting goods
+-- nothing on your list needs, and anything you tick. Your sell queue, My list and Kits goods stay with you.
+function ns.BankAlt() local b = ns.DB.bankAlt; return b and b ~= "" and b or nil end
+-- What My list and every character's kit still need, by item (worked out at most once a second).
+local needAt, needT, needN
+local function needed()
+    local sig = ns.now() .. ":" .. #(ns.DB.queue or {})
+    if needAt == sig and needT then return needT, needN end
+    local t = {}
+    for _, j in ipairs(ns.DB.queue or {}) do
+        t[j.id] = true
+        local r = (ns.Recipes and ns.Recipes(j.id) or {})[1]
+        if r and r[6] then for i = 1, #r[6], 2 do t[r[6][i]] = true end end
+    end
+    local names = {}
+    for _, k in pairs(type(ns.DB.kit) == "table" and ns.DB.kit or {}) do
+        for _, set in pairs(type(k.set) == "table" and k.set or {}) do for name in pairs(type(set.carry) == "table" and set.carry or {}) do names[name] = true end end
+    end
+    for _, list in pairs(ns.KitWants and ns.KitWants() or {}) do for id in pairs(list) do t[id] = true end end
+    needAt, needT, needN = sig, t, names
+    return t, names
+end
+-- Should this go to the bank alt? Returns "send", why | "keep", why. Your own tick wins.
+function ns.BankAltAdvice(id, held)
+    if type(ns.DB.toBank) ~= "table" then ns.DB.toBank = {} end
+    local own = ns.DB.toBank[id]
+    if own == true then return "send", "You ticked it." elseif own == false then return "keep", "You chose to keep it." end
+    local need, names = needed()
+    if need[id] or names[ns.GoodName(id)] then return "keep", "My list or a kit needs it." end
+    if ns.InSellList and ns.InSellList(id) then return "keep", "It's in your sell queue." end
+    if ns.InvestIndex and ns.InvestIndex()[id] then return "send", "An investment waiting for its price." end
+    local d = ns.Item(id)
+    if d and d.rate and d.rate > 0 then
+        local mine = math.max(1, d.rate * .15)                                  -- about your share of a day's sales
+        if num(held) > mine * 3 then return "send", ("More than 3 days of your selling (about %d a day)."):format(math.floor(mine + .5)) end
+        return "keep", "Sells quickly enough to carry."
+    end
+    return "keep", "No price to judge by."
+end
+-- What this character should mail to the bank alt now, from its bags: { { id, n, why } }.
+function ns.BankAltGoods()
+    local alt = ns.BankAlt()
+    if not alt or alt == ns.char then return {} end
+    local out = {}
+    for id, x in pairs(ns.AllStock()) do
+        local w = x.who[ns.char]
+        if w and w[1] > 0 then
+            local a, why = ns.BankAltAdvice(id, x.total)
+            if a == "send" then out[#out + 1] = { id, w[1], why } end
+        end
+    end
+    table.sort(out, function(a, b) return a[1] < b[1] end)
+    return out
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -227,7 +294,7 @@ function ns.CancelAdvice(r)
     local sales = per * hours
     local sold = math.max(0, math.min(r.qty, sales - ahead))
     out.leave = { chance = math.min(.97, chanceOf(sales, ahead + r.qty)), sold = sold, hours = hours, gold = sold * r.price * cutP + deposit * sold / r.qty }
-    -- Cancel and relist just under the others, for the length the Sell panel would choose.
+    -- Cancel and relist just under the others, for the length the Sell page would choose.
     local plan = ns.ListPlan(r.id, r.relist, r.qty, ns.PaidEach(r.id, r.qty, true))
     local nk = plan and plan.duration or 2
     local nh = ns.LIST_HOURS[nk]
@@ -270,10 +337,10 @@ local DISENCHANT = 13262
 local MATS = {}
 for _, id in ipairs({ 10940, 11083, 11137, 11176, 16204, 10938, 10939, 10998, 11082, 11134, 11135, 11174, 11175, 16202, 16203,
     10978, 11084, 11138, 11139, 11177, 11178, 14343, 14344, 20725 }) do MATS[id] = true end
-local before, finished
+local before, finished, boosted
 
 local function everything() return scan(0, Enum.BagIndex and Enum.BagIndex.ReagentBag or 5, true) end
-function ns.DisenchantStart(spell) if spell == DISENCHANT then before, finished = everything(), nil end end
+function ns.DisenchantStart(spell) if spell == DISENCHANT then before, finished = everything(), nil; boosted = ns.SalvagerActive and ns.SalvagerActive() or false end end
 function ns.DisenchantDone(spell) if spell == DISENCHANT and before then finished = ns.now() end end
 function ns.DisenchantStop(spell) if spell == DISENCHANT and not finished then before = nil end end
 function ns.DisenchantCheck()
@@ -293,5 +360,6 @@ function ns.DisenchantCheck()
     end
     if not lost or not next(got) then return end              -- the loot hasn't landed yet
     before, finished = nil, nil
-    ns.Log("D", lost[1], lost[2], 1, pack(got))
+    if ns.LearnDisenchant then pcall(ns.LearnDisenchant, lost[1], got, boosted) end            -- 126
+    if boosted then ns.Log("D", lost[1], lost[2], 1, pack(got), "S") else ns.Log("D", lost[1], lost[2], 1, pack(got)) end
 end

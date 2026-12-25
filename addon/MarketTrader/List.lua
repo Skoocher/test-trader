@@ -275,7 +275,7 @@ function ns.TodayList()
     local list2 = 0
     for _, r in ipairs(ns.SellList()) do if r.ticked and not r.bank and not r.who then list2 = list2 + 1 end end
     add("list", "List at the auction house", list2, list2 > 0 and ("%d item%s good to list now."):format(list2, list2 == 1 and "" or "s") or "Nothing in your bags is worth listing right now.",
-        function() ns.OpenSide() end, "Sell panel")
+        function() ns.OpenSide() end, "Sell page")
     -- 6. Cooldowns.
     local cool = num(select(2, pcall(ns.CooldownsReady)))
     add("cool", "Cooldowns", cool, cool > 0 and ("%d ready to use."):format(cool) or "None ready.", "Crafting cooldowns")

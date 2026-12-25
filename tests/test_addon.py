@@ -61,7 +61,7 @@ function UnitLevel() return 60 end
 function GetMerchantItemID() return 8925 end
 function BuyMerchantItem() end
 C_Container = { UseContainerItem = function() end, GetContainerNumFreeSlots = function(b) return b == 0 and 4 or 0, 0 end, SplitContainerItem = function() end, PickupContainerItem = function() end, GetContainerNumSlots = function(b) return b == 0 and #BAGS or 0 end, GetContainerItemInfo = function(_, s) return BAGS[s] or { itemID = 55, stackCount = 4 } end }
-function click_tick(words, on) for _, o in ipairs(ALL) do if o.kind == "CheckButton" and o.label.text:find(words, 1, true) and o:IsVisible() then o:SetChecked(on); o.scripts.OnClick(); return end end error("no tick box: " .. words) end
+function click_tick(words, on) for _, o in ipairs(ALL) do if o.kind == "CheckButton" and o.label and o.label.text:find(words, 1, true) and o:IsVisible() then o:SetChecked(on); o.scripts.OnClick(); return end end error("no tick box: " .. words) end
 function log() return table.concat(MarketTraderDB.log, "\n") end
 """
 SUMMARY = dict(updated=1797379200, house="EU PvP Horde", tz="Europe/London", cut=5, demo=False, vendor={8925: 500}, lots={14227: [[7300, [15, 20, 22], [90, 100, 110], [150, 200, 250]]]},
@@ -137,20 +137,20 @@ class Addon(unittest.TestCase):
     def prepare(self): self.lua.execute("NS.Prepare(NS.SellList()[1]); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227)")
     def posts(self): return list(self.lua.eval("POSTS").values())
 
-    # Ticks in the Sell panel: everything good to sell starts ticked; untick to keep it for the session; Post walks the ticked ones.
+    # 118: the Sell page's queue: everything good to sell is ready (green); Skip greys it for the session; clicking it brings it back.
     def test_sell_ticks_and_session_skip(self):
         self.silk()
-        self.lua.execute("""NS.sale = nil; SlashCmdList.MARKETTRADER('sell'); V = MarketTraderSideFrame; R = V.rows[1]""")
-        self.assertTrue(self.lua.eval("NS.SellList()[1].ticked")); self.assertTrue(self.lua.eval("R.list:IsShown() and R.skipB:IsShown()"))
-        self.assertIn("Ready to sell: 1", self.lua.eval("PLAIN(V.top.text)")); self.assertIn("after the cut", self.lua.eval("V.top.text")); self.assertEqual(self.lua.eval("V.post.text"), "List Next (1 left)")
+        self.lua.execute("""NS.sale = nil; SlashCmdList.MARKETTRADER('sell'); V = MarketTraderFrame.Sell; R = V.queue.rows[1]""")
+        self.assertTrue(self.lua.eval("NS.SellList()[1].ticked")); self.assertIn("Indicator-Green", self.lua.eval("R.cells[1].text"))
+        self.assertIn("Posting 1 · Skipping 0", self.lua.eval("PLAIN(V.top.text)")); self.assertEqual(self.lua.eval("V.post.text"), "Post")
         self.lua.execute("V.post.scripts.OnClick(); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227)"); self.assertEqual(self.lua.eval("NS.sale.id"), 14227); self.assertEqual(self.lua.eval("NS.sale.stage"), "ready")
-        self.lua.execute("R.skipB.scripts.OnClick()")
+        self.lua.execute("V.skip.scripts.OnClick()")
         self.assertEqual(self.lua.eval("NS.sale.stage"), "idle"); self.assertIn("skipped until you log out", self.lua.eval("(NS.postStatus and NS.postStatus.text or '') .. ' | ' .. (NS.sale and NS.sale.note or '')"))
-        self.assertTrue(self.lua.eval("NS.SellList()[1].skipped")); self.assertIsNone(self.lua.eval("NS.SellList()[1].ticked")); self.assertEqual(self.lua.eval("PLAIN(R.deal.text)"), "skipped")
-        self.assertIn("Ready to sell: 0", self.lua.eval("PLAIN(V.top.text)")); self.assertTrue(self.lua.eval("V.skipped:IsShown()")); self.assertEqual(self.lua.eval("V.skipped.text"), "1 skipped: bring back")
+        self.assertTrue(self.lua.eval("NS.SellList()[1].skipped")); self.assertIsNone(self.lua.eval("NS.SellList()[1].ticked")); self.assertIn("Indicator-Gray", self.lua.eval("R.cells[1].text"))
+        self.assertIn("Posting 0 · Skipping 1", self.lua.eval("PLAIN(V.top.text)"))
         self.lua.execute("NS.sale = { stage = 'idle' }; NS.PrepareNext()"); self.assertEqual(self.lua.eval("NS.sale.stage"), "idle")            # not lined up again
         self.lua.execute("SAID = {}; NS.reminded = nil; NS.Remind()"); self.assertEqual(self.lua.eval("#SAID"), 0)                               # no reminders for it
-        self.lua.execute("V.skipped.scripts.OnClick()"); self.assertTrue(self.lua.eval("NS.SellList()[1].ticked")); self.assertEqual(self.lua.eval("NS.sale.id"), 14227); self.assertFalse(self.lua.eval("V.skipped:IsShown()"))
+        self.lua.execute("R.scripts.OnMouseUp(R, 'LeftButton')"); self.assertTrue(self.lua.eval("NS.SellList()[1].ticked")); self.assertEqual(self.lua.eval("NS.sale.id"), 14227)
 
     def test_lists_100_of_400_and_holds_the_rest(self):
         self.silk()
@@ -412,8 +412,8 @@ class Addon(unittest.TestCase):
         self.assertEqual(keys()[0], "usual"); self.assertIn("most", keys()); self.assertIn("quick", keys())
         self.assertEqual(self.lua.eval("NS.sale.pick"), "usual"); self.assertEqual(self.lua.eval("NS.sale.price"), 7299)
         self.lua.execute("NS.Choose('most')"); self.assertEqual((self.lua.eval("NS.sale.price"), self.lua.eval("NS.sale.duration")), (7999, 3))
-        self.assertEqual(self.lua.eval("MarketTraderSideFrame.price.text"), "79s 99c")
-        self.lua.execute("MarketTraderSideFrame.choice[1].scripts.OnClick()"); self.assertEqual(self.lua.eval("NS.sale.price"), 7299)          # back to Suggested
+        self.lua.execute("NS.Refresh()"); self.assertEqual(self.lua.eval("MarketTraderFrame.Sell.detail.price.text"), "79s 99c")
+        self.lua.execute("MarketTraderFrame.Sell.detail.choice[1].scripts.OnClick()"); self.assertEqual(self.lua.eval("NS.sale.price"), 7299)          # back to Suggested
         self.assertTrue(all(c["price"] >= 4000 * 1.05 / .95 for c in self.lua.eval("NS.sale.choices").values() if c["key"] == "quick"))
         # A loss is shown as one: Fastest under what you paid.
         self.silk(log="B|1797379000|Tester|14227|Ironweb Spider Silk|400|4000000|"); self.lua.execute("LIVE = { { unitPrice = 7300, quantity = 300 } }"); self.prepare()
@@ -422,7 +422,7 @@ class Addon(unittest.TestCase):
 
     # 70: a key press posts the prepared listing, the same as clicking Post; another skips it.
     def test_keys_post_and_skip(self):
-        self.silk(); self.prepare(); self.lua.execute("MarketTrader_PostKey()"); self.assertEqual(self.posts(), ["14227x100@7299/2"])
+        self.silk(); self.prepare(); self.lua.execute("NS.sale.armed = true; NS.Refresh(); MarketTrader_PostKey()"); self.assertEqual(self.posts(), ["14227x100@7299/2"])
         self.lua.execute("BAGS = { { itemID = 14227, stackCount = 100 }, { itemID = 13463, stackCount = 5 } }; NS.ShowSale(); NS.sale = nil; NS.Prepare(NS.SellList()[1]); MarketTrader_SkipKey()")
         self.assertTrue(self.lua.eval("NS.sessionSkip[14227] or NS.sessionSkip[13463]"))
         self.lua.execute("fire('AUCTION_HOUSE_CLOSED'); SAID = {}; MarketTrader_PostKey()"); self.assertEqual(len(self.posts()), 1); self.assertIn("open the auction house first", self.lua.eval("SAID[1]"))
@@ -436,20 +436,12 @@ class Addon(unittest.TestCase):
         self.assertTrue(self.lua.eval("MarketTraderMailFrame and MarketTraderMailFrame:IsShown() or NS.IsOpen('mail')"))
         self.assertEqual(self.lua.eval("NS.TakeGold()"), "Taking 12g 50s from 2 letters."); self.assertEqual(list(self.lua.eval("TAKEN").values()), [3, 1])      # last first, so the numbers don't shift
 
-    # 69: the compact Sell panel shows the item, one price line, Post and Skip; hovering the item shows the rest.
-    def test_compact_sell_panel(self):
-        self.silk(); self.lua.execute("MarketTraderDB.ui.compactSell = true; NS.OpenSide(); NS.ApplyUI()"); self.prepare()
-        self.lua.execute("V = MarketTraderSideFrame; NS.Refresh()")
-        self.assertFalse(self.lua.eval("V.note:IsShown()")); self.assertFalse(self.lua.eval("V.choice[1]:IsShown()")); self.assertTrue(self.lua.eval("V.post:IsShown() and V.price:IsShown()"))
-        self.lua.execute("V.hover.scripts.OnEnter()"); self.assertIn("Ironweb Spider Silk", self.lua.eval("GameTooltip:Text()"))
-        self.lua.execute("V.compact.scripts.OnClick()"); self.assertTrue(self.lua.eval("V.note:IsShown()")); self.assertFalse(self.lua.eval("MarketTraderDB.ui.compactSell"))
-
     # 77: listing more than usually sells in the listing time, across your characters, is pointed out first.
     def test_warns_before_over_listing(self):
         self.silk(); self.lua.execute("MarketTraderDB.owned = { Alt = { '14227:300:7400', 0, T - 60 } }"); self.prepare()
-        self.lua.execute("V = MarketTraderSideFrame; V.qty.text = '100'; NS.ShowSum()")
-        self.assertIn("That makes 400 listed across your characters (300 already)", self.lua.eval("V.sum.text"))
-        self.lua.execute("MarketTraderDB.owned = {}; V.qty.text = '5'; NS.ShowSum()"); self.assertNotIn("listed across", self.lua.eval("V.sum.text"))
+        self.lua.execute("V = MarketTraderFrame.Sell; NS.sale.qty = 100; NS.Refresh()")
+        self.assertIn("That makes 400 listed across your characters (300 already)", self.lua.eval("V.detail.note.text"))
+        self.lua.execute("MarketTraderDB.owned = {}; NS.sale.qty = 5; NS.Refresh()"); self.assertNotIn("listed across", self.lua.eval("V.detail.note.text"))
 
     # A lone listing far above the usual price is no reason to suggest it: buyers don't pay ten times the going rate.
     def test_higher_price_stays_near_what_sells(self):
@@ -471,16 +463,16 @@ class Addon(unittest.TestCase):
     # Reliability: never the last item's figures, a refused listing says why, no answer means back to ready, and Skip moves on.
     def test_listing_is_reliable(self):
         self.silk(); self.lua.execute("BAGS[3] = { itemID = 13463, stackCount = 5 }; MarketTrader_Data.items[13463][2] = 2000"); self.prepare()
-        self.assertEqual(self.lua.eval("MarketTraderSideFrame.price.text"), "72s 99c")
-        self.lua.execute("NS.Prepare(NS.SellList()[2])"); self.assertEqual(self.lua.eval("MarketTraderSideFrame.price.text"), "")
-        self.assertIn("Checking", self.lua.eval("MarketTraderSideFrame.name.text")); self.assertFalse(self.lua.eval("MarketTraderSideFrame.post.enabled"))
+        self.assertEqual(self.lua.eval("PLAIN(MarketTraderFrame.Sell.detail.values[1].text)"), "72s 99c")
+        self.lua.execute("NS.Prepare(NS.SellList()[2])"); self.assertNotIn("72s 99c", self.lua.eval("PLAIN(MarketTraderFrame.Sell.detail.values[1].text)"))
+        self.assertIn("checking", self.lua.eval("MarketTraderFrame.Sell.detail.name.text")); self.assertFalse(self.lua.eval("MarketTraderFrame.Sell.post.enabled"))
         self.lua.execute("fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227)"); self.assertEqual(self.lua.eval("NS.sale.stage"), "checking")      # an answer for another item
         self.prepare(); self.lua.execute("NS.Post(tostring(NS.sale.qty), '73s')"); self.assertEqual(self.lua.eval("NS.sale.stage"), "posting")
         self.lua.execute("fire('UI_ERROR_MESSAGE', 0, 'Not enough money for the deposit.')")
         self.assertEqual(self.lua.eval("NS.sale.stage"), "ready"); self.assertIn("Not listed: Not enough money for the deposit", self.lua.eval("(NS.postStatus and NS.postStatus.text or '') .. ' | ' .. (NS.sale and NS.sale.note or '')"))
         self.lua.execute("NS.Post(tostring(NS.sale.qty), '73s'); LATE[#LATE]()")
         self.assertEqual(self.lua.eval("NS.sale.stage"), "ready"); self.assertIn("didn't answer", self.lua.eval("(NS.postStatus and NS.postStatus.text or '') .. ' | ' .. (NS.sale and NS.sale.note or '')"))
-        self.lua.execute("MarketTraderSideFrame.skip.scripts.OnClick()"); self.assertTrue(self.lua.eval("NS.Skipped(14227)"))
+        self.lua.execute("MarketTraderFrame.Sell.skip.scripts.OnClick()"); self.assertTrue(self.lua.eval("NS.Skipped(14227)"))
         trace = " ".join(self.lua.eval("MarketTraderDB.trace").values())
         for bit in ("prepare Ironweb Spider Silk", "search", "post Ironweb Spider Silk", "error Not enough money", "skip Ironweb Spider Silk"): self.assertIn(bit, trace)
 
@@ -490,7 +482,7 @@ class Addon(unittest.TestCase):
             NS.Open('main'); click('Trades'); P = MarketTraderFrame.Trades; R = P.table.rows[1]""")
         self.assertEqual(self.lua.eval("R.buttons[3].label and R.buttons[3].label.text or R.buttons[3].text"), "List")
         self.lua.execute("R.buttons[3].scripts.OnClick(); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227)")
-        self.assertIn("ready in the Sell panel at 86s", self.lua.eval("P.note.text"))
+        self.assertIn("ready in the Sell page at 86s", self.lua.eval("P.note.text"))
         self.assertEqual((self.lua.eval("NS.sale.price"), self.lua.eval("NS.sale.duration")), (8600, 3)); self.assertIn("The trade's price, 86s, for 24 hours.", self.lua.eval("(NS.postStatus and NS.postStatus.text or '') .. ' | ' .. (NS.sale and NS.sale.note or '')"))
         self.assertEqual(self.lua.eval("#POSTS"), 0)                                            # still waits for your Post click
 
@@ -517,7 +509,7 @@ class Addon(unittest.TestCase):
     def test_posting_explains_itself_and_the_tick_box_overrides(self):
         self.silk(); self.lua.execute("LIVE = { { unitPrice = 5000, quantity = 4 }, { unitPrice = 7300, quantity = 300 } }"); self.prepare()
         self.assertEqual(self.lua.eval("NS.sale.price"), 7299); self.assertIn("Skips 4 cheaper units, which should sell in under an hour. This goes just below the next block at 73s.", self.lua.eval("(NS.postStatus and NS.postStatus.text or '') .. ' | ' .. (NS.sale and NS.sale.note or '')"))
-        self.lua.execute("click_tick('Post below the cheapest', true)"); self.assertEqual(self.lua.eval("NS.sale.price"), 4999); self.assertEqual(self.lua.eval("MarketTraderSideFrame.price.text"), "49s 99c")
+        self.lua.execute("click_tick('Post below the cheapest', true)"); self.assertEqual(self.lua.eval("NS.sale.price"), 4999); self.assertEqual(self.lua.eval("MarketTraderFrame.Sell.detail.price.text"), "49s 99c")
         self.lua.execute("click_tick('Post below the cheapest', false)"); self.assertEqual(self.lua.eval("NS.sale.price"), 7299)
         # 300 at 50s of something selling 100 a day, usually 70s: too many to skip, and too cheap to join.
         self.lua.execute("MarketTrader_Data.items[14227][4] = 100; LIVE = { { unitPrice = 5000, quantity = 300 }, { unitPrice = 7300, quantity = 300 } }"); self.prepare()
@@ -526,28 +518,30 @@ class Addon(unittest.TestCase):
         self.lua.execute("MONEY = 2000000"); self.prepare(); self.assertIn("Or buy all 300 for 150g and sell at 72s 99c: about 58g 2s profit if they all sell. High risk.", self.lua.eval("(NS.postStatus and NS.postStatus.text or '') .. ' | ' .. (NS.sale and NS.sale.note or '')"))     # only when you can afford it
         self.assertEqual(self.posts(), [])
 
-    def test_amount_slider_and_box_move_together(self):
-        self.silk(); self.prepare(); self.lua.execute("V = MarketTraderSideFrame; function typed(box, s) if box.Type then box:Type(s) else box.text = s; box.scripts.OnTextChanged(box, true) end end")
-        self.assertEqual(self.lua.eval("V.qty.text"), "100")
-        self.lua.execute("typed(V.qty, '')"); self.assertEqual(self.lua.eval("V.qty.text"), "")                  # you can clear it to type a new number
-        self.lua.execute("typed(V.qty, '1'); click('List Next')"); self.assertEqual(self.posts(), ["14227x1@7299/2"])
+    # 118: Edit turns the summary into boxes; the amount you type is what Post lists.
+    def test_edit_amount_then_post(self):
+        self.silk(); self.prepare(); self.lua.execute("V = MarketTraderFrame.Sell; function typed(box, s) if box.Type then box:Type(s) else box.text = s; box.scripts.OnTextChanged(box, true) end end; NS.Refresh()")
+        self.lua.execute("V.detail.edit.scripts.OnClick()"); self.assertTrue(self.lua.eval("V.detail.qty:IsShown()")); self.assertEqual(self.lua.eval("V.detail.qty.text"), "100")
+        self.lua.execute("typed(V.detail.qty, '')"); self.assertEqual(self.lua.eval("V.detail.qty.text"), "")                  # you can clear it to type a new number
+        self.lua.execute("typed(V.detail.qty, '1'); NS.sale.armed = true; NS.Refresh(); V.post.scripts.OnClick()"); self.assertEqual(self.posts(), ["14227x1@7299/2"])
 
     OWN = """SAID = {}; OWNED = { { auctionID = 11, itemKey = { itemID = 14227 }, quantity = 60, buyoutAmount = 7500, status = 0, timeLeftSeconds = 7200 }, { auctionID = 12, itemKey = { itemID = 14227 }, quantity = 40, buyoutAmount = 7500, status = 0, timeLeftSeconds = 7200 },
             { auctionID = 13, itemKey = { itemID = 13463 }, quantity = 5, buyoutAmount = 9000, status = 0 } }; MarketTraderDB.owned.Alt = { '14227:9:9000', 0, T }
             MarketTrader_Data.book = { [14227] = { 7300, 300 } }; fire('OWNED_AUCTIONS_UPDATED'); NS.Open('main'); click('Auctions')
-            function row(i) return MarketTraderFrame.Auctions.rows[i] end; function note() return MarketTraderFrame.Auctions.note.text end"""
+            function row(i) return MarketTraderFrame.Auctions.table.rows[i] end; function note() return MarketTraderFrame.Auctions.note.text end"""
     def test_cancel_is_one_click_per_auction(self):
         self.silk(); self.lua.execute(self.OWN)
         rows = {(r.who, r.id): r.under for r in self.lua.eval("(NS.Auctions())").values()}
         self.assertEqual(rows, {("Alt", 14227): True, ("Tester", 14227): True, ("Tester", 13463): True})
         self.assertEqual(self.lua.eval("#CANCELLED"), 0)                                # never by itself
-        self.lua.execute("""for _, r in ipairs(MarketTraderFrame.Auctions.rows) do if r:IsVisible() then if r.row.who == 'Alt' then ALT = r elseif r.row.id == 14227 then MINE = r else GONE = r end end end""")
-        self.assertFalse(self.lua.eval("ALT.more:IsShown()")); self.assertTrue(self.lua.eval("MINE.more:IsShown()"))
-        self.assertIn("Undercut|r: others are at 73s. |cff8fd0aeCancel and relist|r: about", self.lua.eval("MINE.why.text")); self.assertIn("Leave 2%, relist 84%.", self.lua.eval("MINE.why.text"))
-        tip = self.lua.eval("(function() local t, l = MarketTraderFrame.Auctions.tip(MINE.row); return PLAIN(table.concat(l, ' / ')) end)()")
+        self.lua.execute("""for _, r in ipairs(MarketTraderFrame.Auctions.table.rows) do if r:IsVisible() then if r.x.who == 'Alt' then ALT = r elseif r.x.id == 14227 then MINE = r else GONE = r end end end""")
+        self.assertFalse(self.lua.eval("ALT.buttons[2]:IsShown()")); self.assertTrue(self.lua.eval("MINE.buttons[2]:IsShown()"))
+        self.assertIn("Relist", self.lua.eval("PLAIN(MINE.cells[8].text)")); self.assertEqual(self.lua.eval("MINE.state"), "bad")
+        self.assertIn("Undercut|r: others are at 73s. |cff8fd0aeCancel and relist|r: about", self.lua.eval("NS.AuctionAdvice(MINE.x)")); self.assertIn("Leave 2%, relist 84%.", self.lua.eval("NS.AuctionAdvice(MINE.x)"))
+        tip = self.lua.eval("(function() local t, l = MarketTraderFrame.Auctions.tip(MINE.x); return PLAIN(table.concat(l, ' / ')) end)()")
         for bit in ("300 listed cheaper than yours", "Leave it: about 2% chance it all sells in the 2 hours left", "Cancel and relist at 72s 99c for 8 hours: about 84% chance", "Cancelling loses the", "An expired listing loses it too", "Advice: cancel and relist", "straight to your mailbox"):
             self.assertIn(bit, tip)
-        self.lua.execute("MINE.more.scripts.OnClick()"); self.assertEqual(list(self.lua.eval("CANCELLED").values()), [11])
+        self.lua.execute("MINE.buttons[2].scripts.OnClick()"); self.assertEqual(list(self.lua.eval("CANCELLED").values()), [11])
         self.lua.execute("OWNED = { OWNED[2], OWNED[3] }; fire('AUCTION_CANCELED', 11); fire('OWNED_AUCTIONS_UPDATED')")
         self.assertIn("Cancelled 60 Ironweb Spider Silk. They're in your mailbox now", self.lua.eval("note()"))
         self.assertEqual(self.lua.eval("MarketTraderDB.cancelled[14227].price"), 7299)
@@ -557,13 +551,13 @@ class Addon(unittest.TestCase):
         # The letter that brings them back must not take the other auction off as well.
         self.lua.execute("MAIL = { { subject = 'Auction canceled: Ironweb Spider Silk (60)', items = { 14227, 60 }, expires = T + 2592000 } }; fire('MAIL_INBOX_UPDATE')")
         self.assertEqual(self.lua.eval("MarketTraderDB.owned.Tester[1]"), "14227:40:7500,13463:5:9000"); self.assertEqual(len(self.log("C")), 1)
-        self.lua.execute("for _, r in ipairs(MarketTraderFrame.Auctions.rows) do if r:IsVisible() and r.row.id == 13463 then r.more.scripts.OnClick() end end"); self.assertIn("won't let this one be cancelled", self.lua.eval("note()"))
-        self.lua.execute("fire('AUCTION_HOUSE_CLOSED'); NS.Refresh()"); self.assertFalse(self.lua.eval("row(1).more:IsShown()")); self.assertEqual(self.lua.eval("#CANCELLED"), 1)
+        self.lua.execute("for _, r in ipairs(MarketTraderFrame.Auctions.table.rows) do if r:IsVisible() and r.x.id == 13463 then r.buttons[2].scripts.OnClick() end end"); self.assertIn("won't let this one be cancelled", self.lua.eval("note()"))
+        self.lua.execute("fire('AUCTION_HOUSE_CLOSED'); NS.Refresh()"); self.assertFalse(self.lua.eval("row(1).buttons[2]:IsShown()")); self.assertEqual(self.lua.eval("#CANCELLED"), 1)
 
     def test_a_few_cheap_units_dont_count_as_undercut(self):
         self.silk(); self.lua.execute(self.OWN.replace("{ 7300, 300 }", "{ 5000, 20, 7500, 400 }") + "; NS.PriceOf = function() return 5000 end; NS.Refresh()")
         r = next(r for r in self.lua.eval("(NS.Auctions())").values() if r.who == "Tester" and r.id == 14227); self.assertFalse(r.under); self.assertEqual(r.skip, 20)      # 800 sell a day
-        self.assertTrue(self.lua.eval("(function() for _, r in ipairs(MarketTraderFrame.Auctions.rows) do if r.why.text:find('the 20 cheaper ones should be gone soon') then return true end end end)()"))
+        self.assertTrue(self.lua.eval("(function() for _, r in ipairs(MarketTraderFrame.Auctions.table.rows) do if r:IsVisible() and r.x.who == 'Tester' and r.x.id == 14227 and PLAIN(r.cells[8].text) == 'Leave · 20 cheaper' then return true end end end)()"))
 
     def test_slightly_cheaper_ones_that_go_soon_are_left_alone(self):
         for units, under in ((20, False), (200, True)):
@@ -724,18 +718,25 @@ class Addon(unittest.TestCase):
 
     def test_bank_page_picks_amounts(self):
         self.lua.execute(self.BAGS + "; NS.Open('main'); click('Bank'); P = MarketTraderFrame.Bank; function typed(box, s) if box.Type then box:Type(s) else box.text = s; box.scripts.OnTextChanged(box, true) end end")
-        self.assertEqual(self.lua.eval("PLAIN(P.rows[1].title.text)"), "Weed  x52"); self.assertIn("List now", self.lua.eval("P.rows[1].deal.text")); self.assertIn("Take out 3.", self.lua.eval("P.rows[1].why.text"))      # only the next batch (a quarter of what sells in 2 hours: 18), less the 15 in your bags
-        self.lua.execute("click('Use suggestions')"); self.assertEqual(dict(self.lua.eval("MarketTraderDB.pull.Tester").items()), {601: 3}); self.assertEqual(self.lua.eval("P.rows[1].box.text"), "3")
-        self.lua.execute("typed(P.rows[1].box, '9')"); self.assertEqual(self.lua.eval("NS.Pulling(601)"), 9); self.lua.execute("typed(P.rows[1].box, '999')"); self.assertEqual(self.lua.eval("NS.Pulling(601)"), 52)
-        self.lua.execute("typed(P.rows[1].box, '9')"); self.assertIn("1 chosen. They need 1 of your 2 free bag slots. They come out when you open the bank.", self.lua.eval("P.note.text")); self.lua.execute("P.rows[1].check.scripts.OnClick()"); self.assertEqual(self.lua.eval("NS.Pulling(601)"), 0)
+        R = "P.table.rows[1]"
+        self.assertEqual(self.lua.eval(f"PLAIN({R}.cells[1].text)"), "Weed"); self.assertEqual(self.lua.eval(f"{R}.cells[2].text"), "52"); self.assertIn("List now", self.lua.eval(f"{R}.cells[4].text"))
+        self.assertEqual(self.lua.eval(f"PLAIN({R}.cells[7].text)"), "3")      # only the next batch (a quarter of what sells in 2 hours: 18), less the 15 in your bags
+        self.lua.execute("click('Use suggestions')"); self.assertEqual(dict(self.lua.eval("MarketTraderDB.pull.Tester").items()), {601: 3}); self.assertEqual(self.lua.eval(f"{R}.box.text"), "3")
+        self.lua.execute(f"typed({R}.box, '9')"); self.assertEqual(self.lua.eval("NS.Pulling(601)"), 9); self.lua.execute(f"typed({R}.box, '999')"); self.assertEqual(self.lua.eval("NS.Pulling(601)"), 52)
+        self.lua.execute(f"typed({R}.box, '9')"); self.assertIn("1 chosen. They need 1 of your 2 free bag slots. They come out when you open the bank.", self.lua.eval("P.note.text")); self.lua.execute(f"{R}.buttons[1].scripts.OnClick()"); self.assertEqual(self.lua.eval("NS.Pulling(601)"), 0)
 
     def test_stock_page(self):
         self.lua.execute("""HOLD = NS.Hold; NS.Hold = function() end; MarketTraderDB.hold = { Alt = 'H|1|Alt|13463:20:Dreamfoil|13463:5:Dreamfoil|99:3:Odd name|', Bob = 'H|1|Bob||||13463:7:Dreamfoil|' }
             NS.Open('main'); click('Stock'); P = MarketTraderFrame.Stock""")
-        self.assertEqual(self.lua.eval("PLAIN(P.rows[1].title.text)"), "Dreamfoil  x32"); self.assertEqual(self.lua.eval("P.rows[1].why.text"), "Alt: 20 in bags, 5 in the bank. Bob: 7 on auction.")
-        self.assertIn("2 items held, worth about 3g 20s", self.lua.eval("P.note.text"))
-        self.lua.execute("P.find.text = 'odd'; P.find.scripts.OnTextChanged(P.find, true)"); self.assertEqual(self.lua.eval("PLAIN(P.rows[1].title.text)"), "Odd name  x3"); self.assertFalse(self.lua.eval("P.rows[2]:IsShown()"))
-        self.lua.execute("P.find.text = 'bob'; P.find.scripts.OnTextChanged(P.find, true)"); self.assertIn("Dreamfoil", self.lua.eval("P.rows[1].title.text"))
+        R = "P.table.rows[1]"
+        self.assertEqual(self.lua.eval(f"PLAIN({R}.cells[1].text)"), "Dreamfoil"); self.assertEqual([self.lua.eval(f"PLAIN({R}.cells[{k}].text)") for k in range(2, 7)], ["32", "20", "5", "–", "7"])
+        self.assertEqual(self.lua.eval(f"PLAIN({R}.cells[9].text)"), "Alt, Bob")
+        self.assertIn("Alt: 20 in bags, 5 in the bank", self.lua.eval(f"table.concat(select(2, P.table.tip({R}.x)), ' ')"))
+        self.assertIn("2 items · worth 3g 20s", self.lua.eval("P.note.text"))
+        self.lua.execute("P.find.text = 'odd'; P.find.scripts.OnTextChanged(P.find, true)"); self.assertEqual(self.lua.eval(f"PLAIN({R}.cells[1].text)"), "Odd name"); self.assertFalse(self.lua.eval("P.table.rows[2]:IsShown()"))
+        self.lua.execute("P.find.text = 'bob'; P.find.scripts.OnTextChanged(P.find, true)"); self.assertIn("Dreamfoil", self.lua.eval(f"{R}.cells[1].text"))
+        self.lua.execute("NS.Hold = HOLD; MarketTraderDB.toBank = {}; MarketTraderDB.bankAlt = 'Bob'; NS.Refresh()"); self.assertTrue(self.lua.eval(f"{R}.buttons[1]:IsShown()"))       # 121: a bank alt adds Send
+        self.lua.execute(f"{R}.buttons[1].scripts.OnClick()"); self.assertTrue(self.lua.eval("MarketTraderDB.toBank[13463]")); self.assertEqual(self.lua.eval("(NS.BankAltAdvice(13463, 32))"), "send")
 
     def test_new_version_needs_a_restart(self):
         self.lua.execute("SAID = {}; C_AddOns = { GetAddOnMetadata = function() return '1.8.0' end }; MarketTrader_Data.version = '1.9.0'; fire('PLAYER_LOGIN')")
@@ -771,8 +772,9 @@ class Addon(unittest.TestCase):
         self.lua.execute("""SlashCmdList.MARKETTRADER()
             for _, n in ipairs({ 'Results', 'Export', 'Settings', 'Auctions', 'Trades', 'Sell' }) do click(n) end
             SlashCmdList.MARKETTRADER('sell'); NS.CloseSide(); fire('AUCTION_HOUSE_SHOW')
-            MarketTraderSideFrame.rows[1].hit.scripts.OnClick()
-            fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227); click('8 hours'); click('List Next')""")
+            V = MarketTraderFrame.Sell; local r = V.queue.rows[1]; r.scripts.OnMouseUp(r, 'LeftButton')
+            fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227); V.detail.edit.scripts.OnClick(); V.detail.dur.scripts.OnClick(); click('24 hours')
+            NS.sale.armed = true; NS.Refresh(); V.post.scripts.OnClick()""")
         self.assertEqual(self.posts(), ["14227x100@7299/3"])
 
     def test_gear_is_recorded_when_it_changes(self):
@@ -821,7 +823,8 @@ class Addon(unittest.TestCase):
         self.silk(); self.lua.execute("fire('AUCTION_HOUSE_SHOW'); fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227)")
         self.assertEqual((self.lua.eval("NS.sale.id"), self.lua.eval("NS.sale.qty"), self.lua.eval("NS.sale.duration")), (14227, 100, 2)); self.assertEqual(self.posts(), [])
         self.lua.execute("NS.Post('100', '73s'); BAGS[1].stackCount = 100; fire('AUCTION_HOUSE_AUCTION_CREATED', 1)"); self.assertEqual(self.posts(), ["14227x100@7300/2"])
-        self.assertIn("Listed 100 Ironweb Spider Silk at 73s.", self.lua.eval("MarketTraderSideFrame.status.text")); self.assertIn("Click another item", self.lua.eval("MarketTraderSideFrame.note.text"))          # nothing else ready: it waits
+        self.lua.execute("NS.Refresh()"); self.assertIn("Listed 100 Ironweb Spider Silk at 73s.", self.lua.eval("MarketTraderFrame.Sell.status.text")); self.assertIn("Click another item", self.lua.eval("MarketTraderFrame.Sell.detail.note.text"))          # nothing else ready: it waits
+        self.assertIn("ReadyCheck-Ready", self.lua.eval("MarketTraderFrame.Sell.queue.rows[1].cells[1].text")); self.assertIn("Posted 1", self.lua.eval("PLAIN(MarketTraderFrame.Sell.top.text)"))      # ticked off
 
     # Told when a batch has sold early, while the price is still good: chat, a sound and a mark on the icon.
     def test_batch_sold(self):

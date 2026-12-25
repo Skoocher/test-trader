@@ -324,7 +324,7 @@ function ns.BankList()
                 if r.state == 1 and not lp then r.state, r.why, r.suggest = 4, lwhy, 0 end
                 local vc = ns.VendorCheck(id, n, plan.price, lp)
                 if vc.vendor then r.state, r.why, r.suggest = 6, vc.why, 0 elseif vc.safer then r.why = vc.why .. " " .. r.why end
-                if ns.Skipped(id) and r.suggest > 0 then r.suggest, r.why = 0, "Skipped in the Sell panel until you log out or /reload. " .. r.why end
+                if ns.Skipped(id) and r.suggest > 0 then r.suggest, r.why = 0, "Skipped in the Sell page until you log out or /reload. " .. r.why end
             end
             out[#out + 1] = r
         end

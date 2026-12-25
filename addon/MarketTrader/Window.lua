@@ -1,11 +1,10 @@
 -- The windows themselves: size, transparency, text size, snapping to an edge, and collapsing to a small tab.
 local _, ns = ...
 local SNAP = 30
-local DEFAULT = { mailDock = true, text = 100, back = 90, away = 100, lock = false, snap = true, fit = true, mine = true, recipes = "known", combat = false, tips = true, herbs = true, veins = true, beasts = true, icon = true, iconLock = false, chat = true, chime = true, below = false, sure = 90, soldChat = true, soldSound = true, soldIcon = true, fullTips = false, behind = false, compactSell = false }
+local DEFAULT = { mailDock = true, text = 100, back = 90, away = 100, lock = false, snap = true, fit = true, mine = true, recipes = "known", combat = false, tips = true, herbs = true, veins = true, beasts = true, icon = true, iconLock = false, chat = true, chime = true, below = false, sure = 90, soldChat = true, soldSound = true, soldIcon = true, fullTips = false, behind = false }
 local SHAPE = { main = { w = 640, h = 540, minW = 340, minH = 390, x = 0, label = "MT", title = "Market Trader" },
-                sell = { w = 350, h = 700, minW = 340, minH = 520, x = 300, label = "Sell", title = "Sell panel", dock = "AH" },
                 mail = { w = 360, h = 560, minW = 340, minH = 400, x = 300, label = "Mail", title = "Mail panel", dock = "MAIL" } }
-local ORDER, W, Font, hidden = { "main", "sell", "mail" }, {}, {}, false
+local ORDER, W, Font, hidden = { "main", "mail" }, {}, {}, false
 ns.Font, ns.Shape = Font, SHAPE
 
 -- Settings are shared by all characters and saved with the addon's other data.
@@ -144,7 +143,7 @@ local function auctionHouse()
     local f = AuctionHouseFrame
     return ns.atAuctionHouse and f and f:IsShown() and f or nil
 end
--- The game window a panel sits beside: the auction house for the Sell panel, the mailbox for the Mail panel.
+-- The game window a panel sits beside: the auction house for the Sell page, the mailbox for the Mail panel.
 local function host(kind)
     if kind == "AH" then return auctionHouse() end
     if kind == "MAIL" then local f = MailFrame; return ns.atMail and f and f:IsShown() and f or nil end
@@ -155,17 +154,21 @@ local function within(v, lo, hi) return math.max(lo, math.min(v, math.max(lo, hi
 local function place(w)
     local f, s, d, t = w.frame, set(w), SHAPE[w.key], ns.TextScale()
     local k, high, wide, ah = s.scale / 100, UIParent:GetHeight(), UIParent:GetWidth(), docked(s) and host(s.dock)
+    local onAH = w.key == "main" and ns.mainOnAH and auctionHouse()                -- 119: beside the auction house while it's open
+    if onAH then ah = onAH end
     local minW, minH = d.minW * math.max(1, t), d.minH * math.max(1, t)
     f:SetScale(k)
     f:SetResizeBounds(minW, minH, math.max(minW, wide / k), math.max(minH, high / k))
     f:SetSize(within(s.w or d.w, minW, wide / k), within(s.h or d.h, minH, high / k))
     f:ClearAllPoints()
     local y = s.y and within(s.y, math.min(high, f:GetHeight() * k), high) / k
-    if ah and w.key == "sell" and ah.GetHeight and ah:GetHeight() then         -- 104: the Sell panel runs the auction house's full height
+    if onAH and ah.GetHeight and ah:GetHeight() then                          -- the auction house's full height, and room for the queue and the item
         local hh = ah:GetHeight() * (ah:GetEffectiveScale() / f:GetEffectiveScale())
         if hh and hh > 0 then f:SetHeight(math.max(minH, hh)) end
+        f:SetWidth(math.max(f:GetWidth(), math.min(760, wide / k)))
     end
-    if ah and s.side == "LEFT" then f:SetPoint("TOPRIGHT", ah, "TOPLEFT", -4, 0)
+    if onAH then f:SetPoint("TOPLEFT", ah, "TOPRIGHT", 4, 0)
+    elseif ah and s.side == "LEFT" then f:SetPoint("TOPRIGHT", ah, "TOPLEFT", -4, 0)
     elseif ah then f:SetPoint("TOPLEFT", ah, "TOPRIGHT", 4, 0)
     elseif s.dock == "LEFT" and y then f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 0, y)
     elseif s.dock == "RIGHT" and y then f:SetPoint("TOPRIGHT", UIParent, "BOTTOMRIGHT", 0, y)
@@ -183,6 +186,7 @@ local function dropped(w)
     local f, s = w.frame, set(w)
     if not w.moving then return end
     w.moving = false; f:StopMovingOrSizing()
+    if w.key == "main" then ns.mainOnAH = nil end                                    -- moved by hand: it stays where you put it
     local k = s.scale / 100
     local l, t = (f:GetLeft() or 0) * k, (f:GetTop() or 0) * k
     local r, b = l + f:GetWidth() * k, t - f:GetHeight() * k
@@ -206,8 +210,10 @@ local function sized(w)
     if not w.sizing then return end
     local f, s = w.frame, set(w)
     w.sizing = false; f:StopMovingOrSizing()
-    s.w, s.h = f:GetWidth(), f:GetHeight()
-    if not docked(s) then s.x, s.y = (f:GetLeft() or 0) * s.scale / 100, (f:GetTop() or 0) * s.scale / 100 end
+    local onAH = w.key == "main" and ns.mainOnAH                                    -- beside the auction house: only the width is kept
+    s.w = f:GetWidth()
+    if not onAH then s.h = f:GetHeight() end
+    if not docked(s) and not onAH then s.x, s.y = (f:GetLeft() or 0) * s.scale / 100, (f:GetTop() or 0) * s.scale / 100 end
     place(w); w.layout(f); ns.Refresh()
 end
 
@@ -439,7 +445,7 @@ function ns.ApplyUI()
 end
 function ns.ApplyBack() for _, key in ipairs(ORDER) do if W[key].frame then dress(W[key]) end end end
 function ns.ResetUI()
-    local open = { main = ns.IsCollapsed("main"), sell = ns.IsCollapsed("sell"), mail = ns.IsCollapsed("mail") }
+    local open = { main = ns.IsCollapsed("main"), mail = ns.IsCollapsed("mail") }
     ns.DB.ui, ns.DB.dock, ns.DB.cols = nil, nil, nil                   -- column widths go back to their defaults too
     ns.SetupUI()
     for key, was in pairs(open) do ns.DB.ui[key].collapsed = was or nil end

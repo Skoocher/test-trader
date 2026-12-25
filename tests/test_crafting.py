@@ -127,7 +127,7 @@ class Crafting(unittest.TestCase):
         # Well under its usual price, even though it cost next to nothing to make.
         self.x("MarketTrader_Data.hold = {}; MarketTrader_Data.items[700][3] = 6500"); self.assertFalse(self.e("NS.Timing(700, 10).now")); self.assertIn("Hold.", self.e("NS.Timing(700, 10).text"))
         self.x("MarketTrader_Data.items[700][3] = 5000"); self.assertIn("would lose money", self.e("NS.Timing(700, 4900).text")); self.assertFalse(self.e("NS.Timing(700, 4900).now"))
-        self.x("MarketTraderDB.made[700] = { 4900, T }"); self.assertEqual(next(r.state for r in self.e("NS.SellList()").values() if r.id == 700), 4)          # the Sell panel agrees
+        self.x("MarketTraderDB.made[700] = { 4900, T }"); self.assertEqual(next(r.state for r in self.e("NS.SellList()").values() if r.id == 700), 4)          # the Sell page agrees
 
     def test_buying_never_happens_without_the_second_click(self):
         self.x("NS.AddJob(700, 5); fire('AUCTION_HOUSE_SHOW'); AH[701] = 200"); m = self.e("go('buy')"); self.assertIn("10 Herb for 20s, 2s each.", m); self.assertIn("100% more than expected", m)
@@ -160,10 +160,10 @@ class Crafting(unittest.TestCase):
     def test_page(self):
         self.x("""NS.Open('main'); click('Crafting'); P = MarketTraderFrame.Crafting; function typed(b, s) if b.Type then b:Type(s) else b.text = s; b.scripts.OnTextChanged(b, true) end end; W = P.table.rows
             function cells(i) local t = {}; for _, c in ipairs(W[i].cells) do if c:IsShown() then t[#t + 1] = PLAIN(c.text) end end return table.concat(t, ' | ') end""")
-        self.assertTrue(self.e("cells(1)").endswith("Flask | Now | 3s 10c | 49s 99c | +5g | ~300g")); self.assertTrue(self.e("W[1].x.best")); self.assertEqual(self.e("W[1].box.text"), "12")
+        self.assertTrue(self.e("cells(1)").endswith("Flask | Now | 3s 10c | 49s 99c | +5g | +44s 44c")); self.assertTrue(self.e("W[1].x.best")); self.assertEqual(self.e("W[1].box.text"), "12")
         self.assertIn("Alch knows it.", self.e("table.concat(select(2, P.table.tip(W[1].x)), ' ')"))
         self.x("typed(W[1].box, '3')"); self.assertIn("+1g 25s", self.e("cells(1)")); self.x("click('Add')"); self.assertEqual(self.e("MarketTraderDB.queue[1].left"), 3); self.assertIn("3 Flask added for Alch", self.e("P.note.text"))
-        self.x("P.mine.scripts.OnClick()"); self.assertEqual(self.e("P.mine.label and P.mine.label.text or P.mine.text"), "My list (1)"); t = [self.e(f"PLAIN(P.rows[{i}].title.text)") for i in range(1, 5)]; self.assertEqual(t, ["- Bankalt (you)", "   Buy 6 Herb", "   Buy 3 Vial from a vendor", "   Buy 6 Eel"])
+        self.x("P.mine.scripts.OnClick()"); self.assertEqual(self.e("P.mine.label and P.mine.label.text or P.mine.text"), "My list (1)"); t = [self.e(f"PLAIN(P.table.rows[{i}].cells[1].text)") for i in range(1, 5)]; self.assertEqual(t, ["- Bankalt (you)", "   Buy 6 Herb", "   Buy 3 Vial from a vendor", "   Buy 6 Eel"])
         tree = [self.e(f"PLAIN(NS.JobRows()[{i}].title)") for i in range(1, self.e("#NS.JobRows()") + 1)]; self.assertIn("   From Worth making", tree); self.assertIn("      Flask  3 to make", tree); self.assertIn("         6 Herb", tree[tree.index("      Flask  3 to make"):])
         self.x("fire('AUCTION_HOUSE_SHOW'); click('Buy'); pump()"); self.assertIn("Press Confirm", self.e("P.note.text")); self.x("click('Confirm')"); self.assertEqual(list(self.e("PAID").values()), ["701x6"])
         self.x("click('Remove')"); self.assertIn("Click Sure? to remove the 1 craft from Worth making", self.e("P.note.text")); self.assertEqual(self.e("#MarketTraderDB.queue"), 2)   # 110: asks first
@@ -188,7 +188,7 @@ class Crafting(unittest.TestCase):
         # Crafts that share a timer show once, as the one that pays best.
         self.x("COOLS[9700] = { startTime = GetTime(), duration = 3600 }; NS.ReadCooldowns()"); rows = [r for r in self.e("NS.CooldownRows()").values() if r.who == "Alch"]
         self.assertEqual(len(rows), 1); self.assertEqual(rows[0].shared, 2); self.assertIn("Shares its timer with 1 other craft", self.e("NS.WorthText(NS.CooldownRows()[1])"))
-        self.x("NS.Open('main'); click('Crafting'); MarketTraderFrame.Crafting.cools.scripts.OnClick()"); self.assertIn("Ready in 1h 0m on Alch", self.e("PLAIN(MarketTraderFrame.Crafting.rows[1].deal.text)"))
+        self.x("NS.Open('main'); click('Crafting'); MarketTraderFrame.Crafting.cools.scripts.OnClick()"); R = "MarketTraderFrame.Crafting.table.rows[1]"; self.assertEqual(self.e(f"{R}.cells[2].text"), "Alch"); self.assertIn("1h 0m", self.e(f"PLAIN({R}.cells[3].text)"))
 
     # Recipes to buy for when their ingredients are cheap: how cheap, whether to wait, and when they're usually cheapest.
     def test_watch_list(self):

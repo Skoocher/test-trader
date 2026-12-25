@@ -275,7 +275,13 @@ function ns.ShopFind(search)
         if not done[id] then
             done[id] = true
             local name = ns.GoodName(id)
-            if name:lower():find(search, 1, true) then
+            local words = name:lower()
+            -- 114: the recipe's own name too ("Transmute: Arcanite" makes Arcanite Bar), from the recipe items and the game's spell
+            local S = ns.SOURCES
+            for _, item in ipairs(ns.RecipeItems and ns.RecipeItems(id) or {}) do local n = S and S.n and S.n[item]; if n then words = words .. "|" .. n:lower() end end
+            local spell = ns.DB.spell and ns.DB.spell[id]
+            if spell and GetSpellInfo then local n = GetSpellInfo(spell); if n then words = words .. "|" .. tostring(n):lower() end end
+            if words:find(search, 1, true) then
                 local state, who, has = ns.RecipeState(r[3], id, r[4])
                 out[#out + 1] = { id = id, name = name, prof = r[3], skill = r[4], state = state, who = who, has = has, pays = paying[id] }
             end
@@ -398,6 +404,21 @@ function ns.PaneBuy(id, n, limit, cost, invest, say)
         ns.Intend(id, kind, invest.sell, invest.days)
     else ns.DB.intent[id] = { kind = "own", sell = 0, by = 0, at = ns.now() } end
     ns.BuyGoods({ id = id, n = n, cost = cost, limit = limit, whose = "your" }, say)
+end
+
+-- 111. Profit at today's prices: ingredients at today's cheapest (or vendor), the craft sold at today's cheapest after the cut
+-- (or to a vendor if that pays more). Returns each, per craft, per hour, and whether the cast time is real; nil without prices.
+function ns.NowProfit(id)
+    local m, d = ns.MatsCost(id), ns.Item(id)
+    if not m or (m.cost or 0) <= 0 then return nil end
+    local cut = 1 - (MarketTrader_Data.cut or 5) / 100
+    local sell = d and (d.min > 0 and d.min or d.usual) or 0
+    local back = math.max(sell * cut, ns.VendorPays and ns.VendorPays(id) or 0)
+    if back <= 0 then return nil end
+    local each = back - m.each
+    local per = math.max(1, num(m.makes))
+    local secs, real = ns.CastTime(id)
+    return each, each * per, each * per * 3600 / math.max(.5, num(secs)), real
 end
 
 ---------------------------------------------------------------------------------------------------

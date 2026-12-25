@@ -168,6 +168,15 @@ function ns.RecipeWhy(w, prof)
     return s:sub(1, 1):upper() .. s:sub(2)
 end
 
+-- 114: does a recipe match what you typed: the item it makes, or the recipe's own name ("Transmute")?
+function ns.RecipeMatches(id, words)
+    words = tostring(words or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    if words == "" then return true end
+    if ns.GoodName(id):lower():find(words, 1, true) then return true end
+    local S = ns.SOURCES
+    for _, item in ipairs(ns.RecipeItems and ns.RecipeItems(id) or {}) do local n = S and S.n and S.n[item]; if n and n:lower():find(words, 1, true) then return true end end
+    return false
+end
 function ns.RecipeRows(F)
     F = F or {}
     local out, seen, book = {}, {}, MarketTrader_Data.learnbook or {}
@@ -176,6 +185,7 @@ function ns.RecipeRows(F)
         if F.char then state, who, has = ns.RecipeStateFor(F.char, prof, id, skill) else state, who, has = ns.RecipeState(prof, id, skill) end
         if state ~= "learn" and state ~= "skill" and state ~= "unread" then return end
         if F.prof and F.prof ~= prof then return end
+        if F.find and F.find ~= "" and not ns.RecipeMatches(id, F.find) then return end
         if F.state == "learn" and state ~= "learn" or F.state == "skill" and state ~= "skill" then return end
         b = b or {}
         local vendor, auction = num(b[3]) > 0 and b[3] or nil, num(b[4]) > 0 and b[4] or nil
@@ -209,7 +219,7 @@ function ns.RecipeWhere(r)
     local t = {}
     if r.vendor then t[#t + 1] = "Vendor " .. ns.Money(r.vendor) .. (r.auction and r.vendor <= r.auction and " (cheaper)" or "") end
     if r.auction then t[#t + 1] = "auction house " .. ns.Money(r.auction) .. (r.vendor and r.auction < r.vendor and " (cheaper)" or "") end
-    if #t == 0 then return r.from == "Trainer" and "Trainer" or r.from == "Drop" and "Drop" or r.from == "Quest" and "Quest" or "Not known yet" end
+    if #t == 0 then return ns.SourceShort and ns.SourceShort(r.id) or r.from == "Trainer" and "Trainer" or r.from == "Drop" and "Drop" or r.from == "Quest" and "Quest" or "Not known yet" end
     t[1] = t[1]:sub(1, 1):upper() .. t[1]:sub(2)
     return table.concat(t, ", ")
 end
@@ -219,4 +229,93 @@ function ns.RecipePayback(r)
     if r.auction then t[#t + 1] = r.per > 0 and ("auction house: %d craft%s"):format(r.byAuction, r.byAuction == 1 and "" or "s") or "auction house: never at today's prices" end
     if #t == 0 then return r.from == "Trainer" and "trainer fee not known" or "no price" end
     return table.concat(t, ", ")
+end
+
+---------------------------------------------------------------------------------------------------
+-- 116. Where to get a recipe, in detail: Horde and neutral trainers, vendors (with the reputation they ask for and your
+-- standing), the mobs most likely to drop it, and quests. From Sources.lua, made from the public Classic world database,
+-- so recipes new in Forever aren't in it.
+local RANK = { Hated = 1, Hostile = 2, Unfriendly = 3, Neutral = 4, Friendly = 5, Honored = 6, Revered = 7, Exalted = 8 }
+local RANKNAME = { "Hated", "Hostile", "Unfriendly", "Neutral", "Friendly", "Honored", "Revered", "Exalted" }
+-- Your standing with a faction on this character: rank number, words, or nil if the game doesn't list it.
+function ns.Standing(faction)
+    if not GetNumFactions or not GetFactionInfo then return nil end
+    for i = 1, num(GetNumFactions()) do
+        local ok, name, _, standing, low, high, value = pcall(GetFactionInfo, i)
+        if ok and name == faction then
+            local text = RANKNAME[num(standing)] or "?"
+            if num(high) > num(low) then text = ("%s %s/%s"):format(text, BreakUpLargeNumbers and BreakUpLargeNumbers(num(value) - num(low)) or num(value) - num(low), BreakUpLargeNumbers and BreakUpLargeNumbers(num(high) - num(low)) or num(high) - num(low)) end
+            return num(standing), text
+        end
+    end
+end
+local function chance(c) c = num(c); if c >= 1 then return ("%d%%"):format(math.floor(c + .5)) elseif c >= .1 then return ("%.1f%%"):format(c) end; return ("%.2f%%"):format(c) end
+-- The recipe items that teach a product.
+function ns.RecipeItems(product) local S = ns.SOURCES; return S and S.r and S.r[product] or {} end
+function ns.SourceLines(product)
+    local S, t = ns.SOURCES, {}
+    if not S then return t end
+    local trainers = S.t and S.t[product]
+    if trainers then
+        t[#t + 1] = "|cffffd100Trainers|r (Horde and neutral):"
+        for _, x in ipairs(trainers) do t[#t + 1] = ("  %s%s · %s · skill %d%s"):format(x[1], x[2] ~= "" and " (" .. x[2] .. ")" or "", x[3], num(x[5]), num(x[4]) > 0 and " · " .. ns.Money(x[4]) or "") end
+    end
+    for _, item in ipairs(ns.RecipeItems(product)) do
+        local o = S.i and S.i[item]
+        if o then
+            local name = ns.GoodName and ns.GoodName(item) or ("Recipe " .. item)
+            if o.v then
+                t[#t + 1] = "|cffffd100Vendors|r" .. (#ns.RecipeItems(product) > 1 and " for " .. name or "") .. ":"
+                for _, v in ipairs(o.v) do
+                    local line = ("  %s · %s · %s%s"):format(v[1], v[2] ~= "" and v[2] or "?", ns.Money(v[3]), num(v[6]) == 1 and " · limited stock" or "")
+                    if v[4] ~= "" then
+                        local need, have, words = RANK[v[5]] or 5, ns.Standing(v[4])
+                        local ok = have and have >= need
+                        line = line .. ("\n    %s%s: %s needed|r%s"):format(ok and "|cff8fd0ae" or "|cffffb060", v[4], v[5], have and (" · you're " .. words) or " · you haven't met them on this character")
+                    end
+                    t[#t + 1] = line
+                end
+            end
+            if o.q then
+                t[#t + 1] = "|cffffd100Quests|r:"
+                for _, q in ipairs(o.q) do t[#t + 1] = ("  %s (level %d)%s"):format(q[1], num(q[4]), q[2] ~= "" and " from " .. q[2] .. (q[3] ~= "" and ", " .. q[3] or "") or "") end
+            end
+            if o.d then
+                if o.w then t[#t + 1] = ("|cffffd100World drop|r: any mob level %d-%d (%d drop it). Most likely:"):format(o.w[1], o.w[2], o.w[3])
+                else t[#t + 1] = "|cffffd100Drops from|r:" end
+                for _, d in ipairs(o.d) do t[#t + 1] = ("  %s · %s · level %s%s"):format(d[1], chance(d[2]), d[3], d[4] ~= "" and " · " .. d[4] or "") end
+            end
+        end
+    end
+    return t
+end
+-- In a word or two, for a table cell.
+function ns.SourceShort(product)
+    local S = ns.SOURCES
+    if not S then return nil end
+    if S.t and S.t[product] then return "Trainer" end
+    for _, item in ipairs(ns.RecipeItems(product)) do
+        local o = S.i and S.i[item]
+        if o and o.v then return "Vendor" .. (o.v[1][4] ~= "" and " (" .. o.v[1][5] .. ")" or "") end
+        if o and o.q then return "Quest" end
+        if o and o.w then return "World drop" end
+        if o and o.d then return "Drop: " .. o.d[1][1] end
+    end
+end
+
+-- 112. The crafts filter: "known" (any of your characters knows it, or has the profession but hasn't opened the window yet),
+-- "mine" (this character), "learn" (somebody could learn it) or "all". Returns ok, then the recipe's state, who and their skill.
+function ns.RecipeFilter(prof, product, skill, want)
+    want = want or ns.DB.ui.recipes or "known"
+    local state, who, has = ns.RecipeState(prof, product, skill)
+    if want == "all" then return true, state, who, has end
+    if want == "learn" then return state == "learn", state, who, has end
+    if want == "mine" then
+        local s2, w2, h2 = ns.RecipeStateFor(ns.char or "", prof, product, skill)
+        return s2 == "known" or s2 == "unread", s2 or state, w2 or who, h2 or has
+    end
+    -- Nobody has the profession: shown only if you unticked "Only crafts my characters have the profession for", or no
+    -- character's professions have been seen yet.
+    if state == "none" and (ns.DB.ui.mine == false or not next(ns.DB.prof or {})) then return true, state, who, has end
+    return state == "known" or state == "unread", state, who, has
 end

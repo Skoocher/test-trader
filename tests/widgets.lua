@@ -104,6 +104,7 @@ function M:SetDisabledFontObject(f) assert(f); self.off = f end
 function M:SetWordWrap(v) self.wrap = v end
 function M:SetMaxLines(n) self.maxlines = n end
 function M:SetEnabled(v) self.enabled = v and true or false end
+function M:IsEnabled() return self.enabled ~= false end
 function M:IsMouseOver() return MOUSE == self end
 function M:HasFocus() return FOCUS == self end
 function M:SetColorTexture(r, g, b, a) self.color = { r, g, b, a } end

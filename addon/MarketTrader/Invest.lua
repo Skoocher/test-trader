@@ -327,7 +327,7 @@ function ns.Report(id)
         add(("Suggested price: %s, from the %s (%s). %s"):format(ns.Money(plan.price), s and s.levels and "live auction house answer" or "last price update", plan.rough and "rough" or "full list", plan.why or ""))
         if plan.base then add(("  Others' cheapest that counts: %s; %d cheaper skipped."):format(ns.Money(plan.base), num(plan.skip))) end
     else add("Suggested price: none (no prices for it).") end
-    if s then add(("In the Sell panel: %d at %s for %d hours, stage %s. %s"):format(num(s.qty), ns.Money(s.price), ns.LIST_HOURS[s.duration] or 0, tostring(s.stage), (s.note or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))) end
+    if s then add(("On the Sell page: %d at %s for %d hours, stage %s. %s"):format(num(s.qty), ns.Money(s.price), ns.LIST_HOURS[s.duration] or 0, tostring(s.stage), (s.note or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))) end
     local inv = ns.InvestIndex()[id]
     if inv then add(("Investment: %d held, target %s by %s, %s."):format(inv.n, ns.Money(inv.sell or 0), date("%a %d %b", num(inv.by)), tostring(inv.status))) end
     add("")

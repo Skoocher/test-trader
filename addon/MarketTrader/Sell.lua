@@ -55,7 +55,7 @@ end
 function ns.Batch(id) return ns.DB.batch[id] or DEFAULT_BATCH end
 
 local eachSlot
--- How many are in this character's bags, slot by slot, as the Sell panel counts them.
+-- How many are in this character's bags, slot by slot, as the Sell page counts them.
 local function bagCount(id) local n = 0; eachSlot(function(c) if c.itemID == id then n = n + num(c.stackCount) end end); return n end
 ns.BagCount = bagCount
 function eachSlot(fn)
@@ -184,7 +184,7 @@ function ns.Period(d, qty)
     return 3, "24 hours: this many take " .. about .. " to sell."
 end
 
--- Goods you unticked in the Sell panel: kept until you log out or /reload. No listing, no fetching from the bank or post, no "list more".
+-- Goods you unticked in the Sell page: kept until you log out or /reload. No listing, no fetching from the bank or post, no "list more".
 ns.sessionSkip = ns.sessionSkip or {}
 ns.pendingPost = ns.pendingPost or {}                                -- just listed, until the bags catch up
 function ns.Skipped(id) return ns.sessionSkip[id] and true or false end
@@ -198,6 +198,9 @@ function ns.SetSkip(id, on)
 end
 function ns.SkipCount() local n = 0; for _ in pairs(ns.sessionSkip) do n = n + 1 end return n end
 function ns.Unskip() ns.sessionSkip = {}; ns.PrepareNext() end
+
+-- Is it ticked to list now?
+function ns.InSellList(id) for _, r in ipairs(ns.SellList()) do if r.id == id and r.ticked then return true end end return false end
 
 -- Everything you could list, with the things to list now at the top. all: add goods held elsewhere (see AwayList).
 function ns.SellList(all)
@@ -338,12 +341,12 @@ end
 
 -- An Investments line that's ready to list: at its target, overdue, or in its best selling hours now.
 function ns.InvestReady(x) return x.status == "Due" or x.status == "Overdue" or (ns.SellsBestNow and ns.SellsBestNow(x.id)) or false end
--- The Investments page's List button: open the Sell panel with it prepared (or say where it is).
+-- The Investments page's List button: open the Sell page with it prepared (or say where it is).
 function ns.ListInvestment(id)
     ns.OpenSide()
     for _, r in ipairs(ns.SellList(true)) do
         if r.id == id and not r.who and not r.bank and r.have > 0 then
-            if not ns.atAuctionHouse then return ("Open the auction house: %s is ready to list from the Sell panel."):format(r.name) end
+            if not ns.atAuctionHouse then return ("Open the auction house: %s is ready to list from the Sell page."):format(r.name) end
             ns.Prepare(r); return nil
         end
     end
@@ -518,21 +521,21 @@ function ns.Prepare(row, quick)
         this.levels, this.stage, this.nolive = levels or {}, "ready", not levels
         ns.Reprice()
     end
-    local fresh = quick and ns.LiveLevels(row.id, 120)                   -- 104: checked in the last 2 minutes: ready at once
+    local fresh = quick and ns.LiveLevels(row.id, 300)                   -- 118: scanned in the last 5 minutes: ready at once
     if fresh then return ready(fresh) end
     ns.Levels(row.id, ready)
 end
 
--- 104. While the Sell panel is open at the auction house, the prices of what's ticked are checked in the background, one at
+-- 104. While the Sell page is open at the auction house, the prices of what's ticked are checked in the background, one at
 -- a time, so posting never waits. Your own searches always go first.
 function ns.CheckAllSoon(force)
     if not ns.atAuctionHouse or (ns.Scanning and ns.Scanning()) then return end
     local n = 0
     for _, r in ipairs(ns.SellList()) do
-        if r.ticked and not r.who and not r.bank and n < 20 then
+        if r.ticked and not r.who and not r.bank then
             n = n + 1
             local at = ns.LiveAt(r.id)
-            if (force or not at or ns.now() - at > 600) and not ns.Checking(r.id) then ns.Levels(r.id, function() ns.RefreshSoon() end, true) end
+            if (force or not at or ns.now() - at > 300) and not ns.Checking(r.id) then ns.Levels(r.id, function() ns.RefreshSoon() end, true) end
         end
     end
 end
@@ -705,10 +708,11 @@ function ns.Posted(id)
     ns.pendingPost[id] = { qty = s.qty, bags = num(s.bagsAtPost) > 0 and s.bagsAtPost or bagCount(id), at = ns.now() }
     if ns.DB.cancelled then ns.DB.cancelled[id] = nil end
     local done = ("Listed %d %s at %s."):format(s.qty, s.name, ns.Money(s.price))
+    if ns.MarkPosted then ns.MarkPosted(id, s.qty, s.price, s.name) end
     s.note = "Click another item to go on."
     status(done, "good", "idle")
     if ns.Refresh then ns.Refresh() end
-    ns.PrepareNext()
+    ns.PrepareNext(nil, true)                                          -- 118: the next one from the scan, without asking again
 end
 
 -- When your bags change: an item prepared but no longer there is dropped, and a smaller pile shrinks the amount.
@@ -723,7 +727,7 @@ function ns.CheckSaleStillHere()
 end
 
 -- Lines up the first thing that's ready to list, so the panel is filled in when you arrive and after each post. It never posts.
--- The Sell panel's search and filters: where the goods are, which ones, and a name search. Remembered, apart from the search.
+-- The Sell page's search and filters: where the goods are, which ones, and a name search. Remembered, apart from the search.
 ns.WHERE = { { "Everywhere" }, { "In my bags", "bags" }, { "In my bank", "bank" }, { "In my mailbox", "mail" }, { "Other characters", "other" } }
 ns.SHOW = { { "Everything" }, { "Good to list now", "ready" }, { "Investments", "invest" }, { "Worth crafting instead", "craft" }, { "Skipped this session", "skipped" } }
 function ns.SellWhere() return ns.DB.ui.sellWhere or (ns.DB.ui.sellWho and "char:" .. ns.DB.ui.sellWho) end

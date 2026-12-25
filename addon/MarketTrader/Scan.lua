@@ -25,10 +25,7 @@ function ns.Shown()
     for _, c in ipairs(ns.Chances()) do
         local ok, units, d = true, c[5], ns.Item(c[2])
         if ns.DB.ui.mine and not ns.CanMake(c) then ok = false end
-        if ok and c[11] and ns.DB.ui.recipes ~= "all" then
-            local state = ns.RecipeState(c[11], c[2], c[12])
-            if ns.DB.ui.recipes == "learn" then ok = state == "learn" else ok = state == "known" or state == "unread" or state == "none" end
-        end
+        if ok and c[11] and ns.DB.ui.recipes ~= "all" then ok = ns.RecipeFilter(c[11], c[2], c[12]) end      -- 112: crafts nobody has the profession for stay out
         if ok and c[1] == "deal" and ns.Raised("deal") and d and d.usual > 0 and c[3] > d.usual * (1 - ns.T("deal") / 100) then ok = false end
         if ok and c[1] ~= "vendor" and c[1] ~= "craft" and c[1] ~= "disenchant" and not ns.SellsEnough(c[2], c[4]) then ok = false end
         local base = num(MarketTrader_Data.rules and MarketTrader_Data.rules.least)

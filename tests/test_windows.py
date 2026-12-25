@@ -52,7 +52,7 @@ class Windows(unittest.TestCase):
     def pos(self, name): return [round(v) for v in self.lua.eval(f"{{ rect({name}) }}").values()]
 
     def test_nothing_overlaps_at_any_size(self):
-        self.at_ah(); self.lua.execute("NS.OpenSide(); NS.Open('main'); MarketTraderDB.shop = { id = 13470, n = 20 }; MarketTraderDB.owned.Tester = { '13463:60:999999,13464:5:1', 0, T }")
+        self.at_ah(); self.lua.execute("NS.mainOnAH = nil; NS.OpenSide(); NS.Open('main'); MarketTraderDB.shop = { id = 13470, n = 20 }; MarketTraderDB.owned.Tester = { '13463:60:999999,13464:5:1', 0, T }")
         self.lua.execute("""MarketTrader_Data.timed, MarketTrader_Data.band, MarketTrader_Data.book, NS.Hold = {}, {}, {}, function() end
             for i = 1, 14 do local id = 13463 + i; MarketTrader_Data.band[id] = { 1200000, 1500000, 12345, 1234 }; MarketTrader_Data.book[id] = { 900000, 900 }; for _, d in ipairs({ 1, 3, 7 }) do MarketTrader_Data.timed[#MarketTrader_Data.timed + 1] = { d, id, 1300000, 900000, 1499999, 120, 88, 1 } end end
             MONEY = 10 ^ 12; local t = {}; for i = 1, 14 do t[i] = (13463 + i) .. ':12345:A rather long name of goods' end; MarketTraderDB.hold = { Tester = 'H|1|Tester|' .. t[1] .. '|' .. table.concat(t, ',') .. '|||' }; MarketTraderDB.pull = { Tester = { [13464] = 9000 } }; MarketTraderDB.trade.low = 120000
@@ -63,10 +63,10 @@ class Windows(unittest.TestCase):
         self.lua.execute("""MarketTraderDB.ui.greenhouse = true; for i = 1, 9 do NS.SetTarget(13463 + i, 1000000 + i) end; MarketTraderDB.prof.Tester.cooking = 300; MarketTraderDB.stationId['Iron Oven'] = 13470
             MarketTraderDB.needs[13465] = 'Iron Oven'; MarketTraderDB.hold.Samplebank = 'H|' .. (T - 7200) .. '|Samplebank|13464:40:A rather long name of goods|13465:30:x|13466:20:y||'""")
         bad = []
-        self.lua.execute("T = MarketTrader_Data.ts + 7200; NS.FreshButtons()"); self.assertTrue(self.ev("MarketTraderFrame.fresh:IsShown() and MarketTraderSideFrame.fresh:IsShown()"))      # the widest title bar
+        self.lua.execute("T = MarketTrader_Data.ts + 7200; NS.FreshButtons()"); self.assertTrue(self.ev("MarketTraderFrame.fresh:IsShown()"))      # the widest title bar
         for text, (w, h), scale in itertools.product((80, 100, 125, 150), ((340, 390), (500, 420), (640, 540), (1000, 700)), (60, 100)):
-            self.lua.execute(f"local u = MarketTraderDB.ui; u.text, u.main.w, u.main.h, u.main.scale, u.sell.w, u.sell.h = {text}, {w}, {h}, {scale}, {min(w, 600)}, {h}; NS.ApplyUI()")
-            for page in ("Today", "Recipes", "Trades", "Crafting", "Crafting list", "Crafting cooldowns", "Crafting search", "Crafting camp", "Crafting ask", "Bank", "Investments", "Auctions", "Stock", "Watch list", "Targets", "Shopping", "Kits", "Results", "Export", "Settings", "Settings thresholds"):
+            self.lua.execute(f"local u = MarketTraderDB.ui; u.text, u.main.w, u.main.h, u.main.scale = {text}, {w}, {h}, {scale}; NS.ApplyUI()")
+            for page in ("Sell", "Professions", "Account", "Ledger", "Today", "Recipes", "Trades", "Crafting", "Crafting list", "Crafting cooldowns", "Crafting search", "Crafting camp", "Crafting ask", "Bank", "Investments", "Auctions", "Stock", "Watch list", "Targets", "Shopping", "Kits", "Results", "Export", "Settings", "Settings thresholds"):
                 self.lua.execute(f"MarketTraderFrame.Shopping.watch, MarketTraderFrame.Shopping.aim = {'true' if page == 'Watch list' else 'false'}, {'true' if page == 'Targets' else 'false'}")
                 if page in ("Watch list", "Targets"): page = "Shopping"
                 if page.startswith("Settings"): self.lua.execute(f"MarketTraderFrame.Settings.view = '{'thr' if page.endswith('thresholds') else 'general'}'"); page = "Settings"
@@ -78,8 +78,6 @@ class Windows(unittest.TestCase):
                 self.assertTrue(self.ev(f"MarketTraderFrame.{page}:IsVisible()"))
                 p = self.ev("problems(MarketTraderFrame)")
                 if p: bad.append((text, w, h, scale, page, p))
-            p = self.ev("problems(MarketTraderSideFrame)")
-            if p: bad.append((text, w, h, "sell", p))
             self.lua.execute(f"MAIL = {{}}; for i = 1, 14 do MAIL[i] = {{ subject = 'x', items = {{ 13463 + i, 5 }}, expires = T + i * 86400 }} end; local u = MarketTraderDB.ui; u.mail.w, u.mail.h = {min(w, 600)}, {h}; NS.OpenMail(); NS.Refresh()")
             if text == 100 and w == 340: self.assertIn("kept in the post", self.ev("PLAIN(MarketTraderMailFrame.note.text)")); self.assertTrue(self.ev("MarketTraderMailFrame.rows[2]:IsShown()"))
             for v in ("mail", "settings"):
@@ -89,7 +87,7 @@ class Windows(unittest.TestCase):
             self.lua.execute("NS.MailAsk({ kind = 'send', to = 'Samplebank', goods = { { 13464, 20 }, { 13465, 40 } } })"); p = self.ev("problems(MarketTraderMailFrame)")
             if p: bad.append((text, w, h, "mail ask", p))
             self.lua.execute("NS.MailConfirm(false); NS.Close('mail')")
-        self.assertEqual(bad, [], "\n".join(map(str, bad[:12])))
+        self.assertEqual(bad, [], "\n".join(map(str, bad[:400])))
         self.lua.execute("click('Trades')"); self.assertTrue(self.ev("MarketTraderFrame.Trades.table.rows[1]:IsVisible()"))   # the check above had something to look at
         self.lua.execute("MarketTraderFrame.Settings.view = 'general'; click('Settings')")
         self.lua.execute("MarketTraderFrame.Settings.reset:ClearAllPoints(); MarketTraderFrame.Settings.reset:SetPoint('TOPLEFT', 4, -10)")
@@ -107,7 +105,7 @@ class Windows(unittest.TestCase):
     def test_lists_scroll(self):
         self.lua.execute("NS.Open('main'); click('Stock'); P = MarketTraderFrame.Stock")
         self.assertTrue(self.ev("P.scroll:IsShown()")); self.assertIn("1 to", self.ev("PLAIN(P.pages.text)"))
-        first = self.ev("P.rows[1].title.text")
+        first = self.ev("P.table.rows[1].cells[1].text")
         self.lua.execute("P.scripts.OnMouseWheel(P, -1)"); self.assertEqual(self.ev("P.scroll:GetValue()"), 4); self.assertIn("4 to", self.ev("PLAIN(P.pages.text)"))
         self.lua.execute("P.scroll:SetValue(2)"); self.assertIn("2 to", self.ev("PLAIN(P.pages.text)"))
         self.lua.execute("for _ = 1, 50 do P.scripts.OnMouseWheel(P, -1) end")
@@ -132,13 +130,6 @@ class Windows(unittest.TestCase):
         self.lua.execute("drag(MarketTraderFrame, 400, 600)"); self.assertIsNone(self.ev("MarketTraderDB.ui.main.dock")); self.assertEqual(self.pos("MarketTraderFrame")[0], 400)
         self.lua.execute("set('snap', false); drag(MarketTraderFrame, 5, 600)"); self.assertEqual(self.pos("MarketTraderFrame")[0], 5)
 
-    def test_sell_panel_sticks_to_the_auction_house(self):
-        self.at_ah(); self.assertEqual(self.pos("MarketTraderSideFrame")[0], 820)
-        self.lua.execute("drag(MarketTraderSideFrame, 900, 700)"); self.assertEqual(self.ev("MarketTraderDB.ui.sell.dock"), None)
-        self.lua.execute("drag(MarketTraderSideFrame, 830, 640)"); self.assertEqual((self.ev("MarketTraderDB.ui.sell.dock"), self.pos("MarketTraderSideFrame")[0]), ("AH", 820))
-        self.lua.execute("AuctionHouseFrame:ClearAllPoints(); AuctionHouseFrame:SetPoint('TOPLEFT', 450, -116); drag(MarketTraderSideFrame, 450 - 350 + 10, 600)")
-        self.assertEqual((self.ev("MarketTraderDB.ui.sell.side"), self.pos("MarketTraderSideFrame")[1]), ("LEFT", 446))
-
     def test_collapses_to_a_tab_and_back(self):
         self.lua.execute("NS.Open('main'); drag(MarketTraderFrame, 2, 700); click('-')")
         self.assertFalse(self.ev("MarketTraderFrame:IsShown()")); self.lua.execute("TAB = find('MT')")
@@ -149,19 +140,19 @@ class Windows(unittest.TestCase):
         self.assertEqual(self.pos("TAB")[1::2], [1365, 300])
         self.lua.execute("click('MT')"); self.assertTrue(self.ev("MarketTraderFrame:IsShown()")); self.assertEqual(self.pos("MarketTraderFrame")[1], 1365); self.assertFalse(self.ev("TAB:IsShown()"))
 
-    def test_sell_panel_stays_collapsed_at_the_next_visit(self):
-        self.at_ah(); self.lua.execute("click('-')"); self.assertEqual(self.pos("find('Sell')")[0], 816)
-        self.lua.execute("fire('AUCTION_HOUSE_CLOSED'); AuctionHouseFrame:Hide()"); self.assertFalse(self.ev("(pcall(find, 'Sell'))"))
-        self.at_ah(); self.assertFalse(self.ev("MarketTraderSideFrame:IsShown()")); self.lua.execute("click('Sell')"); self.assertTrue(self.ev("MarketTraderSideFrame:IsShown()"))
-
-    def test_two_tabs_never_cover_each_other(self):
-        self.at_ah(); self.lua.execute("NS.Open('main'); drag(MarketTraderFrame, 1365 - 650, 700); drag(MarketTraderSideFrame, 1365 - 355, 700); NS.Collapse('main'); NS.Collapse('sell')")
-        a, b = self.pos("find('MT')"), self.pos("find('Sell')"); self.assertGreaterEqual(a[2], b[3])
+    # 119: the auction house opens the main window on Sell, beside it; closing it puts the window back (closed, if it was).
+    def test_sell_page_opens_beside_the_auction_house(self):
+        self.lua.execute("NS.Close('main')"); self.at_ah()
+        self.assertTrue(self.ev("NS.SideOpen()")); self.assertEqual(self.pos("MarketTraderFrame")[0], 820)
+        self.lua.execute("fire('AUCTION_HOUSE_CLOSED'); AuctionHouseFrame:Hide()"); self.assertFalse(self.ev("NS.IsOpen('main')"))
+        self.lua.execute("NS.Open('main'); click('Trades')"); x = self.pos("MarketTraderFrame")[0]; self.at_ah()
+        self.assertTrue(self.ev("MarketTraderFrame.Trades:IsVisible()"))                                 # already open on another page: it stays there
+        self.lua.execute("fire('AUCTION_HOUSE_CLOSED'); AuctionHouseFrame:Hide()"); self.assertEqual(self.pos("MarketTraderFrame")[0], x)      # back where it was
 
     def test_icon(self):
         self.lua.execute("Minimap = CreateFrame('Frame', nil, UIParent); Minimap:SetSize(140, 140); Minimap:SetPoint('TOPRIGHT', -10, -10); NS.ApplyUI(); I = MarketTraderIcon"); self.assertTrue(self.ev("I:IsVisible()")); self.assertEqual(self.pos("I"), [1193, 1223, 596, 626])      # beside the minimap
         self.lua.execute("I.scripts.OnClick(I, 'LeftButton')"); self.assertTrue(self.ev("NS.IsOpen('main')")); self.lua.execute("I.scripts.OnClick(I, 'LeftButton')"); self.assertFalse(self.ev("NS.IsOpen('main')"))
-        self.lua.execute("I.scripts.OnClick(I, 'RightButton')"); self.assertTrue(self.ev("NS.IsOpen('sell')")); self.lua.execute("I.scripts.OnClick(I, 'RightButton'); I.scripts.OnEnter(); I.scripts.OnLeave()"); self.assertFalse(self.ev("NS.IsOpen('sell')"))
+        self.lua.execute("I.scripts.OnClick(I, 'RightButton')"); self.assertTrue(self.ev("NS.SideOpen()")); self.lua.execute("I.scripts.OnClick(I, 'RightButton'); I.scripts.OnEnter(); I.scripts.OnLeave()"); self.assertFalse(self.ev("NS.IsOpen('main')"))
         self.lua.execute("drag(I, 600, 400); fire('ADDON_LOADED', 'MarketTrader'); fire('PLAYER_LOGIN')"); self.assertEqual(self.pos("I")[::3], [600, 400])                        # stays there next time
         self.lua.execute("set('iconLock', true); drag(I, 100, 100)"); self.assertEqual(self.pos("I")[::3], [600, 400]); self.lua.execute("set('icon', false)"); self.assertFalse(self.ev("I:IsShown()"))
         self.lua.execute("SlashCmdList.MARKETTRADER('reset')"); self.assertTrue(self.ev("I:IsShown()")); self.assertEqual(self.pos("I")[0], 1193)
@@ -191,15 +182,15 @@ class Windows(unittest.TestCase):
 
     def test_settings(self):
         self.lua.execute("NS.OpenSettings(); P = MarketTraderFrame.Settings; function slide(i, v) P.sliders[i]:SetValue(v); P.sliders[i].scripts.OnMouseUp() end; function tick_(i, v) P.checks[i]:SetChecked(v); P.checks[i].scripts.OnClick() end")
-        self.lua.execute("slide(1, 80); slide(3, 125); slide(4, 40); slide(5, 30)"); u = self.ev("MarketTraderDB.ui")
+        self.lua.execute("slide(1, 80); slide(2, 125); slide(3, 40); slide(4, 30)"); u = self.ev("MarketTraderDB.ui")
         self.assertEqual((u.main.scale, u.text, u.back, u.away), (80, 125, 40, 30)); self.assertEqual(self.ev("MarketTraderFrame.back:GetAlpha()"), .4); self.assertEqual(self.ev("NS.Font.title.size"), 15)
         self.assertEqual(self.ev("GameFontNormal.size"), 12)                                        # the game's own text is untouched
         self.lua.execute("tick(MarketTraderFrame, 20)"); self.assertAlmostEqual(self.ev("MarketTraderFrame:GetAlpha()"), .3)
         self.lua.execute("MOUSE = MarketTraderFrame; tick(MarketTraderFrame, 20)"); self.assertEqual(self.ev("MarketTraderFrame:GetAlpha()"), 1)
         self.lua.execute("tick_(1, true); local x = MarketTraderFrame:GetLeft(); drag(MarketTraderFrame, 0, 500); MOVED = x ~= MarketTraderFrame:GetLeft()"); self.assertFalse(self.ev("MOVED"))
         self.lua.execute("tick_(1, false); tick_(3, false); tick_(8, false); tick_(9, false); SAID = {}; NS.Say('hi'); LINES = 0; TIP({ AddDoubleLine = function() LINES = LINES + 1 end }, { id = 13463 })")
-        self.assertEqual((self.ev("#SAID"), self.ev("LINES")), (0, 0)); self.at_ah(); self.assertFalse(self.ev("NS.IsOpen('sell')"))
-        self.lua.execute("click('Reset to defaults')"); u = self.ev("MarketTraderDB.ui"); self.assertEqual((u.main.scale, u.text, u.back, u.tips), (100, 100, 90, True))
+        self.assertEqual((self.ev("#SAID"), self.ev("LINES")), (0, 0)); self.lua.execute("NS.Close('main')"); self.at_ah(); self.assertFalse(self.ev("NS.IsOpen('main')"))
+        self.lua.execute("NS.OpenSettings(); click('Reset to defaults')"); u = self.ev("MarketTraderDB.ui"); self.assertEqual((u.main.scale, u.text, u.back, u.tips), (100, 100, 90, True))
         self.assertIsNotNone(self.ev("MarketTraderDB.owned.Samplebank"))                               # your data isn't touched
 
     def test_hidden_in_combat_only_when_asked(self):

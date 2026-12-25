@@ -45,9 +45,8 @@ end
 function ns.Crafts()
     local out, fav, only = {}, ns.DB.fav or {}, ns.DB.ui.favOnly
     for k, c in ipairs(MarketTrader_Data.crafts or {}) do
-        local state, who, has = ns.RecipeState(c[10], c[1], c[11])
-        local want = ns.DB.ui.recipes
-        if (want == "all" or want == "learn" and state == "learn" or want ~= "learn" and (state == "known" or state == "unread")) and (not only or fav[c[1]]) then
+        local pass, state, who, has = ns.RecipeFilter(c[10], c[1], c[11])
+        if pass and (not only or fav[c[1]]) then
             local ok, t, odds, slow, sell, hour = ns.CraftPasses(c)
             if ok then
                 local x = { id = c[1], name = ns.GoodName(c[1]), makes = c[2], units = c[3], cost = c[4], sell = sell, days = c[6], profit = c[7], hit = c[8], why = c[9], prof = c[10], skill = c[11], slow = slow, allow = c[13], state = state, who = who, has = has, at = k,
@@ -57,6 +56,7 @@ function ns.Crafts()
                 if extra > 0 then x.cost = math.floor(c[4] / (1 + extra) + .5); x.profit = c[7] + c[3] * (c[4] - x.cost); x.chef = extra end
                 x.fav, x.effect, x.needs = fav[c[1]] or false, ns.Effect(c[1]), ns.NeedsText(c[1])
                 x.exp, x.expDay, x.ret = ns.Expected(x.odds, x.profit, x.cost * x.units, x.days)
+                x.nowEach, x.perCraft, x.nowHour, x.realCast = ns.NowProfit(c[1])                 -- 111
                 out[#out + 1] = x
             end
         end
@@ -65,8 +65,9 @@ function ns.Crafts()
     table.sort(out, function(a, b)
         if a.fav ~= b.fav then return a.fav end
         if by == "hour" and a.slow ~= b.slow then return b.slow end              -- cooldown crafts can't be repeated, so they come after
-        if by == "hour" and a.hour ~= b.hour then return a.hour > b.hour end
-        if by ~= "hour" and by ~= "list" and a.expDay ~= b.expDay then return a.expDay > b.expDay end     -- standard: best expected profit a day
+        if by == "hour" and (a.nowHour or -1e12) ~= (b.nowHour or -1e12) then return (a.nowHour or -1e12) > (b.nowHour or -1e12) end
+        if by == "craft" and (a.perCraft or -1e12) ~= (b.perCraft or -1e12) then return (a.perCraft or -1e12) > (b.perCraft or -1e12) end
+        if by ~= "hour" and by ~= "craft" and by ~= "list" and a.expDay ~= b.expDay then return a.expDay > b.expDay end     -- standard: best expected profit a day
         return a.at < b.at
     end)
     ns.MarkBest(out)
@@ -160,6 +161,8 @@ function ns.Crafted(spell)
     local id
     for product, s in pairs(ns.DB.spell) do if s == spell then id = product end end
     if not id then return end
+    local m = ns.MatsCost and ns.MatsCost(id)
+    ns.Log("M", id, ns.GoodName(id), m and m.makes or 1, m and math.floor(m.cost) or 0)            -- 127: for the Ledger
     for _, j in ipairs(queue()) do
         if j.id == id and j.who == me() and j.left > 0 then
             j.left, j.made = j.left - 1, j.made + j.per
@@ -567,6 +570,7 @@ local function send(s, say)
             if not ok then if ClearSendMail then ClearSendMail() end return finish("The game refused the letter.") end
             for _, g in ipairs(load) do
                 table.insert(ns.DB.sent, { to = s.to, id = g[1], qty = g[2], at = ns.now() })
+                ns.Log("O", g[1], ns.GoodName(g[1]), g[2], 0, s.to)                         -- 127: for the Ledger
                 local same; for _, x in ipairs(sent) do if x[1] == g[1] then x[2] = x[2] + g[2]; same = true end end
                 if not same then sent[#sent + 1] = { g[1], g[2] } end
             end
@@ -641,7 +645,7 @@ function ns.DoStep(s, say)
     elseif s.kind == "handin" then return say(("Talk to Bloodmage %s at the north entrance of the Blasted Lands and hand in the parts. You get %s."):format(s.giver, s.buff))
     elseif s.kind == "list" then
         for _, r in ipairs(ns.SellList()) do
-            if r.id == s.id and not r.bank then r.qty = math.min(s.n, r.have); ns.OpenSide(); ns.Prepare(r); return say("It's ready in the Sell panel. Check it, then click Post.") end
+            if r.id == s.id and not r.bank then r.qty = math.min(s.n, r.have); ns.OpenSide(); ns.Prepare(r); return say("It's ready in the Sell page. Check it, then click Post.") end
         end
         say("It isn't in your bags.")
     end

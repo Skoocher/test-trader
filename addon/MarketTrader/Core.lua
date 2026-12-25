@@ -473,7 +473,7 @@ function ns.Cancel(row, say)
     if not ns.atAuctionHouse or row.who ~= char then return say("Open the auction house on " .. row.who .. " to cancel this.") end
     if not x then return say("The game hasn't listed your auctions yet. Open its own Auctions tab once, then try again.") end
     if not C_AuctionHouse.CanCancelAuction(x[1]) then return say("The game won't let this one be cancelled. It may have just sold.") end
-    cancelling = { id = x[1], say = say, text = ("Cancelled %d %s. They're in your mailbox now: collect them, and the Sell panel lines up the relist."):format(x[2], row.name) }
+    cancelling = { id = x[1], say = say, text = ("Cancelled %d %s. They're in your mailbox now: collect them, and the Sell page lines up the relist."):format(x[2], row.name) }
     DB.cancelled = DB.cancelled or {}; DB.cancelled[row.id] = { at = now(), price = row.relist }
     say("Cancelling...")
     C_AuctionHouse.CancelAuction(x[1])
@@ -577,9 +577,9 @@ end
 function on.MAIL_SEND_SUCCESS() ns.MailSent(true) end
 function on.MAIL_FAILED() ns.MailSent(false) end
 function on.MAIL_CLOSED() ns.atMail = false; ns.Snapshot(); pcall(ns.CloseMail) end
-function on.MERCHANT_SHOW() ns.atMerchant = true; pcall(ns.ReadVendor); ns.Refresh() end
-function on.MERCHANT_UPDATE() if ns.atMerchant then pcall(ns.ReadVendor) end end
-function on.MERCHANT_CLOSED() ns.atMerchant = false; ns.Snapshot() end
+function on.MERCHANT_SHOW() ns.atMerchant = true; pcall(ns.ReadVendor); pcall(ns.ShowJunkButton); ns.Refresh() end
+function on.MERCHANT_UPDATE() if ns.atMerchant then pcall(ns.ReadVendor); pcall(ns.DrawJunk) end end
+function on.MERCHANT_CLOSED() ns.atMerchant = false; pcall(ns.HideJunkButton); ns.Snapshot() end
 function on.AUCTION_HOUSE_SHOW()
     ns.atAuctionHouse, ns.toldUndercut = true, false
     pcall(ns.TellWatch, true)
@@ -626,20 +626,23 @@ function ns.RefreshSoon()
     redraw = true
     C_Timer.After(.3, function() redraw = false; ns.Refresh() end)
 end
-function on.BAG_UPDATE_DELAYED()                         -- keep the Sell panel in step with your bags
+function on.BAG_UPDATE_DELAYED()                         -- keep the Sell page in step with your bags
     pcall(ns.DisenchantCheck)
     if ns.atBank then pcall(ns.ScanBank) end
     if ns.atAuctionHouse and ns.CheckSaleStillHere then pcall(ns.CheckSaleStillHere) end
-    if ns.SideOpen() or ns.IsCollapsed("sell") or ns.Watching() then ns.RefreshSoon() end
+    if ns.atMerchant then pcall(ns.DrawJunk) end
+    if ns.DrawProfPanel then pcall(ns.DrawProfPanel) end
+    if ns.Watching() then ns.RefreshSoon() end
 end
 function on.SKILL_LINES_CHANGED() if ns.char then pcall(ns.ReadProfessions) end end
 local reading
 local function readSoon()                                -- the window fills in over a moment, and announces it several times
     if reading then return end
     reading = true
-    C_Timer.After(.6, function() reading = false; pcall(ns.ReadRecipes); if ns.ProfWindowReady then pcall(ns.ProfWindowReady) end end)
+    C_Timer.After(.6, function() reading = false; pcall(ns.ReadRecipes); if ns.ProfWindowReady then pcall(ns.ProfWindowReady) end; if ns.ShowProfPanel then pcall(ns.ShowProfPanel) end end)
 end
 on.TRADE_SKILL_SHOW, on.TRADE_SKILL_LIST_UPDATE, on.NEW_RECIPE_LEARNED = readSoon, readSoon, readSoon
+function on.TRADE_SKILL_CLOSE() if ns.HideProfPanel then pcall(ns.HideProfPanel) end end
 function on.OWNED_AUCTIONS_UPDATED()
     ns.ReadOwned(); pcall(ns.Hold); ns.TellUndercut()
     local left = {}                                          -- what is still up, for the batches you listed
