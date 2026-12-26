@@ -24,9 +24,19 @@ end
 -- Lines are text, or { text, r, g, b } for a coloured one; empty lines are skipped.
 ns.TIP_SHORT = 3
 local hover
-function ns.ShowTip(owner, anchor, title, lines)
-    hover = { owner, anchor, title, lines }
-    GameTooltip:SetOwner(owner, anchor or "ANCHOR_CURSOR"); GameTooltip:SetText(title)
+-- 134: with an item, the game's own tooltip for it comes first, and the addon's lines go underneath. Holding Ctrl over
+-- something crafted shows the recipe (pattern, formula) that teaches it instead.
+function ns.ShowTip(owner, anchor, title, lines, item)
+    hover = { owner, anchor, title, lines, item }
+    GameTooltip:SetOwner(owner, anchor or "ANCHOR_CURSOR")
+    local id = tonumber(item)
+    if id and id > 0 and IsControlKeyDown and IsControlKeyDown() and ns.RecipeItems then id = ns.RecipeItems(id)[1] or id end
+    local shown = false
+    if id and id > 0 and GameTooltip.SetItemByID then shown = pcall(GameTooltip.SetItemByID, GameTooltip, id) end
+    if shown and GameTooltip.NumLines and GameTooltip:NumLines() > 0 then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("|cffd8c98aMarket Trader|r" .. (title and title ~= "" and ": " .. title or ""), 1, 1, 1, true)
+    else GameTooltip:SetText(title) end
     local full = ns.DB.ui.fullTips or (IsShiftKeyDown and IsShiftKeyDown())
     local n, more = 0, 0
     for _, l in ipairs(lines or {}) do
@@ -255,7 +265,9 @@ function ns.Window(key, name, layout)
         w.clock = (w.clock or 0) + passed
         if w.clock < .05 then return end
         w.clock = 0
-        if w.dirty and w.sizing then w.dirty = false; w.layout(f); ns.Refresh() end
+        -- 131: any change of size (your dragging, or docking beside the auction house) lays the window out again,
+        -- so tables get as many rows as now fit.
+        if w.dirty then w.dirty = false; if f:IsShown() then w.layout(f); ns.Refresh() end end
         local away = ns.DB.ui.away / 100                                             -- fade while the mouse is elsewhere
         local goal = (away >= 1 or w.moving or w.sizing or f:IsMouseOver() or w.busy and w.busy()) and 1 or away
         local a = f:GetAlpha()
@@ -300,7 +312,9 @@ function ns.Title(f, text) f.plainTitle = text; if not ns.scanText then f.title:
 
 -- A drop-down list. options = { { text, value }, ... }
 local menu
-function ns.Menu(anchor, options, current, pick)
+-- multi (129): current is a set { [value] = true }; a click ticks or unticks and the menu stays open (a click elsewhere closes it).
+local TICK = "|TInterface\\Buttons\\UI-CheckBox-Check:0|t "
+function ns.Menu(anchor, options, current, pick, multi)
     if menu and menu:IsShown() then menu:Hide(); return end
     if not menu then
         menu = CreateFrame("Button", nil, anchor)                                     -- covers the screen, so a click elsewhere closes it
@@ -314,13 +328,22 @@ function ns.Menu(anchor, options, current, pick)
     menu.box:ClearAllPoints(); menu.box:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2); menu.box:SetSize(170 * t, #options * 22 * t + 6)
     for i, o in ipairs(options) do
         local b = menu.rows[i]
-        if not b then b = ns.Button(menu.box, "", function(x) menu:Hide(); menu.pick(x.value) end); menu.rows[i] = b end
-        b.value = o[2]; b:SetText(o[1]); b:ClearAllPoints(); b:SetPoint("TOPLEFT", 3, -3 - (i - 1) * 22 * t); b:SetSize(170 * t - 6, 21 * t)
-        if o[2] == current then b.face:SetColorTexture(ns.Face()) else b.face:SetColorTexture(.16, .17, .19, .95) end
+        if not b then b = ns.Button(menu.box, "", function(x) if not menu.multi then menu:Hide() end; menu.pick(x.value); if menu.multi then menu.paint() end end); menu.rows[i] = b end
+        b.value, b.words = o[2], o[1]; b:ClearAllPoints(); b:SetPoint("TOPLEFT", 3, -3 - (i - 1) * 22 * t); b:SetSize(170 * t - 6, 21 * t)
         b:Show()
     end
     for i = #options + 1, #menu.rows do menu.rows[i]:Hide() end
-    menu.pick = pick; menu:Show()
+    menu.pick, menu.multi, menu.current = pick, multi, current
+    function menu.paint()
+        for i = 1, #options do
+            local b = menu.rows[i]
+            local on
+            if menu.multi then local set = type(menu.current) == "function" and menu.current() or menu.current or {}; on = b.value == nil and not next(set) or b.value ~= nil and set[b.value] else on = b.value == menu.current end
+            b:SetText((menu.multi and b.value ~= nil and on and TICK or "") .. b.words)
+            if on then b.face:SetColorTexture(ns.Face()) else b.face:SetColorTexture(.16, .17, .19, .95) end
+        end
+    end
+    menu.paint(); menu:Show()
 end
 function ns.CloseMenu() if menu then menu:Hide() end end
 

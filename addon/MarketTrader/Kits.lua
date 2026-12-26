@@ -23,7 +23,7 @@ local CARRY = { flask = 2, elixir = 5, food = 10, alcohol = 5, firewater = 5, we
 local SHORT = { ["Elixir of Shadow Power"] = 30, ["Elixir of Nature Power"] = 30, ["Elixir of Fire Power"] = 30, ["Elixir of Frost Power"] = 30, ["Greater Cleric's Elixir"] = 30,
     ["Greater Mageblood Elixir"] = 30, ["Elixir of the Phalanx"] = 30, ["Arcane Elixir"] = 30 }
 -- What each food gives, so "cheapest" only compares foods for the same stat.
-local FOOD = { ["Smoked Desert Dumplings"] = "Strength", ["Steaming Stag Steak"] = "Strength", ["Bear Bruscitti"] = "Strength", ["Swiftstrike Steak"] = "Agility",
+local FOOD = { ["Smoked Desert Dumplings"] = "Strength", ["Steaming Stag Steak"] = "Strength", ["Bear Bruscitti"] = "Strength", ["Swiftstrike Steak"] = "Agility", ["Flank au Poivre"] = "Agility",
     ["Grilled Squid"] = "crit", ["Mightfish Steak"] = "attack power", ["Lobster Stew"] = "spell damage", ["Baked Salmon"] = "spell damage", ["Sage's Tea"] = "healing",
     ["Sunny Tea"] = "healing", ["Triage Tea"] = "healing", ["Soaring Pamplona"] = "healing", ["Bat Hachee"] = "healing", ["Dirge's Kickin' Chimaerok Chops"] = "Stamina", ["Savory Turtle Stew"] = "Stamina" }
 local RAIDS = { { "ony", "Onyxia's Lair" }, { "hyjal", "Hyjal Summit" }, { "barrow", "Barrow Deeps" }, { "mount", "Mount Hyjal" } }
@@ -64,7 +64,7 @@ local ROLES = {
     cat = { label = "Feral cat", flask = "melee", slots = {
         S("pair", "elixir", STRENGTH_PAIR, { pair = true, core = true, note = "Strength, Agility and 2% crit. The crit counts once, so the cheaper pair is used." }),
         S("fire", "firewater", { "Distilled Firewater", "Winterfall Firewater" }, { cheap = true, note = "+35 attack power. Both give the same buff." }),
-        S("food", "food", { "Swiftstrike Steak", "Steaming Stag Steak", "Bear Bruscitti", "Smoked Desert Dumplings", "Grilled Squid", "Mightfish Steak" }, { core = true }),
+        S("food", "food", { "Swiftstrike Steak", "Flank au Poivre", "Steaming Stag Steak", "Bear Bruscitti", "Smoked Desert Dumplings", "Grilled Squid", "Mightfish Steak" }, { core = true }),
         S("alcohol", "alcohol", { "Rumsey Rum Black Label", "Gordok Green Grog" }, { off = true }),
         S("weapon", "weapon", { "Dense Sharpening Stone", "Dense Weightstone", "Elemental Sharpening Stone" }, { core = true, note = "Sharpening stone for a polearm, weightstone for a mace or staff." }),
         S("rage", "potion", { "Mighty Rage Potion" }, { note = "In Cat Form only its +60 Strength counts; the rage is wasted." }),
@@ -75,7 +75,7 @@ local ROLES = {
     agility = { label = "Agility melee", flask = "melee", slots = {
         S("mongoose", "elixir", { "Elixir of the Mongoose" }, { core = true }),
         S("fire", "firewater", { "Distilled Firewater", "Winterfall Firewater" }, { cheap = true, note = "+35 attack power. Both give the same buff." }),
-        S("food", "food", { "Swiftstrike Steak", "Grilled Squid", "Mightfish Steak" }, { core = true }),
+        S("food", "food", { "Swiftstrike Steak", "Flank au Poivre", "Grilled Squid", "Mightfish Steak" }, { core = true }),
         S("alcohol", "alcohol", { "Rumsey Rum Black Label", "Gordok Green Grog" }, { off = true }),
         S("weapon", "weapon", { "Elemental Sharpening Stone", "Dense Sharpening Stone" }, { core = true, note = "A stone and a poison compete for the same hand." }),
         S("frenzy", "potion", { "Major Frenzy Potion" }),
@@ -83,7 +83,7 @@ local ROLES = {
     } },
     hunter = { label = "Hunter", flask = "melee", slots = {
         S("mongoose", "elixir", { "Elixir of the Mongoose" }, { core = true }),
-        S("food", "food", { "Swiftstrike Steak", "Grilled Squid", "Mightfish Steak" }, { core = true }),
+        S("food", "food", { "Swiftstrike Steak", "Flank au Poivre", "Grilled Squid", "Mightfish Steak" }, { core = true }),
         S("alcohol", "alcohol", { "Rumsey Rum Black Label", "Gordok Green Grog" }, { off = true }),
         S("frenzy", "potion", { "Major Frenzy Potion" }),
         S("mana", "potion", { "Major Mana Potion" }),
@@ -238,6 +238,47 @@ local function crafter(id)
     for _, way in ipairs(id and ns.Recipes(id) or {}) do local s, who = ns.RecipeState(way[3], id, way[4]); if s == "known" or s == "unread" then return who end end
 end
 
+-- 133. Which items do the same job, worked out from what each one does (the game's own text, "+20 Agility"), so a new
+-- food, elixir or stone with the same buff joins a slot without anyone adding it to the lists above.
+local function buffKey(id)
+    local e = id and ns.Effect(id)
+    if not e then return nil end
+    e = e:lower():gsub(", %d+ [hmin]+$", ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    return e ~= "" and e or nil
+end
+local byBuff, byBuffAt
+local function sameBuff(id)
+    local key = buffKey(id)
+    if not key then return {} end
+    if not byBuff or byBuffAt ~= MarketTrader_Data.ts then
+        byBuff, byBuffAt = {}, MarketTrader_Data.ts
+        for i, d in pairs(MarketTrader_Data.items or {}) do
+            local class = C_Item.GetItemInfoInstant and select(6, C_Item.GetItemInfoInstant(i))
+            if num(class) == 0 then                                                    -- consumables only
+                local k = buffKey(i)
+                if k then byBuff[k] = byBuff[k] or {}; table.insert(byBuff[k], i) end
+            end
+        end
+    end
+    return byBuff[key] or {}
+end
+ns.KitSameBuff = sameBuff
+-- A slot's choices: the lists' names, then anything else with the same buff as one of them.
+local function widen(options, kind)
+    if kind == "blasted" or kind == "stone" then return options end
+    local out, seen = {}, {}
+    for _, name in ipairs(options) do out[#out + 1] = name; seen[name] = true end
+    for _, name in ipairs(options) do
+        local id = ns.IdFromName(name)
+        for _, other in ipairs(id and id > 0 and sameBuff(id) or {}) do
+            local n2 = ns.GoodName(other)
+            if not seen[n2] then seen[n2] = true; out[#out + 1] = n2; if FOOD[name] and not FOOD[n2] then FOOD[n2] = FOOD[name] end end
+        end
+    end
+    return out
+end
+ns.KitWiden = widen
+
 -- One line of the kit.
 local function line(m, slot, name, kind, k, extra)
     local id = idOf(name)
@@ -322,13 +363,17 @@ function ns.KitLines(kind, k)
                 r.on = isOn; out[#out + 1] = r
             end
         elseif #s.options > 0 then
-            -- One of several: the one you switched to. Otherwise the guides' first choice, except that foods for the same stat,
-            -- the two firewaters, and anything in the budget kit go by the cheapest per hour.
+            -- One of several: the one you switched to. Otherwise the guides' first choice, except that (132) choices with the
+            -- same buff as it go by what you already carry enough of, then the cheapest per hour; foods for the same stat, the
+            -- two firewaters, and anything in the budget kit go by the cheapest too.
+            local options = widen(s.options, s.kind)
+            s = S(s.key, s.kind, options, setmetatable({ key = s.key, kind = s.kind, options = options }, { __index = s }))
             local pick, all = m.pick[pkey], {}
             for i, name in ipairs(s.options) do
                 local id = idOf(name); local mins = ns.Minutes(id, name, s.kind) or 60
                 local each = costEach(id, math.max(1, (m.carry[name] or CARRY[s.kind] or 5) - held(id)))
-                all[i] = { name = name, each = each, hour = each > 0 and each / math.max(1, mins) * 60 or math.huge, sold = sells(id) }
+                all[i] = { name = name, each = each, hour = each > 0 and each / math.max(1, mins) * 60 or math.huge, sold = sells(id), id = id, buff = buffKey(id),
+                    full = held(id) >= (m.carry[name] or CARRY[s.kind] or 5) }
             end
             if not pick then
                 pick = 1
@@ -338,6 +383,15 @@ function ns.KitLines(kind, k)
                     for i, o in ipairs(all) do
                         if (s.kind ~= "food" or FOOD[o.name] == want) and better(o, all[pick]) then pick = i end
                     end
+                end
+                -- the same buff as the pick: carry enough of one already? that one. Otherwise the cheapest.
+                local key = all[pick] and (all[pick].buff or (s.kind == "food" and FOOD[all[pick].name] and "food:" .. FOOD[all[pick].name]))
+                if key then
+                    local function same(o) return (o.buff or (s.kind == "food" and FOOD[o.name] and "food:" .. FOOD[o.name])) == key end
+                    local full
+                    for i, o in ipairs(all) do if same(o) and o.full then full = full or i end end
+                    if full then pick = full
+                    else for i, o in ipairs(all) do if same(o) and better(o, all[pick]) then pick = i end end end
                 end
             end
             pick = math.min(pick, #s.options)

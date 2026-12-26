@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 25 December 2026, for addon version 1.30.0.
+For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.31.0.
 
 You get two things:
 
@@ -351,13 +351,19 @@ The history doesn't say how many were for sale at each price, so those figures a
 
 **Profit a craft and an hour (1.30).** Worth making, All known and Search have **/craft** (profit each x how many one craft makes) and **/hour** (that x crafts an hour, from the cast time), at today's cheapest prices, and both sort. A `~` means the cast time is a guess until the profession window has been opened.
 
+**Professions kept (1.31).** The game sometimes says a character has no professions while it is still loading; that used to wipe what was recorded (Miké's Alchemy, Wárr's three). Now an empty answer never overwrites, the profession window records the profession and skill each time it opens, the older skill list is used when the newer one is empty, and a character whose recipes have been seen counts as having that profession. Characters with seen recipes are in every character menu.
+
 **Which recipes (1.30).** The menu on Worth making has **Recipes my characters know** (every character, the standard), **Recipes this character knows**, **Recipes I can learn** and **Every recipe**. A character whose profession window the addon hasn't read shows as "Zug?". Crafts for a profession none of your characters has stay out, unless you untick **Only crafts my characters have the profession for**.
 
 **Search by the recipe's name (1.30).** Search (and **Find** on the Recipes page) also matches the recipe's own name, so "Transmute" lists every transmute, not only items with that word in them.
 
+## Librams and Arcanums (1.31)
+
+**Crafting > Turn-ins** lists the libram turn-ins: Arcanum of Rapidity, Focus and Protection, and WoW Forever's Arcanum of Binding (no stats: a Dawn Waker quest step), from Lorekeeper Lydros in Dire Maul; and the Lesser Arcanums of Constitution, Resilience, Rumination, Tenacity and Voracity from Mathredis Firestar in the Burning Steppes (30g each). Each line shows its parts with what you hold across your characters ("1/2 Large Brilliant Shard"), what's left to buy at today's prices, how many bound parts you still have to get, and what the arcanum sells for (most are bound: "bound"). Hover for every part: its price, or for parts that bind (Blood of Heroes, Skin of Shadow, Night Dragon's Breath, the Un'Goro crystals...) where and how to get them, with the mobs or objects and their chances. **Find** matches the arcanum or any part ("Rapidity", "Blood of Heroes"). **Search** looks up the next part to buy in the auction house window; **Track** keeps it at the top with what's still to buy and get.
+
 ## Professions (1.30)
 
-**Crafting > Professions** is a recipe browser. Pick a character (or all of them), a profession (or every one, including ones none of your characters has) and which recipes: they know, to learn, or every recipe; **Find** narrows it.
+**Crafting > Professions** is a recipe browser. Pick a character (or all of them), professions (tick as many as you like; **Every profession** clears the ticks, including ones none of your characters has) and which recipes: they know, to learn, or every recipe; **Find** narrows it.
 - **Left:** recipes grouped by kind (Potion, Flask, Cloth...), each heading clicks to fold, with **/craft** and **/hour** in green or red, and for gear **DE** and **DE+Salv**: the profit from disenchanting it instead of selling, without and with the Arcane Salvager. **Pays back** shows how many crafts pay for a recipe you'd have to buy.
 - **Right, the recipe you pick:** its icon, who knows it (or who could learn it), what it does, each reagent with what you have against what's needed and its price from the auction house or a vendor, cost, sale price, /craft and /hour, the disenchant values, and for recipes to learn the recipe's price, where from and how many crafts pay it back.
 - **A realistic idea of sales:** "Sells about 120 a day, 70 on a slow day. With 9 other sellers near the usual price, expect to sell about 10 a day at 4g without pushing it down. Pays back in about 4 days." It starts from a slow day's sales (the 10th percentile of the last 14 days), takes at most 15% of them, less when many are selling, and only near the usual price.
@@ -463,6 +469,8 @@ On **Worth making** (Crafting):
 - **How many** shows the suggested amount in grey when nobody knows the recipe yet, so there's no box to type in. The tooltip says what it's based on, e.g. "Suggests 115: what should sell within 3 days."
 
 ## Consumable kits
+
+**Same buff, cheapest first (1.31).** Each slot's choices also include every consumable that gives the same buff as one listed (read from the game's own text, "+20 Agility"), so WoW Forever's new items join without anyone adding them: Flank au Poivre sits with Swiftstrike Steak. Among choices with the same buff, the one you already carry enough of is picked, otherwise the cheapest per hour. **Switch** still cycles, and your pick is kept. The hover lists the same-buff choices and their prices.
 
 Open **Shopping > Kits** (or `/mkt kits`). Choose a class and spec, a tier and the raid. Raids and battlegrounds show side by side (they take turns in a narrow window).
 
@@ -649,8 +657,8 @@ Since 1.30 selling happens in the main window. Opening the auction house opens M
 **How it works: scan once, then Post, Post, Post.**
 - **Top line:** Posting N · Skipping N · Posted N · Potential sale (after the cut). On the right are **My auctions** (opens My goods > Auctions), **Scan** and **Stop**.
 - **Scan** checks the live price of every item ready to post, one after another, and the bar at the bottom says "Scanning 6 / 14". Once that's done, **Post** uses those prices with no new search: one click posts the item, ticks it off and lines up the next one at once. An item is searched again only if its price is more than 5 minutes old. Clicking, sorting and scrolling never search; they only redraw.
-- **Left, the queue:** one line per item, with a dot. Green means ready, red means not this time (holding, below what you paid, better sold to a vendor, already listed), a tick means posted this visit, and grey means skipped. Each line shows the name in its quality colour with any investment tag ("2 days overdue"), the amount and your price. Click a line to look at it. Click a grey one to bring it back. Hover for the advice. Above the queue are **Find** and **Investments first**.
-- **Right, the item you're on:** its name, **Report** and **Edit**. Below that is a summary of price, deposit, duration, quantity, what you paid and the profit. **Edit** turns price, duration and quantity into boxes. Then come the choice buttons (Suggested, Most profit, Quick profit, Fastest), the advice (with the investment target, what you paid for exactly these and the break-even, and any over-listing warning), **Craft instead** when it pays, and the full price ladder: every price level and how many are listed there, your own listings marked "(yours)". Click a level to price just under it. At the foot is "Never below vendor: X". **Post below the cheapest** is above it.
+- **Left, the queue:** one line per item, with a dot. Green means ready, red means not this time (holding, below what you paid, better sold to a vendor, already listed), a tick means posted this visit, and grey means skipped. Each line shows the name in its quality colour with any investment tag ("2 days overdue"), then **Bags** (how many you have), **Post** (the suggested batch), **Listed** (already up) and your price. Click a line to look at it. Click a grey one to bring it back. Hover for the advice. Above the queue are **Find** and **Investments first**.
+- **Right, the item you're on:** its name, **Report** and **Edit**. Below that is a summary of price, deposit, duration, quantity ("18 of 212 in bags · 40 listed"), what you paid and the profit. **Edit** turns price, duration and quantity into boxes. **Batch**, **½** and **All** under the summary set the amount in one click (the suggested batch, half your bags, all of them); they only fill the box, and Post still posts. Then come the choice buttons (Suggested, Most profit, Quick profit, Fastest), the advice (with the investment target, what you paid for exactly these and the break-even, and any over-listing warning), **Craft instead** when it pays, and the full price ladder: every price level and how many are listed there, your own listings marked "(yours)". Click a level to price just under it. At the foot is "Never below vendor: X". **Post below the cheapest** is above it.
 - **Bottom:** the status line ("Listed 46 Elixir of the Mongoose at 45s 29c"), the progress bar ("Posting 4 / 14"), and big **Skip** and **Post** buttons. Your Post and Skip keys do the same. One click (or key press), one auction: nothing is ever posted for you.
 - When the window is small, the item sits under the queue, and the price ladder, then the advice, are dropped first.
 
@@ -764,6 +772,8 @@ Beside the Shopping page is a **Price check** for things you buy for yourself, a
 - **Numbers by meaning:** profit green with +, loss red with -, chance from grey to green, today's price green over what you paid and red under.
 - **Shorter words:** headings are short (Buy, Sell, Each, Qty, Profit, Exp/day, Ret, Odds, /craft, /hour) and page notes are one line of figures; the explanations are in the tooltips.
 - **Scrolling** only redraws the rows: the lists are kept from the last full redraw, so the mouse wheel doesn't lag.
+- **Tables fill the window (1.31):** a taller window shows more rows, including after it docks beside the auction house.
+- **The real item tooltip (1.31):** hovering an item in any table shows the game's own tooltip first, with the addon's lines under "Market Trader". Over something crafted, hold **Ctrl** for the recipe that teaches it.
 - **Every list is a table (1.30):** My goods (Stock, Bank, Auctions), Today, Crafting > My list and Cooldowns are one-line rows with headings now, the explanation in the hover. My list keeps its groups (each character, then where each craft came from) as heading lines. A table's column lines go with it, so another view's lines never show through.
 
 ## Windows and settings

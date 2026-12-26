@@ -83,7 +83,9 @@ function ns.Table(parent, cols, o)
     local function tip(r)
         if not r.x or not o.tip then return end
         local title, lines = o.tip(r.x)
-        ns.ShowTip(r, "ANCHOR_CURSOR", title, lines)
+        local item                                                              -- 134: the real item tooltip for item rows
+        if o.item then item = o.item(r.x) elseif o.item ~= false and not (o.heading and o.heading(r.x)) then item = tonumber(r.x.id) end
+        ns.ShowTip(r, "ANCHOR_CURSOR", title, lines, item)
     end
     local function row(i)
         local r = T.rows[i]

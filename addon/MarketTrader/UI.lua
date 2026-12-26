@@ -1159,7 +1159,7 @@ local function ledgerPages()
         { "mail", "Mail", wide = 60, keep = 6, right = true, val = function(x) return x.mail end, get = function(x) return x.mail > 0 and ns.Money(math.floor(x.mail)) or "|cff555555–|r" end },
         { "total", "Total", wide = 76, keep = 10, right = true, val = function(x) return x.total end, get = function(x) return "|cffffffff" .. ns.Money(math.floor(x.total)) .. "|r" end },
         { "seen", "Seen", wide = 70, keep = 4, val = function(x) return x.at or 0 end, get = function(x) return x.at and ns.AgeText and ns.AgeText(x.at) or "–" end },
-    }, { name = "account",
+    }, { name = "account", item = false,
         tip = function(x) return x.who, { ("Gold %s, last seen %s."):format(ns.Money(x.gold), x.at and date("%a %H:%M", x.at) or "never"), "Goods are valued at today's cheapest price, or a vendor's when that is higher." } end })
     -- Transactions
     local L = listPage("Ledger", function() end)
@@ -1306,14 +1306,19 @@ local function profPanel(parent, embedded)
     P.first = 1
     P.who = button(parent, "", function()
         local options, names = { { "All characters" } }, {}
-        for who, t in pairs(ns.DB.prof or {}) do if next(t) then names[#names + 1] = who end end
+        local seen = {}
+        for who, t in pairs(ns.DB.prof or {}) do if next(t) and not seen[who] then seen[who] = true; names[#names + 1] = who end end
+        for key in pairs(ns.DB.known or {}) do local who = key:match("^(.-)/"); if who and not seen[who] then seen[who] = true; names[#names + 1] = who end end      -- recipes seen, professions not read yet
         table.sort(names); for _, n in ipairs(names) do options[#options + 1] = { n, n } end
         ns.Menu(P.who, options, F.who, function(v) F.who, P.first = v, 1; ns.Refresh() end)
     end)
-    P.prof = button(parent, "", function()
+    P.prof = button(parent, "", function()                                   -- 129: tick several
         local options = { { "Every profession" } }
         for _, p2 in ipairs(ns.PROFS) do options[#options + 1] = { profession(p2), p2 } end
-        ns.Menu(P.prof, options, F.prof, function(v) F.prof, P.first = v, 1; ns.Refresh() end)
+        ns.Menu(P.prof, options, function() return F.profs or {} end, function(v)
+            if v == nil then F.profs = nil else F.profs = F.profs or {}; F.profs[v] = not F.profs[v] or nil; if not next(F.profs) then F.profs = nil end end
+            F.prof, P.first = nil, 1; ns.ForgetProfessionRows(); ns.Refresh()
+        end, true)
     end)
     P.show = button(parent, "", function() ns.Menu(P.show, SHOWS, F.show or "known", function(v) F.show, P.first = v, 1; ns.Refresh() end) end)
     P.findLabel = text(parent, "small"); P.findLabel:SetText("Find")
@@ -1444,7 +1449,10 @@ local function profPanel(parent, embedded)
         P.scroll.set(P.first, #list, rows)
         P.table.fill(list, P.first - 1)
         P.who:SetText(embedded and (ns.char or "") or F.who or "All characters"); P.who:SetEnabled(not embedded)
-        P.prof:SetText(F.prof and profession(F.prof) or "Every profession"); P.prof:SetEnabled(not embedded)
+        local picked = {}
+        if embedded then picked[1] = F.prof and profession(F.prof) or nil
+        else for _, p2 in ipairs(ns.PROFS) do if F.profs and F.profs[p2] then picked[#picked + 1] = profession(p2) end end end
+        P.prof:SetText(#picked == 0 and "Every profession" or #picked <= 2 and table.concat(picked, ", ") or #picked .. " professions"); P.prof:SetEnabled(not embedded)
         local sname = "Recipes they know"; for _, o in ipairs(SHOWS) do if o[2] == (F.show or "known") then sname = o[1] end end
         P.show:SetText(sname)
         local x
@@ -1882,7 +1890,27 @@ local function build()
     local function show(view) return function() CRAFT_VIEW, m.list, m.cool, page, said, m.asking = view, view == "mine", view == "cools", 1, nil, nil; ns.Refresh() end end
     m.worth, m.mine, m.cools, m.search, m.camp = button(m, "Worth making", show("worth")), button(m, "My list", show("mine")), button(m, "Cooldowns", show("cools")), button(m, "Search", show("search")), button(m, "Camp", show("camp"))
     m.known = button(m, "All known", show("known"))
-    m.views = { { m.worth, 92 }, { m.known, 70 }, { m.mine, 64 }, { m.cools, 72 }, { m.search, 54 }, { m.camp, 48 } }
+    m.turnins = button(m, "Turn-ins", show("turnins"))
+    m.views = { { m.worth, 92 }, { m.known, 70 }, { m.mine, 64 }, { m.cools, 72 }, { m.search, 54 }, { m.turnins, 62 }, { m.camp, 48 } }
+    -- 135: Librams and Arcanums. One line each; the hover lists every part with what you have and where to get it.
+    m.tables.turnins = ns.Table(m, {
+        { "name", "Turn-in", wide = 150, keep = 99, get = function(x) return (ns.TurninTracked(x.name) and "|cff8fd0ae* |r" or "") .. "|cffffd100" .. x.name .. "|r" end },
+        { "parts", "Parts", wide = 170, keep = 4, get = function(x)
+            local t = {}
+            for _, pt in ipairs(x.parts) do t[#t + 1] = ("%s%d/%d %s|r"):format(pt.have >= pt.n and "|cff8fd0ae" or pt.buyable and "|cffffffff" or "|cffffb060", pt.have, pt.n, pt.name) end
+            return table.concat(t, ", ")
+        end },
+        { "cost", "To buy", wide = 64, keep = 8, right = true, val = function(x) return x.cost end, get = function(x) return ns.Money(math.floor(x.cost)) end },
+        { "bound", "To get", wide = 48, keep = 7, right = true, val = function(x) return x.short end, get = function(x) return x.short > 0 and "|cffffb060" .. x.short .. "|r" or "|cff8fd0ae0|r" end },
+        { "sell", "Sells", wide = 60, keep = 6, right = true, val = function(x) return x.sell end, get = function(x) return x.sell and ns.Money(x.sell) or "|cff777777bound|r" end },
+        { "profit", "Profit", wide = 60, keep = 6.5, right = true, val = function(x) return x.profit end, get = function(x) return x.profit and ns.Signed(x.profit) or "–" end },
+    }, { name = "turnins", button = 56,
+        state = function(x) return x.ready and "good" or x.short > 0 and "warn" or nil end,
+        tip = function(x) return x.name, ns.TurninLines(x) end,
+        item = function(x) return x.id end,
+        buttons = {
+            { "Search", function(x) return ns.atAuctionHouse and ns.NextTurninBuy(x) ~= nil end, function(x) local pt = ns.NextTurninBuy(x); if pt then ns.ShopSearch(pt.name); said = ("Searching for %s in the auction house window."):format(pt.name); ns.Refresh() end end },
+            { function(x) return ns.TurninTracked(x.name) and "Untrack" or "Track" end, nil, function(x) said = ns.TrackTurnin(x); ns.Refresh() end } } })
     m.useTable = function() return true end
     m.find = editBox(m, function() page, said = 1, nil; ns.Refresh() end)
     m.findLabel = text(m, "small"); m.findLabel:SetText("Recipe")
@@ -2013,6 +2041,7 @@ local function build()
         { "where", "Where", wide = 110, keep = 8, get = function(x) return x.deal or "" end },
         { "why", "Details", wide = 150, keep = 5, get = function(x) return x.why and "|cffaaaaaa" .. x.why .. "|r" or "" end },
     }, { name = "mylist", nosort = true, button = 56,
+        item = function(x) return not x.head and (x.job and x.job.id or x.step and x.step.id) or nil end,
         heading = function(x) return x.head and x.title or nil end,
         tip = function(x) local t = x.title:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s+", ""); return t, { x.deal or "", x.why or "" } end,
         buttons = {
@@ -2031,6 +2060,7 @@ local function build()
         { "worth", "Profit", wide = 60, keep = 7, right = true, val = function(x) return num(x.worth) end, get = function(x) return num(x.worth) ~= 0 and ns.Signed(x.worth) or "–" end },
         { "use", "Best use", wide = 150, keep = 5, get = function(x) return "|cffaaaaaa" .. ns.WorthText(x) .. "|r" end },
     }, { name = "cools", button = 48,
+        item = function(x) return x.product end,
         state = function(x) return x.ready <= ns.now() and "good" or nil end,
         tip = function(x) return x.name, { ns.WorthText(x) } end,
         buttons = { { "Add", function(x) return x.ready <= ns.now() and x.who == ns.char and num(x.worth) > 0 and not x.salt end, function(x) said = ns.AddJob(x.product, x.per, "Cooldowns"); ns.Refresh() end } } })
@@ -2069,7 +2099,8 @@ local function build()
         m.which:SetShown(view == "worth" or view == "mine")
         m.favOnly:SetShown(view == "worth"); m.favOnly.label:SetShown(view == "worth")
         m.hideLoss:SetShown(view == "known"); m.hideLoss.label:SetShown(view == "known")
-        for _, o in ipairs({ m.find, m.findLabel }) do o:SetShown(view == "search") end
+        for _, o in ipairs({ m.find, m.findLabel }) do o:SetShown(view == "search" or view == "turnins") end
+        m.findLabel:SetText(view == "turnins" and "Find" or "Recipe")
         m.clear:SetShown(view == "mine")
         if view == "worth" or view == "mine" then
             local wide = math.min(150 * t, w - 26 - (view == "mine" and 84 * t or 0))
@@ -2082,7 +2113,7 @@ local function build()
             y = y - 25 * t
         elseif view == "known" then
             placeTick(m.hideLoss, 12, y + 1, w - 26, t); y = y - 25 * t
-        elseif view == "search" then
+        elseif view == "search" or view == "turnins" then
             at(m.findLabel, 14, y - 5 * t); m.find:ClearAllPoints(); m.find:SetPoint("TOPLEFT", 14 + 50 * t, y); m.find:SetPoint("TOPRIGHT", -14, y); m.find:SetHeight(20 * t)
             y = y - 25 * t
         end
@@ -2383,6 +2414,10 @@ local function build()
                     local o = {}
                     for _, a in ipairs(x.all) do o[#o + 1] = ("%s%s %s%s|r"):format(a.name == x.name and "|cff8fd0ae" or "|cffffffff", a.name, a.each > 0 and ns.Money(a.each) or "no price", FOOD[a.name] and ", " .. FOOD[a.name] or "") end
                     t[#t + 1] = "Options: " .. table.concat(o, "; ") .. ". Switch picks the next one."
+                    local mine; for _, a in ipairs(x.all) do if a.name == x.name then mine = a end end
+                    local same = {}
+                    for _, a in ipairs(x.all) do if mine and a.name ~= x.name and a.buff and a.buff == mine.buff then same[#same + 1] = ("%s %s"):format(a.name, a.each > 0 and ns.Money(a.each) or "no price") end end
+                    if #same > 0 then t[#t + 1] = ("Same buff (%s): %s. The cheapest is picked unless you already carry enough of one."):format(mine.buff, table.concat(same, " · ")) end
                 elseif (x.options or 1) > 1 then t[#t + 1] = "Switch picks another option." end
                 return x.name, t
             end,
@@ -2409,7 +2444,7 @@ local function build()
         { "title", "Step", wide = 130, keep = 99, get = function(x) return x.n == 0 and "|TInterface\\RaidFrame\\ReadyCheck-Ready:0|t |cffaaaaaa" .. x.title .. "|r" or "|cffffd100" .. x.title .. "|r" end },
         { "n", "Waiting", wide = 50, keep = 9, right = true, val = function(x) return x.n end, get = function(x) return x.n > 0 and "|cffffb060" .. x.n .. "|r" or "|cff555555–|r" end },
         { "why", "Details", wide = 220, keep = 8, get = function(x) return (x.n == 0 and "|cffaaaaaa" or "") .. x.why .. (x.n == 0 and "|r" or "") end },
-    }, { name = "today", nosort = true, button = 60,
+    }, { name = "today", item = false, nosort = true, button = 60,
         state = function(x) return x.n > 0 and "warn" or nil end,
         tip = function(x) return x.title, { x.why } end,
         buttons = { { function(x) return x.label end, function(x) return x.n > 0 end, function(x) td.go(x) end } } })
@@ -2557,7 +2592,9 @@ function sellPage()
     p.below = tickBox(p, "Post below the cheapest", function(v) ns.DB.ui.below = v; ns.Reprice(); ns.Refresh() end)
     p.queue = ns.Table(p, {
         { "item", "Item", wide = 120, keep = 99, get = function(x) return DOT[x.dot] .. " |cff" .. nameColour(x.id) .. x.name .. "|r" .. (x.tag and " |cffffb060" .. x.tag .. "|r" or "") end },
-        { "qty", "Qty", wide = 36, keep = 8, right = true, get = function(x) return tostring(x.qty) end },
+        { "bags", "Bags", wide = 40, keep = 7, right = true, val = function(x) return x.have end, get = function(x) return tostring(x.have or 0) end },
+        { "qty", "Post", wide = 38, keep = 8.5, right = true, val = function(x) return x.qty end, get = function(x) return x.qty > 0 and "|cffffffff" .. x.qty .. "|r" or "|cff555555–|r" end },
+        { "listed", "Listed", wide = 42, keep = 5, right = true, val = function(x) return x.listed or 0 end, get = function(x) return num(x.listed) > 0 and tostring(x.listed) or "|cff555555–|r" end },
         { "price", "Your price", wide = 64, keep = 9, right = true, val = function(x) return x.price end, get = function(x) return x.price > 0 and ns.Money(x.price) or "–" end },
     }, { name = "sellqueue",
         selected = function(x) return SP.sel == x.id end,
@@ -2577,6 +2614,16 @@ function sellPage()
     q.labels, q.values = {}, {}
     for i, w in ipairs({ "Price", "Deposit", "Duration", "Quantity", "Paid", "Profit" }) do q.labels[i] = text(q, "small"); q.labels[i]:SetText("|cffd8c98a" .. w .. "|r"); q.values[i] = text(q, "small") end
     q.qty = editBox(q, function() local s = ns.sale; if s and s.stage == "confirm" then s.stage = "ready" end; ns.Refresh() end)
+    -- 128: quick amounts, so you don't have to type: the suggested batch, half your bags, all of them. They only fill the box.
+    local function setQty(n)
+        local s = ns.sale
+        if not (s and (s.stage == "ready" or s.stage == "confirm")) then return end
+        n = math.max(1, math.min(s.have, math.floor(n)))
+        SP.edit = true; s.stage = "ready"; s.qty = n; q.qty:SetText(tostring(n)); q.price:SetText(s.price); ns.Refresh()
+    end
+    q.batch = button(q, "Batch", function() local s = ns.sale; if s then setQty(s.asked or s.qty) end end)
+    q.half = button(q, "½", function() local s = ns.sale; if s then setQty(s.have / 2) end end)
+    q.all = button(q, "All", function() local s = ns.sale; if s then setQty(s.have) end end)
     q.price = moneyBox(q, function() local s = ns.sale; if s and s.stage == "confirm" then s.stage = "ready" end; ns.Refresh() end)
     q.dur = button(q, "", function()
         ns.Menu(q.dur, { { "2 hours", 1 }, { "8 hours", 2 }, { "24 hours", 3 } }, ns.sale and ns.sale.duration, function(v) local s = ns.sale; if s and v then s.duration, s.fresh = v, true; if s.stage == "confirm" then s.stage = "ready" end end; ns.Refresh() end)
@@ -2697,12 +2744,20 @@ function layoutDetail(q, w, h, t, editing, choices)
         q.values[i]:ClearAllPoints(); q.values[i]:SetPoint("TOPLEFT", x + 62 * t, y - row * 20 * t - 3 * t); q.values[i]:SetWidth(half - 66 * t)
     end
     q.price:SetShown(editing); q.qty:SetShown(editing); q.dur:SetShown(editing)
+    -- the quick amounts get a line of their own, under the summary
+    local qb = 34 * t
+    for k, b in ipairs({ q.batch, q.half, q.all }) do
+        b:ClearAllPoints(); b:SetPoint("TOPLEFT", 8 + half + 62 * t + (k - 1) * (qb + 4) + (k > 1 and 12 * t or 0), y - 60 * t); b:SetSize(k == 1 and qb + 12 * t or qb, 18 * t)
+    end
+    q.quickRoom = half - 62 * t >= qb * 3 + 24 * t
+    if editing then q.values[4]:ClearAllPoints(); q.values[4]:SetPoint("TOPLEFT", 8 + half + 106 * t, y - 23 * t); q.values[4]:SetWidth(math.max(20, half - 110 * t)) end
+    q.values[4]:SetWordWrap(false)
     if editing then
         q.price:ClearAllPoints(); q.price:SetPoint("TOPLEFT", 8 + 62 * t, y); q.price:SetSize(math.min(half - 66 * t, q.price:Needs(20 * t) + 10), 20 * t)
         q.dur:ClearAllPoints(); q.dur:SetPoint("TOPLEFT", 8 + 62 * t, y - 20 * t); q.dur:SetSize(math.min(half - 66 * t, 80 * t), 18 * t)
-        q.qty:ClearAllPoints(); q.qty:SetPoint("TOPLEFT", 8 + half + 62 * t, y - 20 * t); q.qty:SetSize(50 * t, 18 * t)
+        q.qty:ClearAllPoints(); q.qty:SetPoint("TOPLEFT", 8 + half + 62 * t, y - 20 * t); q.qty:SetSize(40 * t, 18 * t)
     end
-    y = y - 62 * t
+    y = y - (q.wantQuick and q.quickRoom and 82 or 62) * t
     local left = h + y                                                              -- room below the summary
     local n = choices or 0
     if left < 24 * t then n = 0 end
@@ -2771,8 +2826,12 @@ function drawSell()
     local paid = live and s.paid or row and row.paid
     local back = (price or 0) * qty * (1 - (MarketTrader_Data.cut or 5) / 100)
     local profit = paid and back - paid * qty - dep or nil
-    local vals = { price and price > 0 and ns.Money(price) or "–", ns.Money(dep), HOURS[dur] or "–", tostring(qty), paid and ns.Money(math.floor(paid)) or "–", profit and ns.Signed(profit) or "–" }
-    for i = 1, 6 do q.values[i]:SetText(editing and (i == 1 or i == 3 or i == 4) and "" or vals[i]) end
+    local bags = live and s.have or row and row.have or 0
+    local up = live and s.listed or row and row.listed or 0
+    local qtext = ("|cffffffff%d|r of %d in bags%s"):format(qty, bags, num(up) > 0 and (" · %d listed"):format(up) or "")
+    local vals = { price and price > 0 and ns.Money(price) or "–", ns.Money(dep), HOURS[dur] or "–", qtext, paid and ns.Money(math.floor(paid)) or "–", profit and ns.Signed(profit) or "–" }
+    for i = 1, 6 do q.values[i]:SetText(editing and (i == 1 or i == 3) and "" or vals[i]) end
+    if editing then q.values[4]:SetText(("of %d%s"):format(bags, num(up) > 0 and (" · %d up"):format(up) or "")) end
     q.dur:SetText(HOURS[dur] or "")
     for i, b in ipairs(q.choice) do
         local c = live and s.choices and s.choices[i]
@@ -2788,8 +2847,10 @@ function drawSell()
     if over then extra[#extra + 1] = "|cffffb060" .. over .. "|r" end
     q.note:SetText((live and s.note or s and s.id == id and s.note or row and row.why or "") .. (#extra > 0 and "\n" .. table.concat(extra, "\n") or ""))
     q.report:SetEnabled(id ~= nil)
+    q.wantQuick = live and (s.have or 0) > 1
     q.note:SetMaxLines(5); q.note:SetHeight(0)
     if (SP.qh or 1) > 0 then layoutDetail(q, SP.qw or 300, SP.qh or 300, SP.t or 1, editing, nch) end
+    for _, b in ipairs({ q.batch, q.half, q.all }) do b:SetShown(q.wantQuick and q.quickRoom and true or false) end
     p.below:SetChecked(ns.DB.ui.below)
     -- the price ladder: every level, yours marked
     local levels = live and s.levels or id and (ns.LiveLevels(id, 900) or (ns.Book(id))) or {}
@@ -3013,7 +3074,7 @@ local function drawCraft()
     CRAFT_VIEW = view
     p.table = p.tables[view] or p.tables.worth
     if p.fit then CRAFT_ROWS = fitList(p, unpack(p.fit)) end                                  -- the top changes with the view and the question
-    local list = keep("craft" .. tostring(view), function() return p.list and ns.JobRows() or p.cool and ns.CooldownRows() or view == "search" and ns.ShopFind(p.find:GetText() or "") or view == "camp" and ns.StationRows() or view == "known" and ns.KnownRecipes() or ns.Crafts() end)
+    local list = keep("craft" .. tostring(view), function() return p.list and ns.JobRows() or p.cool and ns.CooldownRows() or view == "search" and ns.ShopFind(p.find:GetText() or "") or view == "camp" and ns.StationRows() or view == "known" and ns.KnownRecipes() or view == "turnins" and ns.TurninRows(p.find:GetText() or "") or ns.Crafts() end)
     if view == "known" and ns.DB.ui.hideLoss then local keepIt = {}; for _, x in ipairs(list) do if x.profit and x.profit > 0 then keepIt[#keepIt + 1] = x end end; list = keepIt end
     if view == "search" then for _, x in ipairs(list) do x.fav = ns.Favourite(x.id) end end
     if view == "camp" then for _, x in ipairs(ns.SeedRows()) do list[#list + 1] = x end end
@@ -3021,7 +3082,7 @@ local function drawCraft()
     local jobs = 0; for _, j in ipairs(ns.DB.queue) do if not j.sub then jobs = jobs + 1 end end
     local ready = ns.CooldownsReady()
     p.mine:SetText("My list" .. (jobs > 0 and " (" .. jobs .. ")" or "")); p.cools:SetText("Cooldowns" .. (ready > 0 and " (" .. ready .. ")" or ""))
-    for b, on in pairs({ [p.worth] = view == "worth", [p.known] = view == "known", [p.mine] = view == "mine", [p.cools] = view == "cools", [p.search] = view == "search", [p.camp] = view == "camp" }) do if on then b.face:SetColorTexture(ns.Face()) else b.face:SetColorTexture(.24, .25, .27, .95) end end
+    for b, on in pairs({ [p.worth] = view == "worth", [p.known] = view == "known", [p.mine] = view == "mine", [p.cools] = view == "cools", [p.search] = view == "search", [p.camp] = view == "camp", [p.turnins] = view == "turnins" }) do if on then b.face:SetColorTexture(ns.Face()) else b.face:SetColorTexture(.24, .25, .27, .95) end end
     if p.list then p.which:SetText("Sell from: " .. (ns.DB.seller or "its maker"))
     else for _, o in ipairs(RECIPES) do if o[2] == ns.DB.ui.recipes then p.which:SetText(o[1]) end end end
     p.favOnly:SetChecked(ns.DB.ui.favOnly)
@@ -3042,6 +3103,10 @@ local function drawCraft()
         for _, x in ipairs(list) do if x.profit and x.profit > 0 then good = good + 1 end; if x.state == "unread" then unread = unread + 1 end end
         p.note:SetText(said or #list == 0 and "No recipes known yet. Open each character's profession window once." or ("%d known · |cff8fd0ae%d profit now|r%s. Today's prices, every ingredient bought."):format(#list, good, unread > 0 and (" · |cffffb060%d not read yet|r"):format(unread) or ""))
         p.hideLoss:SetChecked(ns.DB.ui.hideLoss)
+        p.table.fill(list, off)
+    elseif view == "turnins" then
+        local ready = 0; for _, x in ipairs(list) do if x.ready then ready = ready + 1 end end
+        p.note:SetText(said or #list == 0 and "No turn-in uses that." or ("%d Librams and Arcanums · %d ready to hand in · hover for every part and where to get it"):format(#list, ready))
         p.table.fill(list, off)
     elseif view == "camp" then
         local seeds = ns.HasGreenhouse()

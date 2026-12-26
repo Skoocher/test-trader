@@ -6,6 +6,8 @@ import json, math, os, pickle, sys
 from collections import defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# 135: the libram turn-ins' parts, so each can say where it comes from
+PARTS = [18332, 18333, 18334, 18335, 14344, 12938, 12753, 12735, 12363, 11754, 11752, 8424, 11732, 8411, 11733, 11952, 11734, 11564, 11753, 11567, 11751, 11736, 11737, 11951, 11563]
 RANKS = ["Hated", "Hostile", "Unfriendly", "Neutral", "Friendly", "Honored", "Revered", "Exalted"]
 HORDE_RACES, ALLIANCE_RACES = 2 | 16 | 32 | 128, 1 | 4 | 8 | 64
 
@@ -24,7 +26,7 @@ def main(pkl, out_path):
         for r in t:
             for k in r: r[k] = r[k].strip()
     ref = json.load(open(os.path.join(HERE, "..", "data", "recipes_from.json"), encoding="utf-8"))
-    wanted = {int(i) for i in ref["items"]}
+    wanted = {int(i) for i in ref["items"]} | set(PARTS)
     products = {int(k.split(":")[1]) for k in ref["learn"]}
     items = latest(db["item_template"]); npcs = latest(db["creature_template"]); quests = latest(db["quest_template"]); spells = latest(db["spell_template"])
     ftmpl = {int(r["id"]): r for r in db["faction_template"]}
@@ -113,6 +115,36 @@ def main(pkl, out_path):
         levels = sorted(int(npcs[e]["level_max"]) for _, e in ds)
         if len(ds) >= 40: o["w"] = [levels[len(levels) // 10], levels[-1 - len(levels) // 10], len(ds)]
         o["d"] = [[npcs[e]["name"], round(c, 3), lvl(npcs[e]), where(e, True)] for c, e in ds[:10]]
+    # objects you loot (plants, chests, things on the ground): which ones, how likely, and where
+    gl = tables(db["gameobject_loot_template"])
+    gobs = latest(db["gameobject_template"])
+    gspawn = {}
+    for r in db["gameobject"]:
+        i = int(r["id"])
+        if i not in gspawn: gspawn[i] = (int(r["map"]), float(r["position_x"]), float(r["position_y"]))
+    def gwhere(i, zone_only=True):
+        s2 = gspawn.get(i)
+        if not s2: return ""
+        m = maps.get(s2[0])
+        if m and int(m["map_type"]) != 0: return m["map_name"]
+        best = min((t for t in taxi if t[0] == s2[0]), key=lambda t: (t[1] - s2[1]) ** 2 + (t[2] - s2[2]) ** 2, default=None)
+        if not best: return ""
+        return best[3].split(", ", 1)[1] if zone_only and ", " in best[3] else best[3]
+    objs = defaultdict(list)
+    for e, g in gobs.items():
+        if int(g.get("type") or 0) != 3: continue
+        lid = int(g.get("data1") or 0)
+        if lid not in gl: continue
+        for i, c in chances(gl, lid).items():
+            if i in PARTS and c > 0: objs[i].append((c, e))
+    for i, os_ in objs.items():
+        os_.sort(key=lambda x: -x[0])
+        seen, keep = set(), []
+        for c, e in os_:
+            nm = gobs[e]["name"]
+            if nm in seen: continue
+            seen.add(nm); keep.append([nm, round(c, 3), gwhere(e)])
+        out["items"].setdefault(str(i), {})["o"] = keep[:6]
     # quests
     givers = defaultdict(list)
     for r in db["creature_questrelation"]: givers[int(r["quest"])].append(int(r["id"]))

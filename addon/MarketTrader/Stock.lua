@@ -69,19 +69,42 @@ end
 
 -- Each character's professions and skill, so you are only shown crafts that somebody can make.
 local SKILL = { [171] = "alchemy", [164] = "blacksmithing", [165] = "leatherworking", [197] = "tailoring", [202] = "engineering", [333] = "enchanting", [185] = "cooking", [129] = "first-aid", [186] = "mining", [182] = "herbalism" }
+local NAMED = { Alchemy = "alchemy", Blacksmithing = "blacksmithing", Leatherworking = "leatherworking", Tailoring = "tailoring", Engineering = "engineering",
+    Enchanting = "enchanting", Cooking = "cooking", ["First Aid"] = "first-aid", Mining = "mining", Herbalism = "herbalism" }
+-- 130: an empty answer never wipes what was recorded (the game sometimes says "none" while it is still loading); it asks
+-- again a little later. The older skill list is the fallback when the newer calls give nothing.
+local retries = 0
 function ns.ReadProfessions()
-    if not ns.char or not GetProfessions or not GetProfessionInfo then return end
+    if not ns.char then return end
     local t, any = {}, false
-    for k, index in pairs({ GetProfessions() }) do
-        local _, _, rank, _, _, _, line = GetProfessionInfo(index)
-        if SKILL[num(line)] then t[SKILL[num(line)]] = math.max(1, num(rank)); any = true end
+    if GetProfessions and GetProfessionInfo then
+        for _, index in pairs({ GetProfessions() }) do
+            local ok, _, _, rank, _, _, _, line = pcall(GetProfessionInfo, index)
+            if ok and SKILL[num(line)] then t[SKILL[num(line)]] = math.max(1, num(rank)); any = true end
+        end
     end
-    if any or ns.DB.prof[ns.char] then ns.DB.prof[ns.char] = t end
+    if not any and GetNumSkillLines and GetSkillLineInfo then
+        for i = 1, num(GetNumSkillLines()) do
+            local name, header, _, rank = GetSkillLineInfo(i)
+            if not header and NAMED[name or ""] then t[NAMED[name]] = math.max(1, num(rank)); any = true end
+        end
+    end
+    if any then ns.DB.prof[ns.char] = t; retries = 0; return end
+    local had = ns.DB.prof[ns.char] and next(ns.DB.prof[ns.char])
+    if had and retries < 5 and C_Timer then retries = retries + 1; C_Timer.After(5, function() pcall(ns.ReadProfessions) end) end      -- probably still loading
+end
+-- From an open profession window: always the right profession and skill.
+function ns.NoteProfession(prof, rank)
+    if not ns.char or not prof then return end
+    local t = ns.DB.prof[ns.char] or {}
+    t[prof] = math.max(1, num(rank), num(t[prof]))
+    ns.DB.prof[ns.char] = t
 end
 -- True if one of your characters has the profession. Unknown until at least one character has been read.
 function ns.Has(prof)
     local read = false
     for _, t in pairs(ns.DB.prof) do read = true; if t[prof] then return true end end
+    for key in pairs(ns.DB.known or {}) do if key:match("/(.+)$") == prof then return true end end         -- 130: recipes seen for it
     return not read
 end
 function ns.CanMake(c)

@@ -694,7 +694,7 @@ class Release129Sell(unittest.TestCase):
     # 118: Scan checks every ready item once; then Post goes straight out with no new search, and ticks it off.
     def test_scan_then_post(self):
         self.silk(); self.x("NS.sale = nil; NS.OpenSide(); V = MarketTraderFrame.Sell; R = V.queue.rows[1]; NS.Refresh()")
-        self.assertEqual([self.e(f"PLAIN(R.cells[{k}].text)") for k in (2, 3)], ["100", "72s 99c"])
+        self.assertEqual([self.e(f"PLAIN(R.cells[{k}].text)") for k in (2, 3, 5)], ["400", "100", "72s 99c"])      # 128: in bags, to post, price
         self.x("V.scanB.scripts.OnClick(); NS.Refresh()"); self.assertTrue(self.e("NS.Checking(14227)")); self.assertIn("Scanning 0 / 1", self.e("V.progress.text"))
         self.x("fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227); NS.Refresh()"); self.assertIn("Posting 0 / 1", self.e("V.progress.text"))
         self.x("SEARCHED = 0; local old = C_AuctionHouse.SendSearchQuery; C_AuctionHouse.SendSearchQuery = function(...) SEARCHED = SEARCHED + 1; if old then return old(...) end end")
@@ -737,6 +737,15 @@ class Release129Sell(unittest.TestCase):
             if p: bad.append((text, w, h, p))
         self.assertEqual(bad, [], "\n".join(map(str, bad[:5])))
 
+
+    # 128: quick amounts on the item you're on; 134: the game's own tooltip on item rows.
+    def test_quick_amounts_and_item_tooltip(self):
+        self.silk(); self.prepare(); self.x("V = MarketTraderFrame.Sell; NS.Refresh()")
+        self.assertIn("of 400 in bags", self.e("PLAIN(V.detail.values[4].text)"))
+        self.x("V.detail.all.scripts.OnClick()"); self.assertEqual(self.e("NS.sale.qty"), 400); self.assertEqual(self.e("V.detail.qty.text"), "400")
+        self.x("V.detail.half.scripts.OnClick()"); self.assertEqual(self.e("NS.sale.qty"), 200)
+        self.x("SHOWN = nil; GameTooltip.SetItemByID = function(_, id) SHOWN = id end; GameTooltip.NumLines = function() return 1 end; local r = V.queue.rows[1]; r.scripts.OnEnter(r)")
+        self.assertEqual(self.e("SHOWN"), 14227)
 
 class Release129(unittest.TestCase):
     setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
@@ -858,3 +867,47 @@ class Release130(unittest.TestCase):
         self.assertIn("Sale", self.e("NS.LedgerCSV(NS.LedgerRows({}))"))
         self.x("NS.Open('main'); click('Ledger'); click('Transactions')"); self.assertIn("4 rows", self.e("PLAIN(MarketTraderFrame.Ledger.note.text)"))
         self.x("click('Account')"); self.assertIn("Account:", self.e("PLAIN(MarketTraderFrame.Account.note.text)"))
+
+
+class Release131(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # 129: several professions ticked at once.
+    def test_several_professions(self):
+        self.x("NAME[904] = 'Stew'; table.insert(MarketTrader_Data.recipes, { 904, 1, 'cooking', 1, 0, { 701, 1 } }); NS.ForgetProfessionRows()")
+        profs = sorted(set(r[3] for r in self.e("MarketTrader_Data.recipes").values()))
+        a, b = profs[0], profs[1]
+        both = self.e(f"#NS.ProfessionRows({{ show = 'all', profs = {{ ['{a}'] = true, ['{b}'] = true }} }})")
+        one = self.e(f"#NS.ProfessionRows({{ show = 'all', profs = {{ ['{a}'] = true }} }})")
+        self.assertGreater(both, one)
+        self.x("NS.Open('main'); click('Professions'); local P = MarketTraderFrame.Professions.P; P.prof.scripts.OnClick(); click('Alchemy'); click('Cooking'); NS.CloseMenu(); NS.Refresh()")
+        self.assertEqual(self.e("PLAIN(MarketTraderFrame.Professions.P.prof.text)"), "Alchemy, Cooking")
+
+    # 130: an empty answer from the game never wipes a character's professions; recipes seen count as the profession.
+    def test_professions_kept(self):
+        self.x("MarketTraderDB.prof[NS.char] = { alchemy = 300 }; GetProfessions = function() return end; GetProfessionInfo = function() end; NS.ReadProfessions()")
+        self.assertEqual(self.e("MarketTraderDB.prof[NS.char].alchemy"), 300)
+        self.x("MarketTraderDB.prof = {}; MarketTraderDB.known['Miké/alchemy'] = 'K|1|Miké|alchemy|700'")
+        self.assertTrue(self.e("NS.Has('alchemy')")); self.assertEqual(self.e("(NS.RecipeStateFor('Miké', 'alchemy', 700, 1))"), "known")
+
+    # 132/133: the same buff from another item joins the slot, and the cheaper one is picked.
+    def test_kits_same_buff(self):
+        self.x("""NAME[901], NAME[902] = 'Swiftstrike Steak', 'Flank au Poivre'
+            MarketTrader_Data.items[901] = { 'Swiftstrike Steak', 3441, 3773, 100, 100, 'Moving', 0, false, 27, 0, 100 }
+            MarketTrader_Data.items[902] = { 'Flank au Poivre', 1301, 1378, 100, 100, 'Moving', 0, false, 27, 0, 100 }
+            local idOf = NS.IdFromName; NS.IdFromName = function(n) if n == 'Swiftstrike Steak' then return 901 elseif n == 'Flank au Poivre' then return 902 end return idOf(n) end
+            local eff = NS.Effect; NS.Effect = function(id) if id == 901 or id == 902 then return '+20 Agility, 15 min' end return eff(id) end
+            C_Item.GetItemInfoInstant = function(id) return id, '', '', '', 0, 0 end
+            MarketTraderDB.kit[NS.char] = { class = 'ROGUE', spec = 1, tier = 'best' }""")
+        food = self.e("(function() for _, r in ipairs((NS.KitLines('pve'))) do if r.key == 'food' then return r.name end end end)()")
+        self.assertEqual(food, "Flank au Poivre")
+
+    # 135: Librams and Arcanums, with each part's price or how to get it.
+    def test_turnins(self):
+        self.x("MarketTrader_Data.items[14344] = { 'Large Brilliant Shard', 30000, 30000, 100, 100, 'Moving', 0, false, 28, 0, 100 }")
+        rows = self.e("NS.TurninRows('rapidity')"); self.assertEqual(len(rows), 1)
+        r = rows[1]; self.assertEqual(r.name, "Arcanum of Rapidity"); self.assertEqual(r.short, 3)        # libram, diamond (no price here), Blood of Heroes
+        lines = " / ".join(self.e("NS.TurninLines(NS.TurninRows('rapidity')[1])").values())
+        self.assertIn("Large Brilliant Shard · 3g each", lines); self.assertIn("Blood of Heroes · |cffffd100binds", lines); self.assertIn("Eastern Plaguelands", lines)
+        self.assertEqual(len(self.e("NS.TurninRows('blood of heroes')")), 1)
+        self.x("NS.Open('main'); click('Crafting'); click('Turn-ins')"); self.assertIn("Librams and Arcanums", self.e("PLAIN(MarketTraderFrame.Crafting.note.text)"))

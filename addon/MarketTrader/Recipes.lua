@@ -27,6 +27,7 @@ function ns.ReadRecipes()
     local base = call("GetBaseProfessionInfo") or {}
     local prof = SKILL[num(base.professionID)] or SKILL[num(base.parentProfessionID)]
     if not prof then return end
+    if ns.NoteProfession then ns.NoteProfession(prof, base.skillLevel) end              -- 130
     local ids = call("GetAllRecipeIDs") or call("GetFilteredRecipeIDs") or {}
     local known, from, n, sawNeeds = {}, {}, 0, false
     for _, id in ipairs(ids) do
@@ -135,8 +136,9 @@ local function payback(price, per) if price and price > 0 and per > 0 then retur
 -- One character's view of a recipe: learn, skill (with their rank), unread, known, or nil without the profession.
 function ns.RecipeStateFor(char, prof, product, skill)
     local rank = (ns.DB.prof[char] or {})[prof]
-    if not rank then return nil end
     local k = knows(char, prof)
+    if not rank and k then rank = 300 end                                           -- 130: recipes seen but the profession record lost: they have it
+    if not rank then return nil end
     if not k then return "unread", char end
     if k[product] then return "known", char end
     if num(skill) > rank then return "skill", char, rank end

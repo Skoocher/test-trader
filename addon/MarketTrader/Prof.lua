@@ -72,19 +72,22 @@ local function fill(x)
 end
 ns.ProfFill = fill
 
--- F = { who = character or nil (everyone), prof = profession or nil (every one), show = "known" | "learn" | "all" }.
+-- F = { who = character or nil (everyone), prof = one profession or profs = { [prof] = true } (nil: every one), show = "known" | "learn" | "all" }.
 -- Rows are grouped by kind under heading rows { head = kind, n = count }; folded kinds show only their heading.
 local cache = {}
 function ns.ProfessionRows(F)
     F = F or {}
-    local key = table.concat({ F.who or "", F.prof or "", F.show or "", F.find or "", tostring(MarketTrader_Data.ts), tostring(ns.DB.profFold and next(ns.DB.profFold) and "f" or "") }, "|")
+    local profs = {}
+    for p2 in pairs(F.profs or {}) do profs[#profs + 1] = p2 end
+    table.sort(profs)
+    local key = table.concat({ F.who or "", F.prof or "", table.concat(profs, ","), F.show or "", F.find or "", tostring(MarketTrader_Data.ts) }, "|")
     for k in pairs(type(ns.DB.profFold) == "table" and ns.DB.profFold or {}) do key = key .. "|" .. k end
     if cache.key == key and ns.now() - cache.at < 30 then return cache.rows end
     local groups, order, seen = {}, {}, {}
     local words = tostring(F.find or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
     for _, r in ipairs(MarketTrader_Data.recipes or {}) do
         local id, prof, skill = r[1], r[3], r[4]
-        if not seen[id] and (not F.prof or F.prof == prof) then
+        if not seen[id] and (not F.prof or F.prof == prof) and (not F.profs or F.profs[prof]) then
             seen[id] = true
             local state, who, has
             if F.who then state, who, has = ns.RecipeStateFor(F.who, prof, id, skill) else state, who, has = ns.RecipeState(prof, id, skill) end
