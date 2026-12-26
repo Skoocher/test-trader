@@ -41,6 +41,13 @@ local BOUND = { [12938] = true, [12753] = true, [12735] = true, [11752] = true, 
 local function nameOf(id) local n = ns.GoodName(id); if n:find("^Item %d+$") or n == "" then return NAMES[id] or n end return n end
 ns.TurninPartName = nameOf
 
+-- 136. What you charge to apply one (copper), remembered per arcanum.
+function ns.Charge(name, copper)
+    if type(ns.DB.charge) ~= "table" then ns.DB.charge = {} end
+    if copper ~= nil then ns.DB.charge[name] = copper > 0 and copper or nil end
+    return ns.DB.charge[name]
+end
+
 -- How many you hold across your characters (bags, bank, mail).
 local function held(id) local n = 0; for _, h in ipairs(ns.Holders and ns.Holders(id, true) or {}) do n = n + num(h[2]) end return n end
 
@@ -71,7 +78,10 @@ function ns.TurninRows(words)
             for _, id in ipairs(t.ids) do best = math.max(best, ns.PriceOf(id)) end
             r.sell = not t.nosale and best > 0 and best or nil
             r.id = t.ids[1]
-            if r.sell then r.profit = r.sell * (1 - (MarketTrader_Data.cut or 5) / 100) - r.all end
+            -- 136: bound arcanums earn as a service (applied to someone else's helm or legs): your price, no auction cut
+            r.charge = ns.Charge(t.name)
+            if r.charge then r.profit = r.charge - r.all
+            elseif r.sell then r.profit = r.sell * (1 - (MarketTrader_Data.cut or 5) / 100) - r.all end
             r.ready = r.short == 0
             out[#out + 1] = r
         end
@@ -85,6 +95,10 @@ end
 -- The lines for a hover: each part, what you have, its price or how to get it.
 function ns.TurninLines(r)
     local t = { r.effect, ("Hand in to %s, %s%s."):format(r.turnin.giver[1], r.turnin.giver[2], r.gold > 0 and (" with %s"):format(ns.Money(r.gold)) or "") }
+    if not r.turnin.nosale then
+        t[#t + 1] = r.charge and ("You charge %s to apply it: %s %s after the parts (no auction cut)."):format(ns.Money(r.charge), r.profit >= 0 and "|cff8fd0ae+" or "|cffff7060-", ns.Money(math.abs(math.floor(r.profit)))) .. "|r"
+            or ("Charge at least %s to cover the parts. Type your price (gold) in I charge."):format(ns.Money(math.ceil(r.all)))
+    end
     for _, p in ipairs(r.parts) do
         t[#t + 1] = ("%s%d/%d|r %s · %s"):format(p.have >= p.n and "|cff8fd0ae" or "|cffffb060", p.have, p.n, p.name, p.buyable and ns.Money(p.each) .. " each on the auction house" or p.bound and "|cffffd100binds: can't be bought|r" or "|cffffb060none on the auction house now|r")
         if not p.buyable then

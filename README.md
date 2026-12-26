@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.31.0.
+For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.31.1.
 
 You get two things:
 
@@ -359,7 +359,7 @@ The history doesn't say how many were for sale at each price, so those figures a
 
 ## Librams and Arcanums (1.31)
 
-**Crafting > Turn-ins** lists the libram turn-ins: Arcanum of Rapidity, Focus and Protection, and WoW Forever's Arcanum of Binding (no stats: a Dawn Waker quest step), from Lorekeeper Lydros in Dire Maul; and the Lesser Arcanums of Constitution, Resilience, Rumination, Tenacity and Voracity from Mathredis Firestar in the Burning Steppes (30g each). Each line shows its parts with what you hold across your characters ("1/2 Large Brilliant Shard"), what's left to buy at today's prices, how many bound parts you still have to get, and what the arcanum sells for (most are bound: "bound"). Hover for every part: its price, or for parts that bind (Blood of Heroes, Skin of Shadow, Night Dragon's Breath, the Un'Goro crystals...) where and how to get them, with the mobs or objects and their chances. **Find** matches the arcanum or any part ("Rapidity", "Blood of Heroes"). **Search** looks up the next part to buy in the auction house window; **Track** keeps it at the top with what's still to buy and get.
+**Crafting > Turn-ins** lists the libram turn-ins: Arcanum of Rapidity, Focus and Protection, and WoW Forever's Arcanum of Binding (no stats: a Dawn Waker quest step), from Lorekeeper Lydros in Dire Maul; and the Lesser Arcanums of Constitution, Resilience, Rumination, Tenacity and Voracity from Mathredis Firestar in the Burning Steppes (30g each). Each line shows its parts with what you hold across your characters ("1/2 Large Brilliant Shard"), what's left to buy at today's prices, how many bound parts you still have to get, and what the arcanum sells for (most are bound: "bound"). Hover for every part: its price, or for parts that bind (Blood of Heroes, Skin of Shadow, Night Dragon's Breath, the Un'Goro crystals...) where and how to get them, with the mobs or objects and their chances. **Find** matches the arcanum or any part ("Rapidity", "Blood of Heroes"). **I charge (1.31.1):** Arcanums bind to you, but you can apply them to other players' gear, so type what you charge in gold and Profit becomes your price minus the parts (no auction cut; it's a trade). Without a price, Profit shows what you'd need to charge to break even. **Search** looks up the next part to buy in the auction house window; **Track** keeps it at the top with what's still to buy and get.
 
 ## Professions (1.30)
 

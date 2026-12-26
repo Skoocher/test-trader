@@ -911,3 +911,7 @@ class Release131(unittest.TestCase):
         self.assertIn("Large Brilliant Shard · 3g each", lines); self.assertIn("Blood of Heroes · |cffffd100binds", lines); self.assertIn("Eastern Plaguelands", lines)
         self.assertEqual(len(self.e("NS.TurninRows('blood of heroes')")), 1)
         self.x("NS.Open('main'); click('Crafting'); click('Turn-ins')"); self.assertIn("Librams and Arcanums", self.e("PLAIN(MarketTraderFrame.Crafting.note.text)"))
+        self.assertIn("Charge at least", " ".join(self.e("NS.TurninLines(NS.TurninRows('rapidity')[1])").values()))
+        self.x("for _, r in ipairs(MarketTraderFrame.Crafting.table.rows) do if r:IsShown() and r.x and r.x.name == 'Arcanum of Rapidity' then r.box.text = '30'; r.box.scripts.OnTextChanged(r.box, true) end end")
+        self.assertEqual(self.e("NS.Charge('Arcanum of Rapidity')"), 300000)                  # 136: 30 gold, as a service
+        self.assertEqual(self.e("NS.TurninRows('rapidity')[1].profit"), 300000 - 60000)         # less the two shards (the rest have no price here)
