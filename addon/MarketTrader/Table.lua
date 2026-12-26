@@ -43,6 +43,7 @@ end
 function ns.Table(parent, cols, o)
     local T = { rows = {}, head = {}, n = 0 }
     for _, c in ipairs(cols) do c.key, c.label = c.key or c[1], c.label or c[2] end
+    -- 144-146: a button may also have look(x) -> "dim" (not suggested, still works) or "warn" (orange), and tip(x) -> title, lines.
     for _, b in ipairs(o.buttons or {}) do b.label, b.show, b.click = b.label or b[1], b.show or b[2], b.click or b[3] end
     for k, c in ipairs(cols) do
         local h = CreateFrame("Button", nil, parent)
@@ -114,7 +115,11 @@ function ns.Table(parent, cols, o)
         r.buttons = {}
         for k, b in ipairs(o.buttons or {}) do
             r.buttons[k] = ns.Button(r, "", function() if r.x then b.click(r.x, r) end end)
-            r.buttons[k]:SetScript("OnEnter", function() tip(r) end); r.buttons[k]:SetScript("OnLeave", function() GameTooltip:Hide() end)
+            r.buttons[k]:SetScript("OnEnter", function()
+                if r.x and b.tip then local title, lines = b.tip(r.x); if title then return ns.ShowTip(r.buttons[k], "ANCHOR_TOP", title, lines) end end
+                tip(r)
+            end)
+            r.buttons[k]:SetScript("OnLeave", function() GameTooltip:Hide() end)
         end
         return r
     end
@@ -260,7 +265,13 @@ function ns.Table(parent, cols, o)
                 for k, b in ipairs(o.buttons or {}) do
                     local show = not b.show or b.show(x)
                     r.buttons[k]:SetShown(show and true or false)
-                    if show then r.buttons[k]:SetText(type(b.label) == "function" and b.label(x) or b.label) end
+                    if show then
+                        local look = b.look and b.look(x)
+                        local label = type(b.label) == "function" and b.label(x) or b.label
+                        r.buttons[k]:SetText(look == "dim" and "|cff808080" .. label .. "|r" or label)
+                        r.buttons[k].face:SetColorTexture(unpack(look == "dim" and { .13, .13, .14, .95 } or look == "warn" and { .58, .32, .06, .95 } or { .24, .25, .27, .95 }))
+                        r.buttons[k].look = look
+                    end
                 end
             end
         end

@@ -226,7 +226,7 @@ function ns.BuyStep(id, n)
     end
     local advice, when = ns.BuyTiming(id)
     local wait = advice == "Wait" and top > 0
-    return { kind = "buy", place = "auction", id = id, n = n, cost = cost, label = wait and "Buy anyway" or "Buy", wait = wait, where = PLACE.auction,
+    return { kind = "buy", place = "auction", id = id, n = n, cost = cost, label = "Buy", wait = wait, where = PLACE.auction,
         title = (wait and "Wait to buy %d %s" or "Buy %d %s"):format(n, ns.GoodName(id)),
         why = (top == 0 and "Nobody was selling it at the last price update." or ("About %s, up to %s each."):format(ns.Money(cost), ns.Money(top))) .. (when and (" %s: %s"):format(advice, when) or "") }
 end
@@ -393,7 +393,7 @@ function ns.JobRows()
         local function buyRow(id, n)
             local st = ns.BuyStep(id, n)
             st.who, st.margin, st.jobName = me(), verdict and verdict.total, ns.GoodName(top.id)
-            if warned then st.label, st.wait, st.why = "Buy anyway", true, "|cffffb060Not suggested: the " .. ns.GoodName(top.id) .. " is below your thresholds.|r " .. st.why end
+            if warned then st.wait, st.warned, st.why = true, ("%s each, %s"):format(ns.Signed(math.floor(verdict.each)), table.concat(verdict.fails, "; ")), "|cffffb060Not suggested: the " .. ns.GoodName(top.id) .. " is below your thresholds.|r " .. st.why end
             if j.who ~= me() then st.why = st.why .. " Arrives in this character's mailbox, to send on to " .. j.who .. "." end
             return st
         end
@@ -502,6 +502,7 @@ function ns.DealPrice(total)
         deal.note = ("At this price the %s drop below your thresholds (%s more than planned)."):format(deal.jobName or "craft", ns.Money(deal.total - deal.cost))
     end
     local dear = num(deal.cost) > 0 and deal.total > deal.cost * 1.1
+    deal.warn = dear or deal.note ~= nil                                                  -- 145: Confirm turns orange
     deal.say(("%d %s for %s, %s each. Press Confirm to buy.%s%s"):format(deal.n, deal.name, ns.Money(deal.total), ns.Money(deal.total / deal.n),
         dear and (" |cffffb060That is %d%% more than expected.|r"):format(math.floor((deal.total / deal.cost - 1) * 100 + .5)) or "", deal.note and " |cffffb060" .. deal.note .. "|r" or ""))
     ns.Refresh()

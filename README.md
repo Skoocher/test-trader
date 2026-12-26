@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.33.0.
+For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.34.0.
 
 You get two things:
 
@@ -361,7 +361,7 @@ The history doesn't say how many were for sale at each price, so those figures a
 
 Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a **Buy** button: the first click asks the auction house for the price, the second (**Confirm**) buys. Vendor items say "Vendor: 4c each" and buy at an open vendor. Ingredients of a sub-craft get Buy buttons too, unless buying the sub-craft ready-made is cheaper, in which case that line says so and buys the finished item instead.
 
-Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons read **Buy anyway**. If a price at Confirm would push the craft under your least profit, the message says so before you click. Nothing comes off the list unless you remove it.
+Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons are greyed (they still work; hover says why), as are buys the addon suggests waiting on. If a price at Confirm would push the craft under your least profit, or is more than 10% over what was expected, **Confirm** turns orange and its hover gives the numbers. Nothing comes off the list unless you remove it.
 
 ## Librams and Arcanums (1.31)
 
@@ -778,6 +778,7 @@ Beside the Shopping page is a **Price check** for things you buy for yourself, a
 - **Numbers by meaning:** profit green with +, loss red with -, chance from grey to green, today's price green over what you paid and red under.
 - **Shorter words:** headings are short (Buy, Sell, Each, Qty, Profit, Exp/day, Ret, Odds, /craft, /hour) and page notes are one line of figures; the explanations are in the tooltips.
 - **Scrolling** only redraws the rows: the lists are kept from the last full redraw, so the mouse wheel doesn't lag.
+- **Button hovers (1.34):** table buttons say what they'll do when you hover them: Buy and Confirm with the amounts, Search with the next part, Track, Remove, Add.
 - **Compact rows (1.32):** table rows are shorter, so more fit on a page. **Settings > Tables > Comfortable table rows** puts back the taller ones.
 - **Searches you can see (1.32):** a page that remembers its Find words shows them in the box when it opens, and an empty list says "Nothing matches ..." with **Clear search**.
 - **Tables fill the window (1.31):** a taller window shows more rows, including after it docks beside the auction house.

@@ -48,7 +48,7 @@ class Features(unittest.TestCase):
     def test_waits_to_buy_an_ingredient_when_it_is_dear_but_lets_you_buy_anyway(self):
         self.x("MarketTrader_Data.items[701][2], MarketTrader_Data.book[701] = 130, { 130, 900 }; NS.AddJob(700, 3)")
         buy = self.e("(function() for _, s in ipairs(NS.Steps('Bankalt')) do if s.kind == 'buy' and s.id == 701 then return s end end end)()")
-        self.assertEqual(buy.label, "Buy anyway"); self.assertIn("Wait: 30% over its usual", buy.why); self.assertIn("Wait to buy", buy.title)
+        self.assertEqual((buy.label, buy.wait), ("Buy", True)); self.assertIn("Wait: 30% over its usual", buy.why); self.assertIn("Wait to buy", buy.title)
         self.x("MarketTrader_Data.items[701][2], MarketTrader_Data.book[701] = 80, { 80, 900 }")
         buy = self.e("(function() for _, s in ipairs(NS.Steps('Bankalt')) do if s.kind == 'buy' and s.id == 701 then return s end end end)()")
         self.assertEqual(buy.label, "Buy"); self.assertIn("Buy now: 20% under", buy.why)

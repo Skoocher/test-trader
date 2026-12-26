@@ -553,6 +553,7 @@ local function pricePane(page, invest, host)
         local offer = ns.Offer()
         local mine = offer and offer.id == id
         q.buy:SetText(mine and offer.stage == "offer" and "Confirm" or "Buy")
+        q.buy.face:SetColorTexture(unpack(mine and offer.stage == "offer" and offer.warn and { .58, .32, .06, .95 } or { .24, .25, .27, .95 }))   -- 145
         q.buy:SetEnabled(id ~= nil and data and data.stack and not (mine and offer.stage == "buying") or false)
         q.check:SetEnabled(id ~= nil)
         if invest then for _, b in ipairs(q.dayB) do if q.days == b.days then b.face:SetColorTexture(ns.Face()) else b.face:SetColorTexture(.24, .25, .27, .95) end end end
@@ -1814,7 +1815,10 @@ local function build()
         end,
         buttons = {
             { "Check", function(x) return x.strat == "timed" or x.can end, function(x) ns.Intend(x.id, x.strat == "timed" and "timed" .. x.days or x.strat, x.sell, x.days); say(g)("Checking..."); ns.Check(x.id, x.limit, say(g)) end },
-            { function(x) local o = ns.Offer(); return o and o.id == x.id and o.stage == "offer" and "Confirm" or "Buy" end, function(x) return (x.strat == "timed" or x.can) and not x.vendorOnly end, function(x) ns.TradeBuy(x, say(g)) end },
+            { function(x) local o = ns.Offer(); return o and o.id == x.id and o.stage == "offer" and "Confirm" or "Buy" end, function(x) return (x.strat == "timed" or x.can) and not x.vendorOnly end, function(x) ns.TradeBuy(x, say(g)) end,
+              look = function(x) local o = ns.Offer(); return o and o.id == x.id and o.stage == "offer" and o.warn and "warn" or nil end,
+              tip = function(x) local o = ns.Offer(); if o and o.id == x.id and o.stage == "offer" then return "Confirm", { ("%d for %s, %s each. Click to buy."):format(o.n, ns.Money(o.total), ns.Money(o.total / o.n)), o.warn and "|cffffb060Dearer than expected.|r" or nil } end
+                  return "Buy", { "First click asks the auction house for the price; Confirm buys, never over the trade's limit." } end },
             { function(x) return num(C_Item.GetItemCount(x.id)) > 0 and "List" or ns.Pulling(x.id) > 0 and "Leave" or "Take out" end,
               function(x) return num(C_Item.GetItemCount(x.id)) > 0 or ns.InBank(x.id) > 0 end,
               function(x) if num(C_Item.GetItemCount(x.id)) > 0 then ns.TradeList(x, say(g)) else g.second({ row = x }) end end },
@@ -1932,8 +1936,14 @@ local function build()
         buttons = {
             { function(x) local _, k, n = ns.TurninSearchNext(x); return n and n > 1 and ("Search %d/%d"):format(k, n) or "Search" end,
               function(x) return ns.atAuctionHouse and ns.TurninSearchNext(x) ~= nil end,
-              function(x) local pt, _, k, n = ns.TurninSearch(x); if pt then said = ("Searching for %s (%d of %d still to buy) in the auction house window. Click again for the next part."):format(pt.name, k, n); ns.Refresh() end end },
-            { function(x) return ns.TurninTracked(x.name) and "Untrack" or "Track" end, nil, function(x) said = ns.TrackTurnin(x); ns.Refresh() end } } })
+              function(x) local pt, _, k, n = ns.TurninSearch(x); if pt then said = ("Searching for %s (%d of %d still to buy) in the auction house window. Click again for the next part."):format(pt.name, k, n); ns.Refresh() end end,
+              tip = function(x)
+                  local pt, k, n = ns.TurninSearchNext(x)
+                  if not pt then return end
+                  return "Search", { ("Next: %s (%d of %d), %d needed, %s."):format(pt.name, k, n, pt.need, pt.each > 0 and "about " .. ns.Money(pt.each) .. " each on the auction house" or "no price at the last update") }
+              end },
+            { function(x) return ns.TurninTracked(x.name) and "Untrack" or "Track" end, nil, function(x) said = ns.TrackTurnin(x); ns.Refresh() end,
+              tip = function(x) return ns.TurninTracked(x.name) and "Untrack" or "Track", { ns.TurninTracked(x.name) and "Stops keeping it at the top." or "Keeps it at the top of this list with what's still to buy and get." } end } } })
     m.useTable = function() return true end
     m.find = editBox(m, function() page, said = 1, nil; ns.Refresh() end)
     m.findLabel = text(m, "small"); m.findLabel:SetText("Recipe")
@@ -2054,7 +2064,8 @@ local function build()
             if x.rate then t[#t + 1] = ("About %d sell a day."):format(math.floor(x.rate + .5)) end
             return x.name, t
         end,
-        buttons = { { "Add", function(x) return x.state == "known" or x.state == "unread" end, function(x) add(x.id, m.amounts[x.id] or x.per or 1) end } } })
+        buttons = { { "Add", function(x) return x.state == "known" or x.state == "unread" end, function(x) add(x.id, m.amounts[x.id] or x.per or 1) end,
+            tip = function(x) return "Add", { ("Puts %d %s on My list for %s, with its ingredients to buy."):format(m.amounts[x.id] or x.per or 1, x.name, x.who or "whoever knows it") } end } } })
     m.hideLoss = tickBox(m, "Hide losses", function(v) ns.DB.ui.hideLoss = v; page = 1; ns.Refresh() end)
     -- 122: My list and Cooldowns as tables. My list keeps its groups (each character, then where each craft came from) as
     -- heading lines; the first button does the step (or folds a character), the second removes.
@@ -2072,10 +2083,36 @@ local function build()
                 local offer = x.step and x.step.kind == "buy" and ns.Offer()
                 return x.head and (ns.folded[x.head] and "Open" or "Fold") or x.step and (offer and offer.id == x.step.id and offer.stage == "offer" and "Confirm" or x.step.label) or "" end,
               function(x) return x.step ~= nil or x.head ~= nil end,
-              function(x) if x.head then ns.ToggleFold(x.head); ns.Refresh() elseif x.step then ns.DoStep(x.step, say(m)) end end },
+              function(x) if x.head then ns.ToggleFold(x.head); ns.Refresh() elseif x.step then ns.DoStep(x.step, say(m)) end end,
+              look = function(x)
+                  local o = x.step and ns.Offer()
+                  if o and o.id == x.step.id and o.stage == "offer" then return o.warn and "warn" or nil end
+                  return x.step and x.step.wait and "dim" or nil end,
+              tip = function(x)
+                  if x.head then return x.head, { ns.folded[x.head] and "Show this character's steps and crafts." or "Fold this character's steps and crafts away." } end
+                  local st = x.step
+                  if not st then return end
+                  local o = ns.Offer()
+                  if o and o.id == st.id and o.stage == "offer" then
+                      local t = { ("%d for %s, %s each. Click to buy."):format(o.n, ns.Money(o.total), ns.Money(o.total / o.n)) }
+                      if num(o.cost) > 0 and o.total > o.cost then t[#t + 1] = ("|cffffb060%s more than planned.|r"):format(ns.Money(o.total - o.cost)) end
+                      if o.note then t[#t + 1] = "|cffffb060" .. o.note .. "|r" end
+                      return "Confirm", t
+                  end
+                  local t = { st.why or "" }
+                  if st.warned then table.insert(t, 1, ("|cffffb060Not suggested: %s is below your thresholds (%s). Click to buy anyway.|r"):format(st.jobName or "this craft", st.warned))
+                  elseif st.wait then table.insert(t, 1, "|cffffb060Not suggested now: it's usually cheaper later. Click to buy anyway.|r") end
+                  if st.kind == "buy" then t[#t + 1] = "First click asks the auction house for the price; Confirm buys." end
+                  return st.title or st.label, t
+              end },
             { function(x) local r = asRow(x); return ((r.group and m.sure == r.groupKey) or (r.job and m.sure == r.job)) and "Sure?" or "Remove" end,
               function(x) return (x.job ~= nil and not x.job.sub) or x.kit ~= nil or x.group ~= nil end,
-              function(x) m.second(asRow(x)) end } } })
+              function(x) m.second(asRow(x)) end,
+              tip = function(x)
+                  if x.group then return "Remove", { ("Takes the %d %s from %s off the list, with the ingredient crafts made for them. Click twice."):format(#x.group, #x.group == 1 and "craft" or "crafts", x.from) } end
+                  if x.kit then return "Remove", { "Stops buying for this kit. What you already hold stays yours." } end
+                  return "Remove", { ("Takes %s off the list, with the ingredient crafts made for it. Click twice."):format(x.job and x.job.name or "this") }
+              end } } })
     m.tables.cools = ns.Table(m, {
         { "name", "Cooldown", wide = 120, keep = 99, get = function(x) return "|cffffd100" .. x.name .. "|r" end },
         { "who", "Who", wide = 64, keep = 8, get = function(x) return x.who end },
@@ -2086,7 +2123,8 @@ local function build()
         item = function(x) return x.product end,
         state = function(x) return x.ready <= ns.now() and "good" or nil end,
         tip = function(x) return x.name, { ns.WorthText(x) } end,
-        buttons = { { "Add", function(x) return x.ready <= ns.now() and x.who == ns.char and num(x.worth) > 0 and not x.salt end, function(x) said = ns.AddJob(x.product, x.per, "Cooldowns"); ns.Refresh() end } } })
+        buttons = { { "Add", function(x) return x.ready <= ns.now() and x.who == ns.char and num(x.worth) > 0 and not x.salt end, function(x) said = ns.AddJob(x.product, x.per, "Cooldowns"); ns.Refresh() end,
+            tip = function(x) return "Add", { ("Puts %s on My list, with its ingredients to buy."):format(x.name) } end } } })
     m.tables.camp = ns.Table(m, {
         { "item", "Item", wide = 110, keep = 99, get = function(x) return "|cffffd100" .. x.name .. "|r" end },
         { "kind", "What", wide = 64, keep = 5, get = function(x) return x.seed ~= nil and "Seeds" .. (x.have > 0 and " (" .. x.have .. ")" or "") or profession(x.prof) .. " " .. x.skill end },
