@@ -130,7 +130,7 @@ function ns.PostPrice(levels, rate, usual, cheapest)
     elseif skip > 0 then
         r.why = ("Skips %d cheaper %s, %s. This goes just below the next block at %s."):format(skip, skip == 1 and "unit" or "units",
             gone and "which should sell in " .. about(gone) or "too few to matter, though how fast they sell isn't known", ns.Money(base))
-    else r.why = ("Just below the cheapest, %s."):format(ns.Money(base)) end
+    else r.why = ("Goes just below the cheapest listing (theirs at %s)."):format(ns.Money(base)) end
     return r
 end
 
@@ -485,7 +485,7 @@ function ns.Reprice()
         note = ("The trade's price, %s, for %d hours. "):format(ns.Money(s.price), ns.LIST_HOURS[s.duration]) .. note
     end
     s.price = math.ceil(s.price / step()) * step()
-    s.plainPrice, s.plainDuration = s.price, s.duration
+    s.plainPrice, s.plainDuration, s.noteQty = s.price, s.duration, s.qty
     s.choices = ns.Choices(s)
     s.pick = "usual"
     s.fresh, s.wake = true, true

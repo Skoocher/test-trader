@@ -739,6 +739,17 @@ class Release129Sell(unittest.TestCase):
 
 
     # 128: quick amounts on the item you're on; 134: the game's own tooltip on item rows.
+    # 138: a button per listing length, the recommended one green; 139: after a change the note says what's set now.
+    def test_listing_length_buttons(self):
+        self.silk(); self.prepare(); self.x("V = MarketTraderFrame.Sell; NS.Refresh()")
+        rec = self.e("NS.sale.plainDuration")
+        self.assertTrue(self.e("V.detail.durs[1]:IsShown()"))
+        self.assertEqual(self.e("V.detail.durs[%d].face.color[2]" % rec), 0.42)                  # green
+        other = 3 if rec != 3 else 1
+        self.x("V.detail.durs[%d].scripts.OnClick()" % other); self.assertEqual(self.e("NS.sale.duration"), other)
+        self.assertIn("Now: ", self.e("PLAIN(V.detail.note.text)"))
+        self.assertIn("likely to sell", self.e("V.detail.durs[%d].tipLines[1]" % other))
+
     def test_quick_amounts_and_item_tooltip(self):
         self.silk(); self.prepare(); self.x("V = MarketTraderFrame.Sell; NS.Refresh()")
         self.assertIn("of 400 in bags", self.e("PLAIN(V.detail.values[4].text)"))
@@ -903,6 +914,19 @@ class Release131(unittest.TestCase):
         self.assertEqual(food, "Flank au Poivre")
 
     # 135: Librams and Arcanums, with each part's price or how to get it.
+    # 137: a remembered search shows in its box, and an empty result says so with Clear search.
+    def test_saved_search_shown(self):
+        self.x("NS.Open('main'); click('Professions'); P = MarketTraderFrame.Professions.P; P.F.find = 'green lens'; P.F.show = 'all'; NS.ForgetProfessionRows(); NS.Refresh()")
+        self.assertEqual(self.e("P.find.text"), "green lens")
+        self.assertIn('Nothing matches "green lens"', self.e("PLAIN(P.detail.said.text)")); self.assertTrue(self.e("P.detail.clear:IsShown()"))
+        self.x("click('Clear search')"); self.assertIsNone(self.e("P.F.find")); self.assertGreater(self.e("#NS.ProfessionRows(P.F)"), 0)
+
+    # 140: compact rows fit more; Comfortable goes back to the old size.
+    def test_compact_rows(self):
+        self.x("NS.OpenTab('Trades')"); a = self.e("MarketTraderFrame.Trades.table.n")
+        self.x("MarketTraderDB.ui.rowSize = 'comfortable'; NS.ApplyUI()"); b = self.e("MarketTraderFrame.Trades.table.n")
+        self.assertGreater(a, b)
+
     def test_turnins(self):
         self.x("MarketTrader_Data.items[14344] = { 'Large Brilliant Shard', 30000, 30000, 100, 100, 'Moving', 0, false, 28, 0, 100 }")
         rows = self.e("NS.TurninRows('rapidity')"); self.assertEqual(len(rows), 1)

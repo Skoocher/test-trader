@@ -339,7 +339,7 @@ class Addon(unittest.TestCase):
         for sold, qty, want in ((2400, 100, 1), (900, 100, 2), (200, 100, 3), (0, 100, 2)):
             self.lua.execute("MarketTrader_Data.items[14227][4] = %d" % sold); self.assertEqual(self.lua.eval("(NS.Period(NS.Item(14227), %d))" % qty), want)
         self.lua.execute("MarketTrader_Data.items[14227][4] = 200"); self.prepare()
-        self.assertIn("List 100 for 8 hours, deposit 40s: that many of yours would have sold within 8 hours 9 times in 10 when the price was like this. 300 more to list after that.", self.lua.eval("(NS.postStatus and NS.postStatus.text or '') .. ' | ' .. (NS.sale and NS.sale.note or '')"))
+        self.assertIn("List 100 for 8 hours, deposit 40c: that many of yours would have sold within 8 hours 9 times in 10 when the price was like this. 300 more to list after that.", self.lua.eval("(NS.postStatus and NS.postStatus.text or '') .. ' | ' .. (NS.sale and NS.sale.note or '')"))
         self.lua.execute("NS.Post(tostring(NS.sale.qty), '73s')"); self.assertEqual(self.posts(), ["14227x100@7300/2"])           # the batch table says 100 sell within 8 hours 9 times in 10
         # Without a batch table it's a rough guess from sales: a quarter of what sells in 2 hours, so 4 of 200 a day.
         self.lua.execute("MarketTrader_Data.lots = nil; POSTS = {}; fire('AUCTION_HOUSE_AUCTION_CREATED', 1); MarketTraderDB.owned = {}"); self.prepare(); self.assertIn("a rough guess from how many sell a day", self.lua.eval("(NS.postStatus and NS.postStatus.text or '') .. ' | ' .. (NS.sale and NS.sale.note or '')"))
@@ -489,7 +489,7 @@ class Addon(unittest.TestCase):
     def test_unanswered_live_check_does_not_get_stuck(self):
         self.silk(); self.lua.execute("NS.Prepare(NS.SellList()[1]); LATE[#LATE]()"); self.assertEqual(self.lua.eval("NS.sale.stage"), "checking")      # asked again once
         self.lua.execute("LATE[#LATE]()"); self.assertEqual(self.lua.eval("NS.sale.stage"), "ready"); self.assertIn("No live price: this is the last update's price.", self.lua.eval("(NS.postStatus and NS.postStatus.text or '') .. ' | ' .. (NS.sale and NS.sale.note or '')"))
-        self.prepare(); self.lua.execute("LATE[#LATE]()"); self.assertIn("Just below the cheapest, 73s.", self.lua.eval("(NS.postStatus and NS.postStatus.text or '') .. ' | ' .. (NS.sale and NS.sale.note or '')"))
+        self.prepare(); self.lua.execute("LATE[#LATE]()"); self.assertIn("Goes just below the cheapest listing (theirs at 73s).", self.lua.eval("(NS.postStatus and NS.postStatus.text or '') .. ' | ' .. (NS.sale and NS.sale.note or '')"))
         self.assertFalse(self.lua.eval("NS.SearchBusy()"))
 
     def test_bank_stock_is_mentioned_beside_bag_stock(self):
@@ -773,7 +773,7 @@ class Addon(unittest.TestCase):
             for _, n in ipairs({ 'Results', 'Export', 'Settings', 'Auctions', 'Trades', 'Sell' }) do click(n) end
             SlashCmdList.MARKETTRADER('sell'); NS.CloseSide(); fire('AUCTION_HOUSE_SHOW')
             V = MarketTraderFrame.Sell; local r = V.queue.rows[1]; r.scripts.OnMouseUp(r, 'LeftButton')
-            fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227); V.detail.edit.scripts.OnClick(); V.detail.dur.scripts.OnClick(); click('24 hours')
+            fire('COMMODITY_SEARCH_RESULTS_UPDATED', 14227); V.detail.edit.scripts.OnClick(); V.detail.durs[3].scripts.OnClick()
             NS.sale.armed = true; NS.Refresh(); V.post.scripts.OnClick()""")
         self.assertEqual(self.posts(), ["14227x100@7299/3"])
 

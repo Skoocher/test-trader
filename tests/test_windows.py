@@ -103,7 +103,7 @@ class Windows(unittest.TestCase):
 
     # Long lists scroll: the mouse wheel moves three rows, the bar follows, and the count says where you are.
     def test_lists_scroll(self):
-        self.lua.execute("NS.Open('main'); click('Stock'); P = MarketTraderFrame.Stock")
+        self.lua.execute("MarketTraderDB.ui.rowSize = 'comfortable'; NS.Open('main'); click('Stock'); P = MarketTraderFrame.Stock")
         self.assertTrue(self.ev("P.scroll:IsShown()")); self.assertIn("1 to", self.ev("PLAIN(P.pages.text)"))
         first = self.ev("P.table.rows[1].cells[1].text")
         self.lua.execute("P.scripts.OnMouseWheel(P, -1)"); self.assertEqual(self.ev("P.scroll:GetValue()"), 4); self.assertIn("4 to", self.ev("PLAIN(P.pages.text)"))

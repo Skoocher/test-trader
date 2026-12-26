@@ -166,6 +166,12 @@ local function editBox(parent, typed)
     b:SetScript("OnTextChanged", function(_, byHand) if byHand then typed(b:GetText() or "") end end)
     return b
 end
+-- 137: a search the page remembers is shown in its box (it used to stay applied with the box looking empty).
+local function showSaved(box, words)
+    words = words or ""
+    if box and not box:HasFocus() and (box:GetText() or "") ~= words then box:SetText(words) end
+end
+local function blank(words) return tostring(words or ""):gsub("^%s+", ""):gsub("%s+$", "") == "" end
 -- Gold, silver and copper boxes, each with its coin. SetText takes "1g 20s" or copper; GetText gives the amount back as
 -- text ("1g 20s", or "" when all three are empty), so it reads like a single box. Tab moves gold, silver, copper. Silver
 -- and copper above 99 carry over when you leave the box; pasting "1g 20s" into any box fills all three.
@@ -668,12 +674,13 @@ local CHECKS = {
     { "Put every table's columns and sorting back to normal", function(v) if v == nil then return false end; if v then ns.ResetColumns(); C_Timer.After(.1, function() ns.Refresh() end) end end },
     { "Show the sell-junk button at vendors", function(v) if v == nil then return ns.DB.ui.junk ~= false end; ns.DB.ui.junk = v end },
     { "I have an Arcane Salvager", "salvager" },
+    { "Comfortable table rows (taller, fewer to a page)", function(v) if v == nil then return ns.DB.ui.rowSize == "comfortable" end; ns.DB.ui.rowSize = v and "comfortable" or nil; ns.ApplyUI() end },
 }
 -- 117: Settings in boxed sections, each with a heading and what it's for. Items are named by their label above.
 local GENERAL = {
     { "Windows and look", "Size, opacity and where the windows sit.", { "Main window size", "Text size", "Background opacity", "Opacity when the mouse is away" },
         { "Lock the windows in place", "Snap to the screen edge and auction house", "Keep Market Trader behind game windows", "Hide the windows in combat", "Open the Mail panel with the mailbox", "Show the Market Trader icon", "Lock the icon in place" } },
-    { "Tables", "How every table looks.", { "Row stripes" }, { "Lines between table columns", "Put every table's columns and sorting back to normal" } },
+    { "Tables", "How every table looks.", { "Row stripes" }, { "Lines between table columns", "Comfortable table rows (taller, fewer to a page)", "Put every table's columns and sorting back to normal" } },
     { "Selling and suggestions", "What the Sell page and the suggestions include.", {},
         { "Open Market Trader on the Sell tab with the auction house", "Fit chances to the gold I'm carrying", "Only crafts my characters have the profession for", "Sell or craft: include recipes I can learn", "Show the sell-junk button at vendors" } },
     { "Sold alerts and messages", "How you hear about sales and scans.", {},
@@ -1370,6 +1377,7 @@ local function profPanel(parent, embedded)
     d.create = button(d, "Create", function() if P.sel then said = nil; ns.CraftNow(P.sel, tonumber(d.count:GetText() or "") or 1, function(m) said = m; ns.Refresh() end) end end)
     d.createAll = button(d, "Create all", function() if P.sel then local n = ns.CanMakeNow(P.sel); if n > 0 then ns.CraftNow(P.sel, n, function(m) said = m; ns.Refresh() end) end end end)
     d.said = text(d, "dim"); d.said:SetMaxLines(2)
+    d.clear = button(d, "Clear search", function() F.find, P.first = nil, 1; P.find:SetText(""); ns.ForgetProfessionRows(); ns.Refresh() end); d.clear:Hide()
     function P.layout(x0, y0, w, h, t)
         local x, y = x0, y0
         local heads = { { P.who, 120 }, { P.prof, 120 }, { P.show, 130 } }
@@ -1434,6 +1442,7 @@ local function profPanel(parent, embedded)
         d.count:ClearAllPoints(); d.count:SetPoint("BOTTOMRIGHT", -80 * t, by + 1); d.count:SetSize(40 * t, 20 * t)
         d.createAll:ClearAllPoints(); d.createAll:SetPoint("BOTTOMRIGHT", -124 * t, by); d.createAll:SetSize(math.min(100 * t, dw - 132 * t), 22 * t)
         local ky = embedded and by + 28 * t or by
+        d.clear:ClearAllPoints(); d.clear:SetPoint("BOTTOMLEFT", 8, by); d.clear:SetSize(96 * t, 22 * t)
         d.keepLabel:ClearAllPoints(); d.keepLabel:SetPoint("BOTTOMLEFT", 8, ky + 4 * t)
         d.keep:ClearAllPoints(); d.keep:SetPoint("BOTTOMLEFT", 8 + 84 * t, ky + 1); d.keep:SetSize(46 * t, 20 * t)
         d.track:ClearAllPoints(); d.track:SetPoint("BOTTOMLEFT", 8 + 136 * t, ky); d.track:SetSize(60 * t, 22 * t)
@@ -1464,7 +1473,16 @@ local function profPanel(parent, embedded)
         for _, f in ipairs({ d.icon, d.name, d.state, d.keepLabel, d.keep, d.track, d.create, d.count, d.createAll }) do f:SetShown(show) end
         for _, f in ipairs({ d.effect, d.regHead, d.money, d.deLine, d.learn }) do f:SetShown(show and lay[f] ~= false) end
         for _, f in ipairs(d.reg) do f:SetShown(show and lay[f] or false) end
-        if not x then for _, f in ipairs(d.reg) do f:SetText("") end; d.said:SetText(said or "No recipes for these choices."); return end
+        showSaved(P.find, F.find)
+        local searched = not blank(F.find)
+        d.clear:SetShown(not x and searched)
+        if not x then
+            for _, f in ipairs(d.reg) do f:SetText("") end
+            local where = #picked == 0 and "any profession" or table.concat(picked, ", ")
+            d.said:SetText(said or searched and ('Nothing matches "%s" in %s.'):format(F.find, where) or "No recipes for these choices.")
+            if searched then d.said:Show() end
+            return
+        end
         ns.ProfFill(x)
         d.icon:SetTexture(C_Item.GetItemIconByID and C_Item.GetItemIconByID(x.id) or (GetItemIcon and GetItemIcon(x.id)) or "Interface\\Icons\\INV_Misc_QuestionMark")
         d.name:SetText("|cff" .. nameColour(x.id) .. x.name .. "|r  |cffaaaaaa" .. profession(x.prof) .. " " .. x.skill .. "|r")
@@ -2631,6 +2649,17 @@ function sellPage()
     q.dur = button(q, "", function()
         ns.Menu(q.dur, { { "2 hours", 1 }, { "8 hours", 2 }, { "24 hours", 3 } }, ns.sale and ns.sale.duration, function(v) local s = ns.sale; if s and v then s.duration, s.fresh = v, true; if s.stage == "confirm" then s.stage = "ready" end end; ns.Refresh() end)
     end)
+    -- 138: one button per listing length: the recommended one green, ones advised against red. Your click is final.
+    q.durs = {}
+    for k = 1, 3 do
+        local b = button(q, ({ "2h", "8h", "24h" })[k], function()
+            local s = ns.sale
+            if s and (s.stage == "ready" or s.stage == "confirm") then s.duration, s.stage = k, "ready"; ns.Refresh() end
+        end)
+        b:SetScript("OnEnter", function() if b.tipLines then ns.ShowTip(b, "ANCHOR_TOP", b.tipTitle, b.tipLines) end end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        q.durs[k] = b
+    end
     q.choice = {}
     for i = 1, 4 do q.choice[i] = button(q, "", function() local c = ns.sale and ns.sale.choices and ns.sale.choices[i]; if c then ns.Choose(c.key) end end) end
     q.note = text(q, "dim"); q.note:SetMaxLines(3)
@@ -2746,7 +2775,9 @@ function layoutDetail(q, w, h, t, editing, choices)
         q.labels[i]:ClearAllPoints(); q.labels[i]:SetPoint("TOPLEFT", x, y - row * 20 * t - 3 * t); q.labels[i]:SetWidth(60 * t)
         q.values[i]:ClearAllPoints(); q.values[i]:SetPoint("TOPLEFT", x + 62 * t, y - row * 20 * t - 3 * t); q.values[i]:SetWidth(half - 66 * t)
     end
-    q.price:SetShown(editing); q.qty:SetShown(editing); q.dur:SetShown(editing)
+    q.price:SetShown(editing); q.qty:SetShown(editing); q.dur:Hide()
+    local dw = math.max(18 * t, math.min(40 * t, (half - 66 * t - 8) / 3))
+    for k, b in ipairs(q.durs) do b:ClearAllPoints(); b:SetPoint("TOPLEFT", 8 + 62 * t + (k - 1) * (dw + 4), y - 20 * t); b:SetSize(dw, 18 * t) end
     -- the quick amounts get a line of their own, under the summary
     local qb = 34 * t
     for k, b in ipairs({ q.batch, q.half, q.all }) do
@@ -2833,7 +2864,29 @@ function drawSell()
     local up = live and s.listed or row and row.listed or 0
     local qtext = ("|cffffffff%d|r of %d in bags%s"):format(qty, bags, num(up) > 0 and (" · %d listed"):format(up) or "")
     local vals = { price and price > 0 and ns.Money(price) or "–", ns.Money(dep), HOURS[dur] or "–", qtext, paid and ns.Money(math.floor(paid)) or "–", profit and ns.Signed(profit) or "–" }
-    for i = 1, 6 do q.values[i]:SetText(editing and (i == 1 or i == 3) and "" or vals[i]) end
+    for i = 1, 6 do q.values[i]:SetText((editing and i == 1 or live and i == 3) and "" or vals[i]) end
+    -- 138: what each listing length would do at this price and amount
+    local rec = live and s.plainDuration
+    if live and s.pick and s.choices then for _, c in ipairs(s.choices) do if c.key == s.pick then rec = c.duration end end end
+    local cutP = 1 - (MarketTrader_Data.cut or 5) / 100
+    for k, b in ipairs(q.durs) do
+        b:SetShown(live and true or false)
+        if live then
+            local hours = ns.LIST_HOURS[k]
+            local c = s.levels and ns.SellChance(id, price, qty, hours, s.levels)
+            local dk = num(C_AuctionHouse.CalculateCommodityDeposit(id, k, qty))
+            local expect = c and c * price * qty * cutP - (1 - c) * dk
+            local against = k ~= rec and c and (c < 1 / 3 or expect <= 0)
+            b.face:SetColorTexture(unpack(k == rec and { .16, .42, .24, .95 } or against and { .5, .15, .13, .95 } or { .24, .25, .27, .95 }))
+            b:SetText((k == dur and "|cffffffff" or "|cffb0b0b0") .. ({ "2h", "8h", "24h" })[k] .. "|r")
+            b.tipTitle = ("%d hours%s"):format(hours, k == rec and ": recommended" or against and ": advised against" or "")
+            b.tipLines = {
+                c and ("About %d%% likely to sell all %d in %d hours."):format(math.floor(c * 100 + .5), qty, hours) or "How fast it sells isn't known.",
+                ("Deposit %s, lost if they don't sell."):format(ns.Money(dk)),
+                expect and ("Expected: %s after the cut, allowing for the deposit at risk."):format(ns.Signed(math.floor(expect))) or nil,
+                k == dur and "|cffaaaaaaThis is the one set.|r" or "|cffaaaaaaClick to list for this long.|r" }
+        end
+    end
     if editing then q.values[4]:SetText(("of %d%s"):format(bags, num(up) > 0 and (" · %d up"):format(up) or "")) end
     q.dur:SetText(HOURS[dur] or "")
     for i, b in ipairs(q.choice) do
@@ -2848,7 +2901,13 @@ function drawSell()
     if pf and pf.covered and pf.covered > 0 then extra[#extra + 1] = ns.PaidText(pf) .. (" Break-even %s each."):format(ns.Money(ns.BreakEven(pf.each))) end
     if live and profit and profit < 0 then extra[#extra + 1] = ("|cffffb060Loses %s against what you paid.|r"):format(ns.Money(math.floor(-profit))) end
     if over then extra[#extra + 1] = "|cffffb060" .. over .. "|r" end
-    q.note:SetText((live and s.note or s and s.id == id and s.note or row and row.why or "") .. (#extra > 0 and "\n" .. table.concat(extra, "\n") or ""))
+    local first = live and s.note or s and s.id == id and s.note or row and row.why or ""
+    if live and (price ~= s.plainPrice or qty ~= (s.noteQty or s.qty) or dur ~= s.plainDuration) then       -- 139: changed since the advice: say what's set now
+        local c = s.levels and ns.SellChance(id, price, qty, ns.LIST_HOURS[dur], s.levels)
+        first = ("|cffffffffNow: %d at %s for %d hours, deposit %s%s.|r |cff999999Suggested: %d at %s for %d hours.|r"):format(qty, ns.Money(price), ns.LIST_HOURS[dur], ns.Money(dep),
+            c and (", about %d%% likely to sell in that time"):format(math.floor(c * 100 + .5)) or "", s.noteQty or s.qty, ns.Money(s.plainPrice or price), ns.LIST_HOURS[s.plainDuration or dur])
+    end
+    q.note:SetText(first .. (#extra > 0 and "\n" .. table.concat(extra, "\n") or ""))
     q.report:SetEnabled(id ~= nil)
     q.wantQuick = live and (s.have or 0) > 1
     q.note:SetMaxLines(5); q.note:SetHeight(0)
@@ -3227,6 +3286,8 @@ function ns.Refresh()
     elseif tab == "Recipes" then
         local p, RF = win.Recipes, ns.DB.ui.recipesPage or {}
         local list, w = keep("recipes", function() return ns.RecipeRows(RF) end)
+        showSaved(p.find, RF.find)
+        local miss = #list == 0 and not blank(RF.find) and ('Nothing matches "%s". Clear the Find box to see every recipe.'):format(RF.find)
         local off = span(p, #list, RECIPE_ROWS)
         p.char:SetText("For: " .. (RF.char or "Everyone"))
         p.prof:SetText(RF.prof and profession(RF.prof) or "Every profession")
@@ -3235,7 +3296,7 @@ function ns.Refresh()
         local now = 0; for _, x in ipairs(list) do if x.group == "now" then now = now + 1 end end
         local short = #list < 5 and ns.RecipeWhy(w, RF.prof)
         local whose = RF.char and RF.char .. " doesn't know" or "none of your characters knows"
-        p.note:SetText(said or not MarketTrader_Data.learnbook and "Run \"Update prices\" to load recipe sources." or #list == 0 and ("No recipe %s pays right now, or on enough days lately."):format(whose) .. (short and " " .. short or "")
+        p.note:SetText(said or miss or not MarketTrader_Data.learnbook and "Run \"Update prices\" to load recipe sources." or #list == 0 and ("No recipe %s pays right now, or on enough days lately."):format(whose) .. (short and " " .. short or "")
             or ("|cff8fd0ae%d worth making today|r, |cffffb060%d sometimes worth making|r, that %s. Hover for where it comes from."):format(now, #list - now, whose) .. (short and " |cffaaaaaa" .. short .. "|r" or ""))
         p.table.fill(list, off)
     elseif tab == "Trades" then if not ns.scrolling then pcall(ns.HoldSoon) end; drawTrades()

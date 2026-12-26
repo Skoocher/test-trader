@@ -121,8 +121,12 @@ function ns.Table(parent, cols, o)
 
     -- Places it all in the area; returns how many rows fit. Columns that don't fit are left out, lowest keep first.
     local BUTTON = o.button or BUTTON                                        -- some tables have narrower buttons, to fit three
+    -- 140: compact rows by default (a little taller where rows hold buttons or a box); Settings > Row height: Comfortable is the old 28.
+    local ROW, BH = ROW, 18
     function T.layout(x, y, w, h, t)
         T.t = t
+        ROW = ns.DB and ns.DB.ui and ns.DB.ui.rowSize == "comfortable" and 28 or (o.buttons or o.box) and 22 or 20
+        BH = ROW >= 28 and 18 or 16
         local high, side = ROW * t, (#(o.buttons or {}) * (BUTTON + 4) + (o.box and not boxCol and BOX + GAP or 0)) * t
         local room, shown, set = w - side, {}, widths(o.name)
         local function wide(k) return (set[cols[k].key] or cols[k].wide) * t end
@@ -173,7 +177,7 @@ function ns.Table(parent, cols, o)
             end
             local at = w
             for k = #r.buttons, 1, -1 do
-                local b = r.buttons[k]; b:ClearAllPoints(); b:SetSize(BUTTON * t, 18 * t); b:SetPoint("TOPRIGHT", at - w, -(ROW - 18) / 2 * t); at = at - (BUTTON + 4) * t
+                local b = r.buttons[k]; b:ClearAllPoints(); b:SetSize(BUTTON * t, BH * t); b:SetPoint("TOPRIGHT", at - w, -(ROW - BH) / 2 * t); at = at - (BUTTON + 4) * t
             end
             if r.box then
                 r.box:ClearAllPoints(); r.box:SetSize(BOX * t, 16 * t)

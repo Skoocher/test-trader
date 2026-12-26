@@ -59,7 +59,8 @@ function ns.ListPlan(id, price, have, cost)
         return nil, row and "Too few sell at this price to list any safely." or "Not enough is known about its sales to suggest a batch."
     end
     local qty = math.min(have, best.n)
-    local out = { qty = qty, duration = best.k, hours = HOURS[best.k], batch = best.n, deposit = best.dep * qty, each = best.dep, left = have - qty, rough = not row, front = front }
+    local ok, whole = pcall(C_AuctionHouse.CalculateCommodityDeposit, id, best.k, qty)                 -- 139: the game's own figure for the lot
+    local out = { qty = qty, duration = best.k, hours = HOURS[best.k], batch = best.n, deposit = ok and num(whole) > 0 and num(whole) or best.dep * qty, each = best.dep, left = have - qty, rough = not row, front = front }
     out.why = ("List %d for %d hours, deposit %s: %s."):format(qty, out.hours, ns.Money(out.deposit),
         front and best.n >= math.floor(slow / 24 * out.hours * .5) and ("you're the cheapest, so first in line: half of a slow day's %d sales in %d hours"):format(slow, out.hours) or row and ("that many of yours would have sold within %d hours %s when the price was like this"):format(out.hours, inTen())
         or "a rough guess from how many sell a day, so watch how it goes")
