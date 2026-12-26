@@ -738,6 +738,25 @@ class Release129Sell(unittest.TestCase):
         self.assertEqual(bad, [], "\n".join(map(str, bad[:5])))
 
 
+    # 148: the reason for the colour on its own line, and the facts at the foot.
+    def test_status_line_and_facts(self):
+        self.silk(); self.prepare(); self.x("V = MarketTraderFrame.Sell; NS.Refresh()")
+        self.assertTrue(self.e("V.detail.status:IsShown()")); self.assertIn("Post now:", self.e("PLAIN(V.detail.status.text)"))
+        self.assertIn("Usual 70s", self.e("PLAIN(V.detail.facts.text)")); self.assertIn("about", self.e("PLAIN(V.detail.facts.text)"))
+
+    # 147: instead of posting, it goes to a character or the bank: out of the queue, and a step for the next mailbox or bank.
+    def test_instead(self):
+        self.silk(); self.prepare(); self.x("V = MarketTraderFrame.Sell; NS.Refresh()")
+        self.assertIn("Instead: Keep", self.e("PLAIN(V.instead.text)"))
+        self.x("V.instead.scripts.OnClick(); click('My bank')")
+        self.assertEqual(self.e("NS.Instead(14227)"), "bank"); self.assertIsNone(self.e("NS.sale"))
+        r = next(r for r in self.e("NS.SellList()").values() if r.id == 14227); self.assertFalse(r.ticked); self.assertEqual(r.instead, "bank")
+        self.assertIn("Going to the bank", self.e("PLAIN(V.detail.status.text)")); self.assertIn("Instead: Bank", self.e("PLAIN(V.instead.text)"))
+        steps = [st for st in self.e("NS.Steps(NS.char)").values() if st.kind == "deposit"]; self.assertEqual(len(steps), 1); self.assertIn("Ironweb Spider Silk", steps[0].why)
+        self.x("MOVED = {}; C_Container.UseContainerItem = function(b, s) MOVED[#MOVED + 1] = s end; NS.atBank = true; NS.Deposit(NS.Steps(NS.char)[1].goods, function(m) LAST = m end)")
+        self.assertEqual(self.e("#MOVED"), 2); self.assertIn("Put in the bank", self.e("LAST"))
+        self.x("V.instead.scripts.OnClick(); click('Keep')"); self.assertIsNone(self.e("NS.Instead(14227)"))
+
     # 128: quick amounts on the item you're on; 134: the game's own tooltip on item rows.
     # 138: a button per listing length, the recommended one green; 139: after a change the note says what's set now.
     def test_listing_length_buttons(self):
@@ -840,6 +859,17 @@ class Release130(unittest.TestCase):
         self.x("NS.AddJob(700, 1)"); self.assertNotIn(701, [r.id for r in self.e("(NS.JunkList())").values()])                    # My list needs Herb
         self.x("MarketTraderDB.vendorKeep = { [705] = true }"); self.assertEqual(self.e("select(2, NS.JunkList())"), 0)
         self.x("MarketTraderDB.vendorKeep = {}; NS.SellJunk(function(m) LAST = m end)"); self.assertIn("705x3", list(self.e("SOLD").values())); self.assertIn("Sold", self.e("LAST"))
+
+    # 149: the junk check works things out once per look, however many kinds of item are in the bags; bursts redraw once.
+    def test_junk_check_is_light(self):
+        self.x("""C_Item.GetItemInfo = function(id) return NAME[id] or 'Junk', nil, 1, 1, 1, '', '', STACK, '', 0, 900 end
+            for i = 1, 30 do MarketTrader_Data.items[8000 + i] = { 'Thing' .. i, 500, 500, 10, 10, 'Moving', 0, false, 28, 0, 10 }; give(WHO, 0, 8000 + i, 2) end
+            MerchantFrame = CreateFrame('Frame', nil, UIParent)
+            CALLS = 0; local real = NS.AllStock; NS.AllStock = function(...) CALLS = CALLS + 1; return real(...) end""")
+        self.x("CALLS = 0; LIST = NS.JunkList()"); self.assertGreaterEqual(self.e("#LIST"), 8)    # a vendor pays more for all of them (as many as the bags hold)
+        self.assertLessEqual(self.e("CALLS"), 25)                                               # it was 152 for these 8
+        self.x("fire('MERCHANT_SHOW'); PENDING = {}; local after = C_Timer.After; C_Timer.After = function(_, f) PENDING[#PENDING + 1] = f end; for _ = 1, 10 do fire('MERCHANT_UPDATE'); fire('BAG_UPDATE_DELAYED') end; C_Timer.After = after")
+        self.assertEqual(self.e("#PENDING"), 1)                                                 # one redraw for the burst
 
     # 121: a bank alt: what to send, and what stays.
     def test_bank_alt(self):

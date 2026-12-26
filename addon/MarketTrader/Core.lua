@@ -578,7 +578,7 @@ function on.MAIL_SEND_SUCCESS() ns.MailSent(true) end
 function on.MAIL_FAILED() ns.MailSent(false) end
 function on.MAIL_CLOSED() ns.atMail = false; ns.Snapshot(); pcall(ns.CloseMail) end
 function on.MERCHANT_SHOW() ns.atMerchant = true; pcall(ns.ReadVendor); pcall(ns.ShowJunkButton); ns.Refresh() end
-function on.MERCHANT_UPDATE() if ns.atMerchant then pcall(ns.ReadVendor); pcall(ns.DrawJunk) end end
+function on.MERCHANT_UPDATE() if ns.atMerchant then pcall(ns.ReadVendor); ns.JunkSoon() end end
 function on.MERCHANT_CLOSED() ns.atMerchant = false; pcall(ns.HideJunkButton); ns.Snapshot() end
 function on.AUCTION_HOUSE_SHOW()
     ns.atAuctionHouse, ns.toldUndercut = true, false
@@ -630,7 +630,7 @@ function on.BAG_UPDATE_DELAYED()                         -- keep the Sell page i
     pcall(ns.DisenchantCheck)
     if ns.atBank then pcall(ns.ScanBank) end
     if ns.atAuctionHouse and ns.CheckSaleStillHere then pcall(ns.CheckSaleStillHere) end
-    if ns.atMerchant then pcall(ns.DrawJunk) end
+    if ns.atMerchant then ns.JunkSoon() end
     if ns.DrawProfPanel then pcall(ns.DrawProfPanel) end
     if ns.Watching() then ns.RefreshSoon() end
 end

@@ -200,6 +200,22 @@ function ns.SkipCount() local n = 0; for _ in pairs(ns.sessionSkip) do n = n + 1
 function ns.Unskip() ns.sessionSkip = {}; ns.PrepareNext() end
 
 -- Is it ticked to list now?
+-- 147. Where something goes instead of the auction house: a character's name, "bank", or nil to keep posting it. Remembered per item.
+function ns.Instead(id)
+    if type(ns.DB.instead) ~= "table" then ns.DB.instead = {} end
+    if id == nil then return ns.DB.instead end
+    return ns.DB.instead[id]
+end
+function ns.SetInstead(id, dest)
+    ns.Instead()[id] = dest
+    if ns.Changed then ns.Changed() end
+    local s = ns.sale
+    if dest and s and s.id == id and (s.stage == "ready" or s.stage == "confirm" or s.stage == "idle") then ns.sale = nil end
+    if dest == nil then return ("%s goes back in the posting queue."):format(ns.GoodName(id)) end
+    return ("%s will go to %s instead: %s."):format(ns.GoodName(id), dest == "bank" and "your bank" or dest,
+        dest == "bank" and "a Deposit step waits for your next bank visit" or "a Send step waits for your next mailbox")
+end
+
 function ns.InSellList(id) for _, r in ipairs(ns.SellList()) do if r.id == id and r.ticked then return true end end return false end
 
 -- Everything you could list, with the things to list now at the top. all: add goods held elsewhere (see AwayList).
@@ -249,7 +265,9 @@ function ns.SellList(all)
         end
         r.skipped = ns.sessionSkip[id] and true or nil
         if r.state == NOW and not bank and ns.CraftInstead then local ok, c = pcall(ns.CraftInstead, id, qty); r.craft = ok and c or nil end
-        r.ticked = r.state == NOW and not r.skipped and r.qty > 0 or nil
+        local dest = not bank and ns.Instead(id)                                -- 147: set to go to a character or the bank instead
+        if dest then r.instead = dest; r.why = ("Set to go to %s: change it in Instead. "):format(dest == "bank" and "your bank" or dest) .. (r.why or "") end
+        r.ticked = r.state == NOW and not r.skipped and not dest and r.qty > 0 or nil
         out[#out + 1] = r
     end
     for id, p in pairs(ns.pendingPost) do                                         -- just listed: the bags may not have caught up yet

@@ -328,6 +328,23 @@ function ns.Steps(who)
             end
         end
     end
+    if who == me() and ns.Instead then                                              -- 147: chosen on the Sell page instead of posting
+        local banked, bagged = {}, {}
+        for bag = 0, 4 do
+            for slot = 1, num(C_Container.GetContainerNumSlots(bag)) do
+                local c = C_Container.GetContainerItemInfo(bag, slot)
+                if c and c.itemID and not c.isBound then bagged[c.itemID] = (bagged[c.itemID] or 0) + math.max(1, num(c.stackCount)) end
+            end
+        end
+        for id, dest in pairs(ns.Instead()) do
+            local n = bagged[id] or 0
+            if n > 0 then
+                if dest == "bank" then banked[#banked + 1] = { id, n }
+                elseif dest ~= who and everyone[dest] then post[dest] = post[dest] or {}; table.insert(post[dest], { id, n }) end
+            end
+        end
+        if #banked > 0 then table.sort(banked, function(a, b) return a[1] < b[1] end); out[#out + 1] = { kind = "deposit", place = "bank", goods = banked, label = "Deposit", title = "Put in the bank", why = words(banked) } end
+    end
     for c, goods in pairs(post) do out[#out + 1] = { kind = "send", place = "mail", to = c, goods = goods, label = "Send", title = "Send to " .. c, why = words(goods) } end
     if who == me() then
         -- Buying: whatever is missing once everybody's goods, letters and the things you are still making are counted.
@@ -688,6 +705,39 @@ craft = function(s, say)
     say(("Crafting %d %s. Stay still until it finishes."):format(s.n * s.job.per, s.job.name))
 end
 
+-- 147. Moves these from the bags into the bank, one stack at a time. Only from your click, with the bank open.
+local depositing
+function ns.Deposit(goods, say)
+    say = say or ns.Say
+    if not ns.atBank then return say("Open your bank first.") end
+    if depositing then return end
+    local want, slots = {}, {}
+    for _, g in ipairs(goods) do want[g[1]] = true end
+    for bag = 0, 4 do
+        for slot = 1, num(C_Container.GetContainerNumSlots(bag)) do
+            local c = C_Container.GetContainerItemInfo(bag, slot)
+            if c and want[c.itemID] and not c.isLocked then slots[#slots + 1] = { bag, slot, c.itemID, math.max(1, num(c.stackCount)) } end
+        end
+    end
+    if #slots == 0 then return say("Nothing to put in the bank.") end
+    depositing = true
+    local k, moved = 0, {}
+    local function step()
+        k = k + 1
+        if not ns.atBank or k > #slots then
+            depositing = nil
+            pcall(ns.Hold); ns.Refresh()
+            local t = {}; for id, n in pairs(moved) do t[#t + 1] = n .. " " .. ns.GoodName(id) end; table.sort(t)
+            return say(#t > 0 and "Put in the bank: " .. table.concat(t, ", ") .. "." or "Nothing was moved.")
+        end
+        local x = slots[k]
+        C_Container.UseContainerItem(x[1], x[2])
+        moved[x[3]] = (moved[x[3]] or 0) + x[4]
+        C_Timer.After(.15, step)
+    end
+    step()
+end
+
 function ns.DoStep(s, say)
     if s.who ~= me() then return end
     if s.kind == "fetch" then
@@ -699,6 +749,7 @@ function ns.DoStep(s, say)
     elseif s.kind == "vendor" then return vendor(s, say)
     elseif s.kind == "collect" then return collect(s, say)
     elseif s.kind == "send" then return send(s, say)
+    elseif s.kind == "deposit" then return ns.Deposit(s.goods, say)
     elseif s.kind == "craft" then return craft(s, say)
     elseif s.kind == "cooldown" then return say(ns.AddJob(s.id, s.n, "Cooldowns"))
     elseif s.kind == "handin" then return say(("Talk to Bloodmage %s at the north entrance of the Blasted Lands and hand in the parts. You get %s."):format(s.giver, s.buff))

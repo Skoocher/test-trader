@@ -2603,7 +2603,7 @@ local function queueRows()
     local out, seen = {}, {}
     for _, r in ipairs(ns.SellList()) do
         if not r.who and not r.bank and ns.SellFilter(r) then
-            r.dot = r.skipped and "skip" or r.ticked and "ready" or SP.posted[r.id] and "done" or "no"
+            r.dot = (r.skipped or r.instead) and "skip" or r.ticked and "ready" or SP.posted[r.id] and "done" or "no"
             out[#out + 1] = r; seen[r.id] = true
         end
     end
@@ -2656,7 +2656,7 @@ function sellPage()
         { "bags", "Bags", wide = 40, keep = 7, right = true, val = function(x) return x.have end, get = function(x) return tostring(x.have or 0) end },
         { "qty", "Post", wide = 38, keep = 8.5, right = true, val = function(x) return x.qty end, get = function(x) return x.qty > 0 and "|cffffffff" .. x.qty .. "|r" or "|cff555555–|r" end },
         { "listed", "Listed", wide = 42, keep = 5, right = true, val = function(x) return x.listed or 0 end, get = function(x) return num(x.listed) > 0 and tostring(x.listed) or "|cff555555–|r" end },
-        { "price", "Your price", wide = 64, keep = 9, right = true, val = function(x) return x.price end, get = function(x) return x.price > 0 and ns.Money(x.price) or "–" end },
+        { "price", "Your price", wide = 64, keep = 9, right = true, val = function(x) return x.price end, get = function(x) if x.instead then return ("|cffffd100→ %s|r"):format(x.instead == "bank" and "Bank" or x.instead) end; return x.price > 0 and ns.Money(x.price) or "–" end },
     }, { name = "sellqueue",
         selected = function(x) return SP.sel == x.id end,
         state = function(x) return x.dot == "ready" and "good" or x.dot == "no" and "bad" or nil end,
@@ -2703,6 +2703,18 @@ function sellPage()
     q.choice = {}
     for i = 1, 4 do q.choice[i] = button(q, "", function() local c = ns.sale and ns.sale.choices and ns.sale.choices[i]; if c then ns.Choose(c.key) end end) end
     q.note = text(q, "dim"); q.note:SetMaxLines(3)
+    -- 148: why the row is coloured, on a line of its own, and the facts behind it at the foot; hover either for all of it
+    q.status = text(q, "small"); q.status:SetWordWrap(true); q.status:SetMaxLines(2)
+    q.facts = text(q, "dim"); q.facts:SetWordWrap(true); q.facts:SetMaxLines(3)
+    local function hit(over, get)
+        local f = CreateFrame("Frame", nil, q); f:EnableMouse(true); f:SetAllPoints(over)
+        f:SetScript("OnEnter", function() local title, lines = get(); if title then ns.ShowTip(f, "ANCHOR_TOP", title, lines) end end)
+        f:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        return f
+    end
+    q.statusHit = hit(q.status, function() return q.statusTitle, q.statusLines end)
+    q.noteHit = hit(q.note, function() return q.noteFull and "Advice", q.noteFull and { q.noteFull } end)
+    q.factsHit = hit(q.facts, function() return q.factLines and "Facts", q.factLines end)
     q.craft = button(q, "Craft instead", function() ns.CraftInsteadSale() end)
     q.report = button(q, "Report", function() local id = SP.sel or (ns.sale and ns.sale.id); if id then ns.ShowReport(id) end end)
     q.head1, q.head2 = text(q, "small"), text(q, "small"); q.head1:SetText("|cffd8c98aUnit price|r"); q.head2:SetText("|cffd8c98aQuantity|r"); q.head2:SetJustifyH("RIGHT")
@@ -2735,6 +2747,19 @@ function sellPage()
     p.progress = text(p, "small"); p.progress:SetJustifyH("CENTER")
     p.status = text(p, "small"); p.status:SetWordWrap(false)
     p.skip = button(p, "Skip", function() if ns.sale and ns.sale.id then ns.SkipSale() elseif SP.sel then ns.SetSkip(SP.sel, true) end; ns.Refresh() end)
+    -- 147: instead of posting, send it to one of your characters or put it in the bank
+    p.instead = button(p, "Instead: Keep", function()
+        local id = ns.sale and ns.sale.id or SP.sel
+        if not id then said = "Click an item first."; return ns.Refresh() end
+        local options, names = { { "Keep: post it", false } }, {}
+        local alt = ns.BankAlt and ns.BankAlt()
+        for who in pairs(ns.DB.hold or {}) do if who ~= "Shared bank" and who ~= ns.char then names[#names + 1] = who end end
+        for who in pairs(ns.DB.prof or {}) do local seen = who == ns.char; for _, n in ipairs(names) do if n == who then seen = true end end; if not seen then names[#names + 1] = who end end
+        table.sort(names, function(a, b) if (a == alt) ~= (b == alt) then return a == alt end return a < b end)
+        for _, who in ipairs(names) do options[#options + 1] = { (who == alt and "Mail to %s (bank alt)" or "Mail to %s"):format(who), who } end
+        options[#options + 1] = { "My bank", "bank" }
+        ns.Menu(p.instead, options, ns.Instead(id) or false, function(v) said = ns.SetInstead(id, v or nil); ns.Refresh() end)
+    end)
     p.post = button(p, "Post", function()                                       -- one click, one auction
         local s = ns.sale
         local function go(x)
@@ -2771,8 +2796,9 @@ function fitSell(p, w, h, t)
     -- bottom: progress bar, then Skip and Post
     local foot = 64 * t
     local yb = h - 22 - 30 * t
-    p.skip:ClearAllPoints(); p.skip:SetPoint("TOPLEFT", 12, -yb); p.skip:SetSize((w - 28) * .38, 30 * t)
-    p.post:ClearAllPoints(); p.post:SetPoint("TOPRIGHT", -12, -yb); p.post:SetSize((w - 28) * .6, 30 * t)
+    p.skip:ClearAllPoints(); p.skip:SetPoint("TOPLEFT", 12, -yb); p.skip:SetSize((w - 32) * .2, 30 * t)
+    p.instead:ClearAllPoints(); p.instead:SetPoint("TOPLEFT", 16 + (w - 32) * .2, -yb); p.instead:SetSize((w - 32) * .22, 30 * t)
+    p.post:ClearAllPoints(); p.post:SetPoint("TOPRIGHT", -12, -yb); p.post:SetSize((w - 32) * .58, 30 * t)
     local yp = yb - 22 * t
     p.bar:ClearAllPoints(); p.bar:SetPoint("TOPLEFT", 12, -yp); p.bar:SetSize(w - 24, 18 * t)
     p.barFill:ClearAllPoints(); p.barFill:SetPoint("TOPLEFT", 12, -yp); p.barFill:SetHeight(18 * t)
@@ -2808,6 +2834,9 @@ function layoutDetail(q, w, h, t, editing, choices)
     q.report:ClearAllPoints(); q.report:SetPoint("TOPRIGHT", -64 * t, y); q.report:SetSize(54 * t, 18 * t)
     q.name:SetPoint("TOPRIGHT", -124 * t, y)
     y = y - 22 * t
+    local sh = q.status:IsShown() and math.min(26 * t, math.max(13 * t, (q.status:GetStringHeight() or 12) + 2)) or 0
+    q.status:ClearAllPoints(); q.status:SetPoint("TOPLEFT", 8, y); q.status:SetWidth(w - 16); q.status:SetHeight(math.max(1, sh))
+    y = y - sh - (sh > 0 and 4 * t or 0)
     local half = (w - 16) / 2
     for i = 1, 6 do
         local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
@@ -2823,7 +2852,7 @@ function layoutDetail(q, w, h, t, editing, choices)
     for k, b in ipairs({ q.batch, q.half, q.all }) do
         b:ClearAllPoints(); b:SetPoint("TOPLEFT", 8 + half + 62 * t + (k - 1) * (qb + 4) + (k > 1 and 12 * t or 0), y - 60 * t); b:SetSize(k == 1 and qb + 12 * t or qb, 18 * t)
     end
-    q.quickRoom = half - 62 * t >= qb * 3 + 24 * t
+    q.quickRoom = half - 62 * t >= qb * 3 + 24 * t and h + y - 82 * t >= 0
     if editing then q.values[4]:ClearAllPoints(); q.values[4]:SetPoint("TOPLEFT", 8 + half + 106 * t, y - 23 * t); q.values[4]:SetWidth(math.max(20, half - 110 * t)) end
     q.values[4]:SetWordWrap(false)
     if editing then
@@ -2850,6 +2879,14 @@ function layoutDetail(q, w, h, t, editing, choices)
     local used = math.max(noteH, craftOn and 22 * t or 0)
     y, left = y - used, left - used
     local rh = 18 * t
+    local fh = 0
+    if q.facts:GetText() and q.facts:GetText() ~= "" then
+        q.facts:SetWidth(w - 20); fh = math.min(38 * t, (q.facts:GetStringHeight() or 12) + 2)
+        if left - fh - 19 * t - 16 * t - 3 < 2 * rh then fh = 0 end                 -- the price levels come first
+    end
+    q.facts:SetShown(fh > 0)
+    q.facts:ClearAllPoints(); q.facts:SetPoint("BOTTOMLEFT", 10, 4 + 16 * t); q.facts:SetWidth(w - 20); q.facts:SetHeight(math.max(1, fh))
+    left = left - (fh > 0 and fh + 2 * t or 0)
     local rows = math.floor((left - 19 * t - 16 * t - 3) / rh)                     -- the heading, the vendor line at the foot
     if rows < 2 then rows = 0 end
     for _, f in ipairs({ q.head1, q.head2, q.line, q.floor }) do f:SetShown(rows > 0) end
@@ -2947,7 +2984,46 @@ function drawSell()
         first = ("|cffffffffNow: %d at %s for %d hours, deposit %s%s.|r |cff999999Suggested: %d at %s for %d hours.|r"):format(qty, ns.Money(price), ns.LIST_HOURS[dur], ns.Money(dep),
             c and (", about %d%% likely to sell in that time"):format(math.floor(c * 100 + .5)) or "", s.noteQty or s.qty, ns.Money(s.plainPrice or price), ns.LIST_HOURS[s.plainDuration or dur])
     end
-    q.note:SetText(first .. (#extra > 0 and "\n" .. table.concat(extra, "\n") or ""))
+    -- 148: the reason for the colour has its own line, so when nothing is being posted the note keeps only the extras
+    local r0 = row or {}
+    local word, tone
+    if r0.instead then word, tone = "Going to " .. (r0.instead == "bank" and "the bank" or r0.instead), "aaaaaa"
+    elseif r0.skipped then word, tone = "Skipped this visit", "aaaaaa"
+    elseif r0.dot == "done" or r0.posted then word, tone = "Posted", "8fd0ae"
+    elseif r0.dot == "ready" then word, tone = "Post now", "8fd0ae"
+    elseif row then word, tone = ({ [2] = "In the bank", [3] = "Wait", [4] = "Hold", [5] = "Already listed", [6] = "Vendor it", [7] = "Held elsewhere" })[r0.state] or "Not posting", "ff7060" end
+    local reason = (r0.why or ""):gsub("^Set to go to [^:]*: change it in Instead%. ", "")
+    q.status:SetShown(word ~= nil)
+    q.status:SetText(word and ("|cff%s%s:|r |cffdddddd%s|r"):format(tone, word, reason) or "")
+    q.statusTitle, q.statusLines = word, word and { reason } or nil
+    local facts = {}
+    local d = id and ns.Item(id)
+    if d then
+        local p1 = {}
+        if num(d.usual) > 0 then p1[#p1 + 1] = "Usual " .. ns.Money(d.usual) end
+        if num(d.min) > 0 then p1[#p1 + 1] = "cheapest now " .. ns.Money(d.min) end
+        if d.trend and math.abs(d.trend) >= 5 then p1[#p1 + 1] = ("%s %d%% over 3 days"):format(d.trend < 0 and "down" or "up", math.floor(math.abs(d.trend) + .5)) end
+        if d.rate and d.rate > 0 then p1[#p1 + 1] = ("about %d sold a day"):format(math.floor(d.rate + .5)) end
+        if #p1 > 0 then facts[#facts + 1] = table.concat(p1, " · ") end
+    end
+    if id then
+        local p2 = {}
+        if inv and ns.HeldText then p2[#p2 + 1] = ns.HeldText(inv):gsub("^%s+", "") elseif paid then p2[#p2 + 1] = ("Paid %s each"):format(ns.Money(math.floor(paid))) end
+        local vend = ns.VendorPays and ns.VendorPays(id) or 0
+        if vend > 0 then p2[#p2 + 1] = "vendor pays " .. ns.Money(vend) end
+        local de = ns.DEValue and ns.DEValue(id, false)
+        if de and de > 0 then p2[#p2 + 1] = ("disenchants for %s (%s with a Salvager)"):format(ns.Money(math.floor(de)), ns.Money(math.floor(ns.DEValue(id, true) or de))) end
+        if #p2 > 0 then facts[#facts + 1] = table.concat(p2, " · ") end
+        local others = {}
+        for _, h in ipairs(ns.Holders and ns.Holders(id, true) or {}) do if h[1] ~= ns.char then others[#others + 1] = h[1] .. " " .. h[2] end end
+        if #others > 0 or num(up) > 0 then
+            facts[#facts + 1] = (#others > 0 and "Also held: " .. table.concat(others, ", ", 1, math.min(4, #others)) or "") .. (num(up) > 0 and ((#others > 0 and " · " or "") .. ("%d listed now"):format(up)) or "")
+        end
+    end
+    q.facts:SetText(table.concat(facts, "\n")); q.factLines = #facts > 0 and facts or nil
+    if not live and word and first == (row and row.why or "") then first = "" end
+    local text_ = first .. (#extra > 0 and (first ~= "" and "\n" or "") .. table.concat(extra, "\n") or "")
+    q.note:SetText(text_); q.noteFull = text_ ~= "" and text_ or nil
     q.report:SetEnabled(id ~= nil)
     q.wantQuick = live and (s.have or 0) > 1
     q.note:SetMaxLines(5); q.note:SetHeight(0)
@@ -2990,6 +3066,9 @@ function drawSell()
     p.post:SetText(s and s.stage == "confirm" and "Confirm" or s and s.stage == "posting" and "Posting..." or s and s.stage == "checking" and "Checking..." or "Post")
     p.post:SetEnabled((live and s.armed) or (not live and ready > 0 and ns.atAuctionHouse and not (s and (s.stage == "checking" or s.stage == "posting"))) or false)
     p.skip:SetEnabled((s and s.id and s.stage ~= "posting") or SP.sel ~= nil)
+    local dest = id and ns.Instead(id)
+    p.instead:SetText(dest and ("Instead: |cffffd100%s|r"):format(dest == "bank" and "Bank" or dest) or "Instead: Keep")
+    p.instead:SetEnabled(id ~= nil)
     p.scanB:SetEnabled(ns.atAuctionHouse and true or false); p.stopB:SetEnabled(busy > 0)
 end
 function ns.ShowSale() if win and win.Sell and win.Sell:IsShown() then drawSell() end end

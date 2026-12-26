@@ -9,6 +9,18 @@ local QUEST, KEY, MISC = 12, 13, 15
 
 local function keepSet() if type(ns.DB.vendorKeep) ~= "table" then ns.DB.vendorKeep = {} end return ns.DB.vendorKeep end
 
+-- 149: the junk check used to rebuild your investments and the Sell queue for every item in your bags, on every bag
+-- change at a vendor. Now they are worked out once per look (shared, as the main window does), and the cheap tests
+-- come first.
+local function scoped(fn)
+    if ns.memo then return fn() end
+    ns.memo = {}
+    local r = { pcall(fn) }
+    ns.memo = nil
+    if not r[1] then error(r[2], 0) end
+    return unpack(r, 2)
+end
+
 -- Why this goes to a vendor, or nil to keep it.
 local function junkWhy(id, count, bound)
     local name, _, quality, _, _, _, _, _, _, _, price, class, sub = C_Item.GetItemInfo(id)
@@ -17,17 +29,19 @@ local function junkWhy(id, count, bound)
     class, sub = num(class), num(sub)
     if class == QUEST or class == KEY then return nil end
     if class == MISC and sub == 2 or tostring(name or ""):find("Carrier") then return nil end
+    local each = num(quality) ~= 0 and ns.PriceOf(id) or 0
+    local cut = 1 - (MarketTrader_Data.cut or 5) / 100
+    if num(quality) ~= 0 and each > 0 and price < each * cut - ns.DepositEach(id, 2) then return nil end     -- worth more at auction: no need to look further
     if ns.InvestIndex and ns.InvestIndex()[id] then return nil end
     if ns.BankAltAdvice then local a, why = ns.BankAltAdvice(id, count); if a == "keep" and why == "My list or a kit needs it." then return nil end end
     if num(quality) == 0 then return "grey" end
-    local each = ns.PriceOf(id)
     if each <= 0 then return bound and "bound, no auction price" or "no auction price" end
-    local cut = 1 - (MarketTrader_Data.cut or 5) / 100
-    if price >= each * cut - ns.DepositEach(id, 2) then return "a vendor pays more" end
+    return "a vendor pays more"
 end
 
 -- { { id, name, count, each, why, keep } } for this character's bags, and the total the ticked ones bring.
-function ns.JunkList()
+local junkMade
+local function junkList()
     local seen, out, total, keep = {}, {}, 0, keepSet()
     for bag = 0, 4 do
         for slot = 1, num(C_Container.GetContainerNumSlots(bag)) do
@@ -49,6 +63,21 @@ function ns.JunkList()
     for _, r in ipairs(out) do if not r.keep then total = total + r.each * r.count end end
     table.sort(out, function(a, b) if a.each * a.count ~= b.each * b.count then return a.each * a.count > b.each * b.count end return a.id < b.id end)
     return out, total
+end
+function ns.JunkList()
+    if ns.memo and ns.memo.junk then return unpack(ns.memo.junk) end
+    return scoped(function()
+        local out, total = junkList()
+        ns.memo.junk = { out, total }
+        return out, total
+    end)
+end
+-- One redraw for a burst of bag changes (a sale changes the bags and the vendor's buyback list; selling junk does it per stack).
+local junkSoon
+function ns.JunkSoon()
+    if junkSoon or not ns.atMerchant then return end
+    junkSoon = true
+    C_Timer.After(.5, function() junkSoon = nil; if ns.atMerchant then pcall(ns.DrawJunk) end end)
 end
 
 -- Sells the ticked ones, one stack at a time so the vendor keeps up. Only from your click.
@@ -88,6 +117,7 @@ end
 -- The button on the vendor's window, and the list with ticks.
 local btn, more, panel
 local function tip(owner)
+    return scoped(function()
     local list, total = ns.JunkList()
     local lines = {}
     for i, r in ipairs(list) do
@@ -97,6 +127,7 @@ local function tip(owner)
     if #list == 0 then lines[1] = "Nothing here is junk." end
     lines[#lines + 1] = "|cffaaaaaaThe arrow beside the button opens the list, to keep anything.|r"
     ns.ShowTip(owner, "ANCHOR_TOP", ("Sell to vendor: %s"):format(ns.Money(total)), lines)
+    end)
 end
 local function drawPanel()
     if not panel or not panel:IsShown() then return end
@@ -118,14 +149,14 @@ local function drawPanel()
     for i = #list + 1, #panel.rows do panel.rows[i].label:Hide() end
     panel:SetHeight(16 + math.max(1, math.min(20, #list)) * 20)
 end
-function ns.DrawJunk()
-    if not btn then return end
+function ns.DrawJunk() return scoped(function()
+    if not btn or not btn:IsShown() or (MerchantFrame and MerchantFrame.IsShown and not MerchantFrame:IsShown()) then return end
     local list, total = ns.JunkList()
     local n = 0; for _, r in ipairs(list) do if not r.keep then n = n + 1 end end
     btn:SetText(n > 0 and ("Sell %d to vendor · %s"):format(n, ns.Money(total)) or "No junk to sell")
     btn:SetEnabled(n > 0)
     drawPanel()
-end
+end) end
 function ns.ShowJunkButton()
     if ns.DB.ui.junk == false then return end
     local host = MerchantFrame
