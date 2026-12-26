@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.35.0.
+For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.36.0.
 
 You get two things:
 
@@ -782,6 +782,7 @@ Beside the Shopping page is a **Price check** for things you buy for yourself, a
 - **Numbers by meaning:** profit green with +, loss red with -, chance from grey to green, today's price green over what you paid and red under.
 - **Shorter words:** headings are short (Buy, Sell, Each, Qty, Profit, Exp/day, Ret, Odds, /craft, /hour) and page notes are one line of figures; the explanations are in the tooltips.
 - **Scrolling** only redraws the rows: the lists are kept from the last full redraw, so the mouse wheel doesn't lag.
+- **Tooltips beside the window (1.36):** Market Trader's tooltips open just outside its window (right, or left when there's no room or the auction house is there), level with what you're hovering, so they never cover its menus. **Settings > Tooltips and hover > Tooltips open** offers beside the cursor or a fixed spot (**Move tooltip** to place it), and **Only show Market Trader tooltips while Alt is held**. An open dropdown menu always sits above any tooltip.
 - **Button hovers (1.34):** table buttons say what they'll do when you hover them: Buy and Confirm with the amounts, Search with the next part, Track, Remove, Add.
 - **Compact rows (1.32):** table rows are shorter, so more fit on a page. **Settings > Tables > Comfortable table rows** puts back the taller ones.
 - **Searches you can see (1.32):** a page that remembers its Find words shows them in the box when it opens, and an empty list says "Nothing matches ..." with **Clear search**.

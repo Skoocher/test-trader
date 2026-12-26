@@ -26,9 +26,38 @@ ns.TIP_SHORT = 3
 local hover
 -- 134: with an item, the game's own tooltip for it comes first, and the addon's lines go underneath. Holding Ctrl over
 -- something crafted shows the recipe (pattern, formula) that teaches it instead.
+-- 150. Where our tooltips go: beside the Market Trader window (the default, so they never cover its menus), beside the
+-- cursor, or a fixed spot you place. With "Only while Alt is held" nothing shows until Alt is down.
+local function topOf(f)
+    local top = f
+    while top and top.GetParent and top:GetParent() and top:GetParent() ~= UIParent do top = top:GetParent() end
+    return top or f
+end
+local function overlaps(a, l, r)
+    return a and a.IsShown and a:IsShown() and a.GetLeft and a:GetLeft() and l < (a:GetRight() or 0) and r > a:GetLeft()
+end
+local function place(owner)
+    local where = ns.DB.ui.tipAt or "window"
+    if where == "cursor" then return end
+    GameTooltip:ClearAllPoints()
+    if where == "fixed" and type(ns.DB.ui.tipXY) == "table" then
+        GameTooltip:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", ns.DB.ui.tipXY[1], ns.DB.ui.tipXY[2]); return
+    end
+    local win = topOf(owner)
+    local tw, sw = GameTooltip:GetWidth() or 300, UIParent:GetWidth() or 1920
+    local wl, wr = win:GetLeft() or 0, win:GetRight() or 0
+    local ah = AuctionHouseFrame or AuctionFrame
+    local right = wr + 4 + tw <= sw and not overlaps(ah, wr, wr + 4 + tw)
+    local left = wl - 4 - tw >= 0 and not overlaps(ah, wl - 4 - tw, wl)
+    local dy = math.min(0, (owner:GetTop() or 0) - (win:GetTop() or 0))
+    if right or not left then GameTooltip:SetPoint("TOPLEFT", win, "TOPRIGHT", 4, dy) else GameTooltip:SetPoint("TOPRIGHT", win, "TOPLEFT", -4, dy) end
+end
 function ns.ShowTip(owner, anchor, title, lines, item)
     hover = { owner, anchor, title, lines, item }
-    GameTooltip:SetOwner(owner, anchor or "ANCHOR_CURSOR")
+    if ns.MenuShown and ns.MenuShown() then return end                           -- an open menu is never covered
+    if ns.DB.ui.tipAlt and not (IsAltKeyDown and IsAltKeyDown()) then GameTooltip:Hide(); return end
+    local where = ns.DB.ui.tipAt or "window"
+    GameTooltip:SetOwner(owner, where == "cursor" and (anchor or "ANCHOR_CURSOR") or "ANCHOR_NONE")
     local id = tonumber(item)
     if id and id > 0 and IsControlKeyDown and IsControlKeyDown() and ns.RecipeItems then id = ns.RecipeItems(id)[1] or id end
     local shown = false
@@ -49,10 +78,35 @@ function ns.ShowTip(owner, anchor, title, lines, item)
     end
     if more > 0 then GameTooltip:AddLine(("Hold Shift for %d more line%s."):format(more, more == 1 and "" or "s"), .55, .55, .55) end
     GameTooltip:Show()
+    pcall(place, owner)
 end
--- Pressing or letting go of Shift over a tooltip of ours redraws it.
+-- Pressing or letting go of Shift (or Alt, when tooltips wait for it) over something of ours redraws its tooltip.
 function ns.TipShift()
-    if hover and GameTooltip:IsShown() and GameTooltip:GetOwner() == hover[1] then ns.ShowTip(unpack(hover)) else hover = nil end
+    if not hover then return end
+    local owner = hover[1]
+    local over = owner and owner.IsMouseOver and owner:IsMouseOver() and owner:IsVisible()
+    if GameTooltip:IsShown() and GameTooltip:GetOwner() == owner or (ns.DB.ui.tipAlt and over) then ns.ShowTip(unpack(hover)) else hover = nil end
+end
+-- Shows a box you drag to where tooltips should open (Settings > Tooltips > Fixed spot).
+local mover
+function ns.MoveTip()
+    if not mover then
+        mover = CreateFrame("Frame", nil, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        mover:SetSize(260, 70); mover:SetFrameStrata("TOOLTIP"); mover:SetMovable(true); mover:EnableMouse(true); mover:RegisterForDrag("LeftButton"); mover:SetClampedToScreen(true)
+        mover.back = mover:CreateTexture(nil, "BACKGROUND"); mover.back:SetAllPoints(); mover.back:SetColorTexture(.1, .25, .4, .85)
+        mover.text = mover:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); mover.text:SetPoint("TOPLEFT", 8, -8); mover.text:SetPoint("BOTTOMRIGHT", -8, 26)
+        mover.text:SetText("Market Trader tooltips open here.\nDrag me where you want them.")
+        mover.done = ns.Button(mover, "Done", function() mover:Hide() end); mover.done:SetSize(60, 18); mover.done:SetPoint("BOTTOMRIGHT", -6, 6)
+        mover:SetScript("OnDragStart", function() mover:StartMoving() end)
+        mover:SetScript("OnDragStop", function()
+            mover:StopMovingOrSizing()
+            ns.DB.ui.tipXY = { math.floor(mover:GetLeft() or 0), math.floor(mover:GetBottom() or 0) }; ns.DB.ui.tipAt = "fixed"
+            if ns.Refresh then ns.Refresh() end
+        end)
+    end
+    local xy = type(ns.DB.ui.tipXY) == "table" and ns.DB.ui.tipXY or { 400, 300 }
+    ns.DB.ui.tipXY, ns.DB.ui.tipAt = xy, "fixed"
+    mover:ClearAllPoints(); mover:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", xy[1], xy[2]); mover:Show()
 end
 
 function ns.Chime() if ns.DB.ui.chime and PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.IG_QUEST_LIST_COMPLETE or 878) end end
@@ -314,6 +368,7 @@ function ns.Title(f, text) f.plainTitle = text; if not ns.scanText then f.title:
 local menu
 -- multi (129): current is a set { [value] = true }; a click ticks or unticks and the menu stays open (a click elsewhere closes it).
 local TICK = "|TInterface\\Buttons\\UI-CheckBox-Check:0|t "
+function ns.MenuShown() return menu ~= nil and menu:IsShown() end
 function ns.Menu(anchor, options, current, pick, multi)
     if menu and menu:IsShown() then menu:Hide(); return end
     if not menu then
@@ -324,7 +379,8 @@ function ns.Menu(anchor, options, current, pick, multi)
     end
     local t = ns.TextScale()
     menu:SetParent(anchor); menu:ClearAllPoints(); menu:SetPoint("TOPLEFT", UIParent, "TOPLEFT"); menu:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT")
-    menu:SetFrameStrata("DIALOG"); menu.box:SetFrameStrata("DIALOG"); menu.box:SetFrameLevel(menu:GetFrameLevel() + 5)
+    menu:SetFrameStrata("TOOLTIP"); menu.box:SetFrameStrata("TOOLTIP"); menu.box:SetFrameLevel(menu:GetFrameLevel() + 5)      -- 150: above tooltips
+    GameTooltip:Hide()
     menu.box:ClearAllPoints(); menu.box:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2); menu.box:SetSize(170 * t, #options * 22 * t + 6)
     for i, o in ipairs(options) do
         local b = menu.rows[i]

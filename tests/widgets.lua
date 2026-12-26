@@ -120,6 +120,7 @@ function M:EnableMouseWheel(on) self.wheel = on end
 function M:SetTexture(f) self.file = f end
 function M:SetRotation() end
 function M:SetParent(p) if self.parent then for i, k in ipairs(self.parent.kids) do if k == self then table.remove(self.parent.kids, i) break end end end self.parent = p; p.kids[#p.kids + 1] = self end
+function M:GetParent() return self.parent end
 function M:SetChecked(v) self.checked = v and true or false end
 function M:GetChecked() return self.checked end
 function M:SetScrollChild(c) self.child = c; c.parent = self; c.points = {}; c:SetPoint("TOPLEFT") end

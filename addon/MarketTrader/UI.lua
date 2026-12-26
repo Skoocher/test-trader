@@ -671,6 +671,7 @@ local CHECKS = {
     { "Sell or craft: include recipes I can learn", "learnable" },
     { "Keep Market Trader behind game windows", function(v) if v == nil then return ns.DB.ui.behind end; ns.DB.ui.behind = v; ns.ApplyLayers() end },
     { "Always show full tooltips (otherwise hold Shift)", "fullTips" },
+    { "Only show Market Trader tooltips while Alt is held", "tipAlt" },
     { "Lines between table columns", function(v) if v == nil then return ns.DB.ui.guides ~= false end; ns.DB.ui.guides = v end },
     { "Put every table's columns and sorting back to normal", function(v) if v == nil then return false end; if v then ns.ResetColumns(); C_Timer.After(.1, function() ns.Refresh() end) end end },
     { "Show the sell-junk button at vendors", function(v) if v == nil then return ns.DB.ui.junk ~= false end; ns.DB.ui.junk = v end },
@@ -686,8 +687,8 @@ local GENERAL = {
         { "Open Market Trader on the Sell tab with the auction house", "Fit chances to the gold I'm carrying", "Only crafts my characters have the profession for", "Sell or craft: include recipes I can learn", "Show the sell-junk button at vendors" } },
     { "Sold alerts and messages", "How you hear about sales and scans.", {},
         { "Tell me in chat when a batch has sold", "Play a sound when a batch has sold", "Mark the icon when a batch has sold", "Play a chime when a scan finishes", "Show chat messages" } },
-    { "Tooltips and hover", "Extra lines on the game's own tooltips.", {},
-        { "Add prices to item tooltips", "Always show full tooltips (otherwise hold Shift)", "On hover, show what herbs are worth", "On hover, show what ore veins are worth", "On hover, show what beasts are worth to skin" } },
+    { "Tooltips and hover", "Where Market Trader's tooltips open, and extra lines on the game's own tooltips.", {},
+        { "Add prices to item tooltips", "Always show full tooltips (otherwise hold Shift)", "Only show Market Trader tooltips while Alt is held", "On hover, show what herbs are worth", "On hover, show what ore veins are worth", "On hover, show what beasts are worth to skin" }, "tips" },
     { "This character and account", "Bonuses that change prices, your bank alt and the Arcane Salvager.", { "Master Chef rank on this character" },
         { "This character has Bartering (5% off vendors)", "I have a Greenhouse", "I have an Arcane Salvager" }, "account" },
     { "My playtimes", "When you're usually on, like 19-23 or 18:30-01:00, or off. Leave them all empty to plan as if you're always on.", {}, {}, "play" },
@@ -780,6 +781,13 @@ local function settingsPage()
         for _, who in ipairs(names) do options[#options + 1] = { who, who } end
         ns.Menu(p.alt, options, ns.DB.bankAlt, function(v) ns.DB.bankAlt = v; ns.Refresh() end)
     end)
+    -- 150: where tooltips open
+    p.tipLabel = text(c, "small"); p.tipLabel:SetText("Tooltips open")
+    p.tipAt = button(c, "", function()
+        ns.Menu(p.tipAt, { { "Beside the window", "window" }, { "Beside the cursor", "cursor" }, { "At a fixed spot", "fixed" } }, ns.DB.ui.tipAt or "window",
+            function(v) ns.DB.ui.tipAt = v; if v == "fixed" then ns.MoveTip() end; ns.Refresh() end)
+    end)
+    p.tipMove = button(c, "Move tooltip", function() ns.MoveTip(); ns.Refresh() end)
     p.altNote = text(c, "dim"); p.altNote:SetText("Slow sellers, investments waiting for their price and anything you tick on My goods are suggested for it. The mailbox prepares the letters.")
     p.salvLabel = text(c, "small"); p.salvLabel:SetText("Salvager bonus to start from (%)")
     p.salvBox = editBox(c, function(words) local v = tonumber((tostring(words):gsub("%%", ""))); if v then ns.DB.ui.salvPct = math.max(0, math.min(100, math.floor(v + .5))) end end)
@@ -855,7 +863,7 @@ function fitSettings(p, width, height, t)
     local thr = p.view == "thr"
     for _, sl in ipairs(p.sliders) do sl:SetShown(not thr); sl.label:SetShown(not thr) end
     for _, b in ipairs(p.checks) do b:SetShown(not thr); b.label:SetShown(not thr) end
-    for _, x in ipairs({ p.reset, p.help, p.version, p.clearInv, p.invNote, p.altLabel, p.alt, p.altNote, p.salvLabel, p.salvBox, p.salvReset, p.salvText }) do x:SetShown(not thr) end
+    for _, x in ipairs({ p.reset, p.help, p.version, p.clearInv, p.invNote, p.altLabel, p.alt, p.altNote, p.salvLabel, p.salvBox, p.salvReset, p.salvText, p.tipLabel, p.tipAt, p.tipMove }) do x:SetShown(not thr) end
     p.playTitle:Hide(); p.playHelp:Hide()
     p.keepInv:SetShown(not thr and p.askInv and true or false)
     for _, b in ipairs(p.play) do b:SetShown(not thr); b.label:SetShown(not thr) end
@@ -948,6 +956,11 @@ function fitSettings(p, width, height, t)
             p.salvReset:ClearAllPoints(); p.salvReset:SetPoint("TOPLEFT", 26 + 246 * t, -y); p.salvReset:SetSize(50 * t, 20 * t)
             y = y + 24 * t
             at(p.salvText, 16, -y); p.salvText:SetWidth(inner - 36); y = y + high(p.salvText) + 6 * t
+        elseif g[5] == "tips" then
+            at(p.tipLabel, 16, -y - 5 * t); p.tipAt:ClearAllPoints(); p.tipAt:SetPoint("TOPLEFT", 16 + 90 * t, -y); p.tipAt:SetSize(math.min(150 * t, inner - 130 * t), 20 * t)
+            p.tipMove:ClearAllPoints(); p.tipMove:SetPoint("TOPLEFT", 22 + 240 * t, -y); p.tipMove:SetSize(96 * t, 20 * t)
+            p.tipMove:SetShown(p.view ~= "thr" and 22 + 336 * t <= inner)
+            y = y + 26 * t
         elseif g[5] == "play" then
             local per = math.max(1, math.min(7, math.floor((inner - 20) / (100 * t))))
             for j, eb in ipairs(p.play) do
@@ -1000,6 +1013,7 @@ local function fillSettings(p)
     end
     for k, b in ipairs(p.play) do if not b:HasFocus() then b:SetText(ns.PlayDay(k) or "") end end
     p.alt:SetText(ns.DB.bankAlt or "None")
+    p.tipAt:SetText(({ window = "Beside the window", cursor = "Beside the cursor", fixed = "At a fixed spot" })[ns.DB.ui.tipAt or "window"])
     if not p.salvBox:HasFocus() then p.salvBox:SetText(tostring(ns.DB.ui.salvPct or 50)) end
     local stxt = ns.SalvagerText and ns.SalvagerText() or ""
     if p.salvText:GetText() ~= stxt then p.salvText:SetText(stxt) end

@@ -944,6 +944,17 @@ class Release131(unittest.TestCase):
         self.assertEqual(food, "Flank au Poivre")
 
     # 135: Librams and Arcanums, with each part's price or how to get it.
+    # 150: tooltips open beside the window (not over its menus) by default; cursor or a fixed spot if you like; Alt-only waits for Alt.
+    def test_tooltip_placement(self):
+        self.x("NS.Open('main'); W = MarketTraderFrame; B = W.Crafting or W; NS.ShowTip(W.tabs and W.tabs[1] or W, nil, 'Hi', { 'x' })")
+        self.assertEqual(self.e("GameTooltip.points[1].p"), "TOPLEFT"); self.assertEqual(self.e("GameTooltip.points[1].rp"), "TOPRIGHT"); self.assertTrue(self.e("GameTooltip.points[1].rel == W"))
+        self.x("MarketTraderDB.ui.tipAt = 'fixed'; MarketTraderDB.ui.tipXY = { 50, 60 }; NS.ShowTip(W, nil, 'Hi', { 'x' })")
+        self.assertEqual(self.e("GameTooltip.points[1].p"), "BOTTOMLEFT"); self.assertEqual(self.e("GameTooltip.points[1].x"), 50)
+        self.x("MarketTraderDB.ui.tipAt = 'window'; MarketTraderDB.ui.tipAlt = true; GameTooltip:Hide(); NS.ShowTip(W, nil, 'Hi', { 'x' })")
+        self.assertFalse(self.e("GameTooltip:IsShown()"))
+        self.x("IsAltKeyDown = function() return true end; MOUSE = W; NS.TipShift()"); self.assertTrue(self.e("GameTooltip:IsShown()"))
+        self.x("IsAltKeyDown = function() return false end; MarketTraderDB.ui.tipAlt = nil")
+
     # 137: a remembered search shows in its box, and an empty result says so with Clear search.
     def test_saved_search_shown(self):
         self.x("NS.Open('main'); click('Professions'); P = MarketTraderFrame.Professions.P; P.F.find = 'green lens'; P.F.show = 'all'; NS.ForgetProfessionRows(); NS.Refresh()")
