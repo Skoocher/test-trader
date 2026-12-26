@@ -1923,14 +1923,16 @@ local function build()
         { "sell", "Sells", wide = 60, keep = 6, right = true, val = function(x) return x.sell end, get = function(x) return x.sell and ns.Money(x.sell) or "|cff777777bound|r" end },
         { "charge", "I charge (g)", wide = 64, keep = 7.5, box = true },
         { "profit", "Profit", wide = 60, keep = 6.5, right = true, val = function(x) return x.profit end, get = function(x) return x.profit and ns.Signed(x.profit) or "|cff777777need " .. ns.Money(math.ceil(x.all)) .. "|r" end },
-    }, { name = "turnins", button = 56,
+    }, { name = "turnins", button = 66,
         box = function(x) if x.turnin.nosale then return nil end; return x.charge and math.floor(x.charge / 10000) or 0 end,
         typed = function(x, n) ns.Charge(x.name, (n or 0) * 10000); said = nil; ns.Refresh() end,
         state = function(x) return x.ready and "good" or x.short > 0 and "warn" or nil end,
         tip = function(x) return x.name, ns.TurninLines(x) end,
         item = function(x) return x.id end,
         buttons = {
-            { "Search", function(x) return ns.atAuctionHouse and ns.NextTurninBuy(x) ~= nil end, function(x) local pt = ns.NextTurninBuy(x); if pt then ns.ShopSearch(pt.name); said = ("Searching for %s in the auction house window."):format(pt.name); ns.Refresh() end end },
+            { function(x) local _, k, n = ns.TurninSearchNext(x); return n and n > 1 and ("Search %d/%d"):format(k, n) or "Search" end,
+              function(x) return ns.atAuctionHouse and ns.TurninSearchNext(x) ~= nil end,
+              function(x) local pt, _, k, n = ns.TurninSearch(x); if pt then said = ("Searching for %s (%d of %d still to buy) in the auction house window. Click again for the next part."):format(pt.name, k, n); ns.Refresh() end end },
             { function(x) return ns.TurninTracked(x.name) and "Untrack" or "Track" end, nil, function(x) said = ns.TrackTurnin(x); ns.Refresh() end } } })
     m.useTable = function() return true end
     m.find = editBox(m, function() page, said = 1, nil; ns.Refresh() end)

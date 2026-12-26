@@ -939,3 +939,6 @@ class Release131(unittest.TestCase):
         self.x("for _, r in ipairs(MarketTraderFrame.Crafting.table.rows) do if r:IsShown() and r.x and r.x.name == 'Arcanum of Rapidity' then r.box.text = '30'; r.box.scripts.OnTextChanged(r.box, true) end end")
         self.assertEqual(self.e("NS.Charge('Arcanum of Rapidity')"), 300000)                  # 136: 30 gold, as a service
         self.assertEqual(self.e("NS.TurninRows('rapidity')[1].profit"), 300000 - 60000)         # less the two shards (the rest have no price here)
+        # 141: Search goes through every part still to buy, priced or not, skipping the bound Blood of Heroes
+        self.x("NS.atAuctionHouse = true; SEARCHED = {}; NS.ShopSearch = function(n) SEARCHED[#SEARCHED + 1] = n end; local r = NS.TurninRows('rapidity')[1]; for _ = 1, 4 do NS.TurninSearch(r) end")
+        self.assertEqual(list(self.e("SEARCHED").values()), ["Libram of Rapidity", "Pristine Black Diamond", "Large Brilliant Shard", "Libram of Rapidity"])

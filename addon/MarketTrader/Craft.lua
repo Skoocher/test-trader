@@ -214,6 +214,60 @@ local function people() local t = {}; for who in pairs(ns.DB.hold) do if who ~= 
 ns.Characters = people
 local function words(goods) local t = {}; for k, g in ipairs(goods) do t[k] = g[2] .. " " .. ns.GoodName(g[1]) end return table.concat(t, ", ") end
 
+-- A buying step for n of an item: from a vendor when that's cheaper, otherwise the auction house (now, or wait for its cheap time).
+function ns.BuyStep(id, n)
+    local levels, cost, left, top = (ns.Book(id)), 0, n, 0
+    for _, l in ipairs(levels or {}) do local k = math.min(left, l[2]); if k > 0 then cost, left, top = cost + k * l[1], left - k, l[1] end end
+    if left > 0 then cost = cost + left * top end
+    local each = ns.VendorPrice(id)
+    if each and (top == 0 or each * n <= cost) then
+        return { kind = "vendor", place = "vendor", id = id, n = n, cost = each * n, label = "Buy", title = ("Buy %d %s from a vendor"):format(n, ns.GoodName(id)),
+            why = ("Vendor: %s each, about %s.%s"):format(ns.Money(each), ns.Money(each * n), ns.BarterCut() > 0 and " Bartering takes 5% off." or ""), where = PLACE.vendor }
+    end
+    local advice, when = ns.BuyTiming(id)
+    local wait = advice == "Wait" and top > 0
+    return { kind = "buy", place = "auction", id = id, n = n, cost = cost, label = wait and "Buy anyway" or "Buy", wait = wait, where = PLACE.auction,
+        title = (wait and "Wait to buy %d %s" or "Buy %d %s"):format(n, ns.GoodName(id)),
+        why = (top == 0 and "Nobody was selling it at the last price update." or ("About %s, up to %s each."):format(ns.Money(cost), ns.Money(top))) .. (when and (" %s: %s"):format(advice, when) or "") }
+end
+
+-- 142. Does a craft on My list still pass your Worth making thresholds at today's prices (ingredients bought the cheaper way,
+-- deeper listings counted)? nil when it can't be priced; else { ok, each, margin, total, text, why, first }.
+local function judge(id, n, per)
+    local plan = ns.ShopPlan(id, n, true)
+    if not plan or plan.total <= 0 or plan.makes <= 0 then return end
+    local d = ns.Item(id)
+    local sell = d and (d.min > 0 and d.min or d.usual) or 0
+    local back = math.max(sell * (1 - (MarketTrader_Data.cut or 5) / 100), ns.VendorPays and ns.VendorPays(id) or 0)
+    if back <= 0 then return end
+    local each = back - plan.total / plan.makes
+    local secs = ns.CastTime(id)
+    local r = { each = each, total = each * plan.makes, margin = each / back * 100, hour = each * math.max(1, num(per)) * 3600 / math.max(.5, num(secs)), makes = plan.makes }
+    local fails = {}
+    if r.total < ns.T("craftLeast") then fails[#fails + 1] = ("%s in all, under your %s least"):format(ns.Signed(math.floor(r.total)), ns.Money(ns.T("craftLeast"))) end
+    if r.margin < ns.T("craftMargin") then fails[#fails + 1] = ("a %d%% margin, under your %d%%"):format(math.floor(r.margin), ns.T("craftMargin")) end
+    if r.hour < ns.T("craftHour") then fails[#fails + 1] = ("%s an hour, under your %s"):format(ns.Signed(math.floor(r.hour)), ns.Money(ns.T("craftHour"))) end
+    r.ok, r.fails = #fails == 0, fails
+    return r
+end
+function ns.JobVerdict(j)
+    if j.sub or j.left <= 0 then return end
+    local n = math.max(1, math.floor(j.left * j.per + 1e-9))
+    local r = judge(j.id, n, j.per)
+    if not r or r.ok then return r end
+    r.text = ("|cffffb060%s now: %s each (%d%%)|r"):format(r.each > 0 and "Barely worth it" or "Loses money", ns.Signed(math.floor(r.each)), math.floor(r.margin))
+    r.why = "Below your Worth making thresholds: " .. table.concat(r.fails, "; ") .. "."
+    -- Fewer might still pay: the most it does at, before dearer listings take over (margin and per hour; the least total waits).
+    local lo, hi = 0, n - 1
+    while lo < hi do
+        local mid = math.ceil((lo + hi) / 2)
+        local m = judge(j.id, mid, j.per)
+        if m and m.margin >= ns.T("craftMargin") and m.hour >= ns.T("craftHour") then lo = mid else hi = mid - 1 end
+    end
+    if lo > 0 then r.first = lo; r.why = r.why .. (" Pays on the first %d; after that you're buying dearer ingredients."):format(lo) end
+    return r
+end
+
 function ns.Steps(who)
     local out, t, ids = {}, wants()
     local mine, everyone, order = t[who] or {}, people(), {}
@@ -284,21 +338,7 @@ function ns.Steps(who)
             for _, j in ipairs(queue()) do if j.id == id then got = got + j.left * j.per end end
             local n = need - got
             if n > 0 then
-                local levels, cost, left, top = (ns.Book(id)), 0, n, 0
-                for _, l in ipairs(levels) do local k = math.min(left, l[2]); if k > 0 then cost, left, top = cost + k * l[1], left - k, l[1] end end
-                if left > 0 then cost = cost + left * top end
-                local each = ns.VendorPrice(id)
-                if each and (top == 0 or each * n <= cost) then
-                    out[#out + 1] = { kind = "vendor", place = "vendor", id = id, n = n, label = "Buy", title = ("Buy %d %s from a vendor"):format(n, ns.GoodName(id)),
-                        why = ("About %s.%s"):format(ns.Money(each * n), ns.BarterCut() > 0 and " Bartering takes 5% off." or "") }
-                else
-                    -- When to buy: now, or wait for the time it's usually cheaper. You can always buy anyway.
-                    local advice, when = ns.BuyTiming(id)
-                    local wait = advice == "Wait" and top > 0
-                    out[#out + 1] = { kind = "buy", place = "auction", id = id, n = n, cost = cost, label = wait and "Buy anyway" or "Buy", wait = wait,
-                        title = (wait and "Wait to buy %d %s" or "Buy %d %s"):format(n, ns.GoodName(id)),
-                        why = (top == 0 and "Nobody was selling it at the last price update." or ("About %s, up to %s each."):format(ns.Money(cost), ns.Money(top))) .. (when and (" %s: %s"):format(advice, when) or "") }
-                end
+                out[#out + 1] = ns.BuyStep(id, n)
             end
         end
     end
@@ -344,9 +384,23 @@ function ns.JobRows()
     local function jobRow(j, depth)
         local when = not j.sub and ns.Timing(j.id, j.cost)
         local need, cheaper = ns.NeedsText(j.id), not j.sub and j.made <= 0 and j.left > 0 and ns.CraftCheck(j.id, math.max(1, math.floor(j.left * j.per)))
-        out[#out + 1] = { job = j, depth = depth, title = ("%s%s  |cffaaaaaa%s%s|r"):format(("   "):rep(depth), j.name, j.left > 0 and math.floor(j.left * j.per + 1e-9) .. " to make" or "all made", j.made > 0 and ", " .. math.floor(j.made + 1e-9) .. " to sell" or ""),
-            deal = j.sub and "For the " .. ns.GoodName(j.sub) or cheaper and "|cffffb060Cheaper to buy right now|r" or ("|cff%s%s|r"):format(when.now and "8fd0ae" or "ffd100", when.now and "Good time to sell" or "Not the time to sell"),
-            why = (cheaper and cheaper.text .. " " or "") .. (when and (j.cost and ("Costs about %s each. "):format(ns.Money(j.cost)) or "") .. when.text or "Used up by that craft.") .. (need and " |cffffb060" .. need .. "|r" or "") }
+        local top = j
+        while top.sub do local up; for _, q in ipairs(queue()) do if q.id == top.sub and q.who == top.who and not up then up = q end end; if not up then break end; top = up end
+        local verdict = ns.JobVerdict(top)
+        local warned = verdict and not verdict.ok
+        -- 143: a sub-craft that's cheaper to buy ready-made than to make gets a Buy of its own (and its ingredients none)
+        local subBuy = j.sub and j.left > 0 and ns.CraftCheck(j.id, math.max(1, math.floor(j.left * j.per + 1e-9)))
+        local function buyRow(id, n)
+            local st = ns.BuyStep(id, n)
+            st.who, st.margin, st.jobName = me(), verdict and verdict.total, ns.GoodName(top.id)
+            if warned then st.label, st.wait, st.why = "Buy anyway", true, "|cffffb060Not suggested: the " .. ns.GoodName(top.id) .. " is below your thresholds.|r " .. st.why end
+            if j.who ~= me() then st.why = st.why .. " Arrives in this character's mailbox, to send on to " .. j.who .. "." end
+            return st
+        end
+        local own = subBuy and math.max(0, math.floor(j.left * j.per + 1e-9) - heldBy(j.who, j.id))
+        out[#out + 1] = { job = j, depth = depth, step = own and own > 0 and buyRow(j.id, own) or nil, title = ("%s%s  |cffaaaaaa%s%s|r"):format(("   "):rep(depth), j.name, j.left > 0 and math.floor(j.left * j.per + 1e-9) .. " to make" or "all made", j.made > 0 and ", " .. math.floor(j.made + 1e-9) .. " to sell" or ""),
+            deal = subBuy and ("|cffffb060Cheaper to buy: %s vs %s to make|r"):format(ns.Money(subBuy.buy), ns.Money(subBuy.make)) or j.sub and "For the " .. ns.GoodName(j.sub) or warned and verdict.text or cheaper and "|cffffb060Cheaper to buy right now|r" or ("|cff%s%s|r"):format(when.now and "8fd0ae" or "ffd100", when.now and "Good time to sell" or "Not the time to sell"),
+            why = (warned and verdict.why .. " " or "") .. (cheaper and cheaper.text .. " " or "") .. (when and (j.cost and ("Costs about %s each. "):format(ns.Money(j.cost)) or "") .. when.text or "Used up by that craft.") .. (need and " |cffffb060" .. need .. "|r" or "") }
         -- What goes into it: each ingredient for the crafts still to do, what this character holds, and what's still needed.
         if j.left > 0 then
             for k = 1, #j.parts, 2 do
@@ -355,8 +409,9 @@ function ns.JobRows()
                 for _, s in ipairs(queue()) do if s.sub == j.id and s.id == id and s.who == j.who then made = true end end
                 if not made then
                     local have = heldBy(j.who, id)
-                    out[#out + 1] = { part = true, depth = depth + 1, title = ("%s|cffffffff%d %s|r"):format(("   "):rep(depth + 1), n, ns.GoodName(id)),
-                        deal = have >= n and "|cff8fd0aeHas them|r" or ("|cffffd100Has %d, needs %d more|r"):format(have, n - have), why = "" }
+                    local st = have < n and not subBuy and buyRow(id, n - have) or nil
+                    out[#out + 1] = { part = true, depth = depth + 1, title = ("%s|cffffffff%d %s|r"):format(("   "):rep(depth + 1), n, ns.GoodName(id)), step = st,
+                        deal = have >= n and "|cff8fd0aeHas them|r" or ("|cffffd100Has %d, needs %d more|r"):format(have, n - have), why = st and st.why or "" }
                 end
             end
         end
@@ -422,7 +477,7 @@ local function buy(s, say)
     local stack = select(8, C_Item.GetItemInfo(s.id))
     if num(stack) == 1 then return say(ns.GoodName(s.id) .. " doesn't stack, so it can't be bought from here. Search for it on the game's Browse tab.") end
     if deal then pcall(C_AuctionHouse.CancelCommoditiesPurchase) end
-    local this = { id = s.id, n = s.n, cost = s.cost, limit = s.limit, note = s.note, whose = s.whose, name = ns.GoodName(s.id), say = say, stage = "asking" }
+    local this = { id = s.id, n = s.n, cost = s.cost, limit = s.limit, note = s.note, whose = s.whose, name = ns.GoodName(s.id), say = say, stage = "asking", margin = s.margin, jobName = s.jobName }
     deal = this
     say("Asking for the price...")
     C_AuctionHouse.StartCommoditiesPurchase(s.id, s.n)
@@ -443,6 +498,9 @@ function ns.DealPrice(total)
         deal = nil; ns.Refresh(); return
     end
     deal.stage = "offer"
+    if deal.margin and num(deal.cost) > 0 and deal.total > deal.cost and deal.margin - (deal.total - deal.cost) < ns.T("craftLeast") then     -- 143: this price sinks the craft
+        deal.note = ("At this price the %s drop below your thresholds (%s more than planned)."):format(deal.jobName or "craft", ns.Money(deal.total - deal.cost))
+    end
     local dear = num(deal.cost) > 0 and deal.total > deal.cost * 1.1
     deal.say(("%d %s for %s, %s each. Press Confirm to buy.%s%s"):format(deal.n, deal.name, ns.Money(deal.total), ns.Money(deal.total / deal.n),
         dear and (" |cffffb060That is %d%% more than expected.|r"):format(math.floor((deal.total / deal.cost - 1) * 100 + .5)) or "", deal.note and " |cffffb060" .. deal.note .. "|r" or ""))

@@ -125,3 +125,18 @@ function ns.TrackTurnin(r)
         #gather > 0 and " Get " .. table.concat(gather, ", ") .. "." or "", r.turnin.giver[1])
 end
 function ns.NextTurninBuy(r) for _, p in ipairs(r.parts) do if p.buyable and p.need > 0 then return p end end end
+-- 141: the parts Search goes through, in order: everything still needed that can be bought, priced today or not.
+local function buyList(r) local t = {}; for _, p in ipairs(r.parts) do if p.need > 0 and not p.bound then t[#t + 1] = p end end return t end
+ns.searchAt = ns.searchAt or {}
+function ns.TurninSearchNext(r)
+    local list = buyList(r)
+    if #list == 0 then return end
+    local k = (ns.searchAt[r.name] or 0) % #list + 1
+    return list[k], k, #list
+end
+function ns.TurninSearch(r)
+    local p, k, n = ns.TurninSearchNext(r)
+    if not p then return end
+    ns.searchAt[r.name] = k
+    return p, ns.ShopSearch(p.name), k, n
+end

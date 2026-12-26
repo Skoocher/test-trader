@@ -157,6 +157,21 @@ class Crafting(unittest.TestCase):
         self.x("MarketTrader_Data.recipes[1][2] = 200"); self.assertIn("15600 Flask added", self.e("NS.AddJob(700, 15600)")); self.assertEqual((self.e("MarketTraderDB.queue[1].left"), self.e("MarketTraderDB.queue[1].per")), (78, 200))
         self.assertIn("buy:156 Herb", self.e("steps()"))
 
+    # 142: a craft that no longer passes your thresholds says so; 143: Buy on each ingredient line, two clicks.
+    def test_buy_from_the_list_and_threshold_warning(self):
+        self.x("NS.AddJob(700, 3)")
+        rows = lambda: list(self.e("NS.JobRows()").values())
+        herb = next(r for r in rows() if r.part and "Herb" in r.title)
+        self.assertEqual((herb.step.kind, herb.step.n, herb.step.label), ("buy", 6, "Buy"))
+        vial = next(r for r in rows() if r.part and "Vial" in r.title); self.assertEqual(vial.step.kind, "vendor")
+        job = next(r for r in rows() if r.job and not r.job.sub); self.assertNotIn("now:", job.deal)
+        self.x("MarketTraderDB.thr = { craftLeast = 1000000 }")
+        job = next(r for r in rows() if r.job and not r.job.sub); self.assertIn("now:", job.deal); self.assertIn("under your 100g least", job.why)
+        herb = next(r for r in rows() if r.part and "Herb" in r.title); self.assertEqual(herb.step.label, "Buy anyway")
+        self.x("NS.Open('main'); click('Crafting'); MarketTraderFrame.Crafting.mine.scripts.OnClick(); fire('AUCTION_HOUSE_SHOW')")
+        self.x("for _, r in ipairs(MarketTraderFrame.Crafting.table.rows) do if r:IsShown() and r.x and r.x.part and r.x.title:find('Herb') then r.buttons[1].scripts.OnClick() end end; pump()")
+        self.assertIn("Press Confirm", self.e("MarketTraderFrame.Crafting.note.text")); self.assertEqual(self.e("#PAID"), 0)
+
     def test_page(self):
         self.x("""NS.Open('main'); click('Crafting'); P = MarketTraderFrame.Crafting; function typed(b, s) if b.Type then b:Type(s) else b.text = s; b.scripts.OnTextChanged(b, true) end end; W = P.table.rows
             function cells(i) local t = {}; for _, c in ipairs(W[i].cells) do if c:IsShown() then t[#t + 1] = PLAIN(c.text) end end return table.concat(t, ' | ') end""")

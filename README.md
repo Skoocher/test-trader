@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.32.0.
+For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.33.0.
 
 You get two things:
 
@@ -357,9 +357,15 @@ The history doesn't say how many were for sale at each price, so those figures a
 
 **Search by the recipe's name (1.30).** Search (and **Find** on the Recipes page) also matches the recipe's own name, so "Transmute" lists every transmute, not only items with that word in them.
 
+## Buying from My list (1.33)
+
+Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a **Buy** button: the first click asks the auction house for the price, the second (**Confirm**) buys. Vendor items say "Vendor: 4c each" and buy at an open vendor. Ingredients of a sub-craft get Buy buttons too, unless buying the sub-craft ready-made is cheaper, in which case that line says so and buys the finished item instead.
+
+Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons read **Buy anyway**. If a price at Confirm would push the craft under your least profit, the message says so before you click. Nothing comes off the list unless you remove it.
+
 ## Librams and Arcanums (1.31)
 
-**Crafting > Turn-ins** lists the libram turn-ins: Arcanum of Rapidity, Focus and Protection, and WoW Forever's Arcanum of Binding (no stats: a Dawn Waker quest step), from Lorekeeper Lydros in Dire Maul; and the Lesser Arcanums of Constitution, Resilience, Rumination, Tenacity and Voracity from Mathredis Firestar in the Burning Steppes (30g each). Each line shows its parts with what you hold across your characters ("1/2 Large Brilliant Shard"), what's left to buy at today's prices, how many bound parts you still have to get, and what the arcanum sells for (most are bound: "bound"). Hover for every part: its price, or for parts that bind (Blood of Heroes, Skin of Shadow, Night Dragon's Breath, the Un'Goro crystals...) where and how to get them, with the mobs or objects and their chances. **Find** matches the arcanum or any part ("Rapidity", "Blood of Heroes"). **I charge (1.31.1):** Arcanums bind to you, but you can apply them to other players' gear, so type what you charge in gold and Profit becomes your price minus the parts (no auction cut; it's a trade). Without a price, Profit shows what you'd need to charge to break even. **Search** looks up the next part to buy in the auction house window; **Track** keeps it at the top with what's still to buy and get.
+**Crafting > Turn-ins** lists the libram turn-ins: Arcanum of Rapidity, Focus and Protection, and WoW Forever's Arcanum of Binding (no stats: a Dawn Waker quest step), from Lorekeeper Lydros in Dire Maul; and the Lesser Arcanums of Constitution, Resilience, Rumination, Tenacity and Voracity from Mathredis Firestar in the Burning Steppes (30g each). Each line shows its parts with what you hold across your characters ("1/2 Large Brilliant Shard"), what's left to buy at today's prices, how many bound parts you still have to get, and what the arcanum sells for (most are bound: "bound"). Hover for every part: its price, or for parts that bind (Blood of Heroes, Skin of Shadow, Night Dragon's Breath, the Un'Goro crystals...) where and how to get them, with the mobs or objects and their chances. **Find** matches the arcanum or any part ("Rapidity", "Blood of Heroes"). **I charge (1.31.1):** Arcanums bind to you, but you can apply them to other players' gear, so type what you charge in gold and Profit becomes your price minus the parts (no auction cut; it's a trade). Without a price, Profit shows what you'd need to charge to break even. **Search** goes through the parts still to buy, one per click (**Search 2/3**), priced today or not, skipping the ones that bind; the next part; **Track** keeps it at the top with what's still to buy and get.
 
 ## Professions (1.30)
 
