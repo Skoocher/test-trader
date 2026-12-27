@@ -932,13 +932,28 @@ class Honest(unittest.TestCase):
 
     def test_proven_and_paused(self):
         from tracker import timed
-        now = 10_000_000
-        def d(ret, end): return dict(days=3, id=9, cost=100, paid=100, units=5, ret=ret, end=end, sold=ret > 0, ts=end - 86400)
-        rec = {"honest": {"done": [d(10, now - 9 * 86400), d(12, now - 8 * 86400)], "open": []}}
-        self.assertEqual(timed.proven(rec, now)[(3, 9)][0], 1)
-        rec["honest"]["done"] += [d(-5, now - 3 * 86400), d(-8, now - 2 * 86400)]
-        state, why = timed.proven(rec, now)[(3, 9)]
-        self.assertEqual(state, 0); self.assertIn("paused", why)
+        now = 10_000_000 * 3
+        day = now // 86400
+        rec = {"verdicts": {"3:9": [[day - 20 + k, 1, 14, 0] for k in range(5)]}}
+        e = timed.proven(rec, now)[(3, 9)]; self.assertEqual(e["state"], 1); self.assertIn("5 of 5", e["why"])
+        rec["verdicts"]["3:9"] += [[day - 3, 0, -5, 0], [day - 2, 0, -8, 0]]
+        e = timed.proven(rec, now)[(3, 9)]; self.assertEqual(e["state"], 0); self.assertIn("paused", e["why"])
+        rec = {"verdicts": {"deal:9": [[day - 5, 1, 6, 0]] * 6}}                       # pays, but under the 10% margin
+        self.assertIn("under the 10% margin", timed.proven(rec, now)[("deal", 9)]["why"])
+        rec = {"verdicts": {"deal:9": [[day - 5, 1, 20, 0]] * 3}}                      # daily kinds need five
+        self.assertEqual(timed.proven(rec, now)[("deal", 9)]["state"], 3)
+        rec = {"verdicts": {"w:9": [[day - 9, 1, 30, 1], [day - 2, 1, 25, 1]]}}         # only judged on the weeks that found it
+        e = timed.proven(rec, now)[("w", 9)]; self.assertEqual(e["state"], 3); self.assertIn("not yet judged", e["why"])
+        rec = {"verdicts": {"w:9": [[day - 9, 1, 30, 0], [day - 2, 1, 12, 0]]}}
+        e = timed.proven(rec, now)[("w", 9)]; self.assertEqual(e["state"], 1); self.assertTrue(e["tight"] is False)
+
+    def test_relist_rate_and_cost(self):
+        from tracker import analysis
+        now = 2_000_000_000
+        rows = [[now - k * 3600, 100, 100, 100, 50, 5, 2, 3, 1, 3] for k in range(100)]     # 2 sold, 4 failed an hour
+        self.assertEqual(analysis.relist_rate(rows, now), 2.0)
+        cat = {"sells": {1: 100}, "relist": {1: 2.0}}
+        self.assertAlmostEqual(analysis.fee(1, cat, {"deposit_percent_of_vendor_price": 20, "failed_posts_per_sale": .6}), 40)
 
 
 class History(unittest.TestCase):

@@ -98,7 +98,7 @@ def find(cat, info, books, histories, crafts, other, now, cfg, hours=None):
             if cheap == today and net(target, i, cat, cfg) >= d["low"] * need:
                 limit = net(target, i, cat, cfg) / need
                 n, cost = up_to(levels, limit, share)
-                if n: add("timing", i, limit, n, cost, target, f"{names[cheap]} is usually its cheapest day and {names[dear]} its dearest.")
+                if n: add("timing", i, limit, n, cost, target, f"{names[cheap]} is usually its cheapest day and {names[dear]} its dearest.", gap=(dear - cheap) % 7 or 7)
 
         # The daily cycle: cheap at one hour and dear at another on most days. A plan for the cheap hour, not a buy-now.
         h = (hours or {}).get(i) or {}

@@ -213,7 +213,7 @@ function ns.Timed(days, f)
     for _, c in ipairs(MarketTrader_Data.timed or {}) do
         -- 154: only trades the honest practice record says have paid (c[11]: 1 proven, 0 losing or paused, 2 no record yet), unless you ask for the rest
         local proven = c[11]
-        if c[1] == days and (proven == nil or proven == 1 or ns.DB.ui.unproven) then
+        if c[1] == days and (proven == nil or proven == 1 or proven == 3 or ns.DB.ui.unproven) then
             local id, d, most = c[2], ns.Item(c[2]), c[6]
             local first, cap = (ns.Book(id))[1], c[6]
             if ns.DB.ui.fit and first then most = math.min(most, math.floor(gold * ns.T("share") / 100 / first[1])) end
@@ -735,12 +735,12 @@ function ns.CycleRows()
     local out, today = {}, ns.Weekday()
     for id, c in pairs(MarketTrader_Data.weekly or {}) do
         local proven = c[8]
-        if proven == 1 or ns.DB.ui.unproven then
+        if proven == 1 or proven == 3 or ns.DB.ui.unproven then
             local cheap, dear = c[1], c[2]
             local toBuy, toSell = (cheap - today) % 7, (dear - today) % 7
             local hold = 0
             for _, h in ipairs(ns.Holders and ns.Holders(id) or {}) do hold = hold + num(h[2]) end
-            local units = math.max(1, math.floor(num(ns.Item(id) and ns.Item(id).rate or 0) * .05 + .5))
+            local units = math.max(1, math.floor(num(ns.Item(id) and ns.Item(id).rate or 0) * .05 * (proven == 3 and .5 or 1) + .5))   -- early: half
             local r = { id = id, name = ns.GoodName(id), cheap = cheap, dear = dear, swing = num(c[3]), weeks = c[4], held = c[5], low = c[6], high = c[7], proven = proven, why = c[9],
                 hold = hold, toBuy = toBuy, toSell = toSell, units = units, strat = "week", days = (dear - cheap) % 7 == 0 and 7 or (dear - cheap) % 7, sell = c[7], price = c[6], limit = math.floor(c[6] * 1.05) }
             if toBuy == 0 then r.now, r.rank = "|cff8fd0aeBuy today|r", 0
@@ -749,7 +749,7 @@ function ns.CycleRows()
             out[#out + 1] = r
         end
     end
-    table.sort(out, function(a, b) if a.rank ~= b.rank then return a.rank < b.rank end; if a.swing ~= b.swing then return a.swing > b.swing end; return a.id < b.id end)
+    table.sort(out, function(a, b) if a.rank ~= b.rank then return a.rank < b.rank end; if (a.proven == 1) ~= (b.proven == 1) then return a.proven == 1 end; if a.swing ~= b.swing then return a.swing > b.swing end; return a.id < b.id end)
     return out
 end
 -- Herbs: a potion made from it that also cycles, dear around when the herb is cheap's sell day.
@@ -762,3 +762,31 @@ function ns.CycleMakes(id)
         end
     end
 end
+
+---------------------------------------------------------------------------------------------------
+-- 160-162, 172. Evidence: how a kind of trade has done on this item in honest practice (verdicts kept a year, no prices).
+-- MarketTrader_Data.evidence["kind:id"] = { state, trades, paid, average %, tight, risky, why }
+-- state: 1 proven, 0 losing / paused / under the margin, 2 no record, 3 early (paying, too few trades yet)
+local NOKIND = { vendor = true, disenchant = true, route = true }          -- not judged: a vendor price is fixed, the others aren't a single sale
+function ns.Evidence(kind, id)
+    if NOKIND[kind] or not MarketTrader_Data.evidence or next(MarketTrader_Data.evidence) == nil then return nil end   -- no judging in this price data
+    local e = MarketTrader_Data.evidence[kind .. ":" .. id]
+    if not e then return { state = 2, n = 0, won = 0, ret = 0, why = "no practice record yet" } end
+    return { state = e[1], n = e[2], won = e[3], ret = e[4], tight = e[5] == 1, risky = e[6] == 1, why = e[7] }
+end
+function ns.EvidenceLabel(e)
+    if not e then return "|cffaaaaaaNot judged|r" end
+    if e.state == 1 then return ("|cff8fd0aeStrong (%d)|r"):format(e.n) .. (e.tight and " |cffffb060Tight|r" or "") .. (e.risky and " |cffffb060Risky|r" or "")
+    elseif e.state == 3 then return ("|cffffb060Early (%d)|r"):format(e.n)
+    elseif e.state == 0 then return "|cffff7060Not paying|r"
+    else return "|cffaaaaaaUnproven|r" end
+end
+function ns.EvidenceLine(e)
+    if not e then return nil end
+    local t = ("%s: %s."):format(ns.EvidenceLabel(e), e.why)
+    if e.tight then t = t .. " |cffffb060Tight: less than 5% over the margin after costs.|r" end
+    if e.risky then t = t .. " |cffffb060Risky: it lost money in at least one week.|r" end
+    return t
+end
+-- Shown by default: proven, and early ones at half the amount (never first). The rest only with "show unproven".
+function ns.EvidenceShows(e) return not e or e.state == 1 or e.state == 3 or ns.DB.ui.unproven end

@@ -199,8 +199,25 @@ def cost_of(item, n, books, vendor, by_product, seen=()):
 
 
 def fee(i, cat, cfg):
-    """Expected deposit lost per unit sold: deposits only come back on a sale, and many posts fail."""
-    return cat.get("sells", {}).get(i, 0) * cfg["deposit_percent_of_vendor_price"] / 100 * cfg["failed_posts_per_sale"]
+    """Expected deposit lost per unit sold: deposits only come back on a sale, and many posts fail (171: as often as this item's do)."""
+    return cat.get("sells", {}).get(i, 0) * cfg["deposit_percent_of_vendor_price"] / 100 * cat.get("relist", {}).get(i, cfg["failed_posts_per_sale"])
+
+
+def relist_rate(rows, now, days=14):
+    """171. Failed posts for each sale: listings that expired or were cancelled (usually to undercut and post again) against those that sold."""
+    recent = [r for r in rows if now - days * DAY < r[T] <= now]
+    sold = sum(r[SOLD] or 0 for r in recent)
+    if sold < 20: return None
+    return sum((r[EXP] or 0) + (r[CANC] or 0) for r in recent) / sold
+
+
+def relist_rates(full, now, usual):
+    """171. Each item's failed posts per sale, scaled so the typical item costs the usual allowance (the market's own churn, from
+    bots reposting all day, is far higher than one trader's): an item twice as hard to sell as most costs twice the relists."""
+    raw = {i: r for i, rows in full.items() if rows for r in [relist_rate(rows, now)] if r is not None}
+    if not raw: return {}
+    mid = median(raw.values()) or 1
+    return {i: round(min(3.0, max(0.2, usual * r / mid)), 2) for i, r in raw.items()}
 
 
 SELLING = ("Moving", "High demand")

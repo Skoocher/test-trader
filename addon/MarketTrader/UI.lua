@@ -110,10 +110,14 @@ ns.TimingText = timingText
 local function tradeRows(F)
     local out, all, ids, kinds = {}, 0, {}, {}
     local function keep(r)
-        if r.strat == "timing" and not ns.DB.ui.unproven then                          -- 159: weekday buys only where honest practice says the cycle has paid
-            local w = MarketTrader_Data.weekly and MarketTrader_Data.weekly[r.id]
-            if not (w and w[8] == 1) then return end
+        -- 160-162: every kind is judged honestly; only proven ones show (early ones at half the amount, after the proven)
+        local e = ns.Evidence(r.strat == "timed" and tostring(r.days) or r.strat, r.id)
+        if not ns.EvidenceShows(e) then return end
+        r.evidence = e
+        if e and e.state == 3 and not r.halved then
+            r.halved = true; r.units = math.max(1, math.floor(num(r.units) / 2)); r.profit = num(r.profit) * r.units / math.max(1, num(r.units) * 2)
         end
+        if e and e.n >= 3 then r.hit, r.measured = math.floor(e.won / e.n * 100 + .5), true end
         if not ids[r.id] then ids[r.id] = true; all = all + 1 end                 -- items, as there's one row for each
         r.perDay = r.profit / math.max(1, r.days)
         if F.kind and not (F.kind == (r.strat or "timed") or F.kind == "prof:" .. (r.prof or "")) then return end
@@ -150,6 +154,8 @@ local function tradeRows(F)
     ns.MarkBest(out)
     local by, up = F.sort or "expDay", F.sort == "price"
     table.sort(out, function(a, b)
+        local ea, eb = a.evidence and a.evidence.state == 3, b.evidence and b.evidence.state == 3
+        if ea ~= eb then return eb end                                          -- early ones never first
         local x, y = a[by] or 0, b[by] or 0
         if x ~= y then if up then return x < y end return x > y end
         if a.profit ~= b.profit then return a.profit > b.profit end
@@ -1166,7 +1172,7 @@ local function cyclesPage()
         return 54 * t
     end
     C.table = ns.Table(C, {
-        { "name", "Item", wide = 130, keep = 99, get = function(x) return "|cffffd100" .. x.name .. "|r" .. (x.proven ~= 1 and " |cffffb060(unproven)|r" or "") end },
+        { "name", "Item", wide = 130, keep = 99, get = function(x) return "|cffffd100" .. x.name .. "|r " .. (x.proven == 1 and "|cff8fd0aeStrong|r" or x.proven == 3 and "|cffffb060Early|r" or "|cffff7060Not paying|r") end },
         { "now", "Now", wide = 110, keep = 9, val = function(x) return x.rank end, get = function(x) return x.now end },
         { "buy", "Cheap", wide = 64, keep = 6, val = function(x) return x.toBuy end, get = function(x) return ns.WEEKDAYS[x.cheap + 1]:sub(1, 3) .. " " .. ns.Money(x.low) end },
         { "sell", "Dear", wide = 64, keep = 6, val = function(x) return x.toSell end, get = function(x) return ns.WEEKDAYS[x.dear + 1]:sub(1, 3) .. " " .. ns.Money(x.high) end },
@@ -1873,9 +1879,9 @@ local function build()
             if x.cap and x.units > x.cap then lines[#lines + 1] = ("|cffffb060About %d should sell in time. The other %d are counted at today's price, in case they don't.|r"):format(x.cap, x.units - x.cap) end
             if x.over then lines[#lines + 1] = ("|cffffb060Limited to what your gold buys, keeping 2g back: %d.|r"):format(x.units) end
             if x.strat == "timed" and ns.Rough(x.id) then lines[#lines + 1] = ns.Rough(x.id) end
-            if x.strat == "timed" and x.proven then
-                lines[#lines + 1] = (x.proven == 1 and "|cff8fd0aeProven: %s.|r" or x.proven == 0 and "|cffff7060Not proven: %s.|r" or "|cffffb060Unproven: %s.|r"):format(x.whyProven ~= "" and x.whyProven or "no record")
-            end
+            if x.evidence then table.insert(lines, 1, ns.EvidenceLine(x.evidence)) end
+            if x.halved then table.insert(lines, 2, "|cffffb060Early: half the usual amount until it has more proof.|r") end
+            if not x.measured then lines[#lines + 1] = "|cffaaaaaaThe chance is a rough guess for this kind of trade: not enough practice trades to measure it yet.|r" end
             if x.strat == "timed" then
                 local seen = MarketTrader_Data.honest and MarketTrader_Data.honest[x.days] or MarketTrader_Data.practice and MarketTrader_Data.practice[x.days]
                 local real = seen and seen[1] >= 20

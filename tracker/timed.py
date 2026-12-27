@@ -193,6 +193,28 @@ def _share(rows, ts, end):
     return max(.05, min(SHARE, 5 / max(1, median(n))))
 
 
+def kind_of(c):
+    """What a practice trade is judged as: a suggestion kind ("deal", "craft", ...), "w" for a weekly cycle, or the days of a buy-and-hold."""
+    return c.get("kind") or ("w" if c.get("model") == "week" else c["days"])
+
+
+VERDICT_DAYS, VERDICT_KEEP = 365, 40        # 162: verdicts (no prices) are kept a year, the last 40 for each item and kind
+
+
+def _verdict(record, c, ret, end):
+    v = record.setdefault("verdicts", {})
+    key = f"{kind_of(c)}:{c['id']}"
+    v.setdefault(key, []).append([int(end // DAY), 1 if ret > 0 else 0, ret, 1 if c.get("seed") else 0])
+    v[key] = v[key][-VERDICT_KEEP:]
+
+
+def prune_verdicts(record, now):
+    v = record.get("verdicts", {})
+    for k in list(v):
+        v[k] = [x for x in v[k] if x[0] > (now // DAY) - VERDICT_DAYS]
+        if not v[k]: del v[k]
+
+
 def honest(record, calls, histories, now, cat, cfg):
     book = record.get(HONEST)
     if book is None:                                                  # first run: judge everything the practice record still has
@@ -202,6 +224,7 @@ def honest(record, calls, histories, now, cat, cfg):
             for k in ("end", "sold", "ret"): c.pop(k, None)
     dep_rate = cfg["deposit_percent_of_vendor_price"] / 100
     cut = 1 - cfg["auction_house_cut_percent"] / 100
+    relist = cat.get("relist", {})
     still = []
     for c in book["open"]:
         rows = histories.get(c["id"], [])
@@ -209,7 +232,7 @@ def honest(record, calls, histories, now, cat, cfg):
         if now < end and not any(r[T] > c["ts"] for r in rows): still.append(c); continue
         later = next((r for r in rows if r[T] >= c["ts"] + HOUR - 600 and r[QTY]), None)
         if later is None and now < end: still.append(c); continue
-        cost = max(c["cost"], later[MIN]) if later else c["cost"]
+        cost = round(c["cost"] * 1.03) if c.get("kind") == "craft" else max(c["cost"], later[MIN]) if later else c["cost"]   # ingredients: 3% for prices moving
         share = _share(rows, c["ts"], end)
         got, over, last = 0, None, None
         for r in rows:
@@ -222,41 +245,100 @@ def honest(record, calls, histories, now, cat, cfg):
         part = min(1, got / c["units"])
         dep = cat.get("sells", {}).get(c["id"], 0) * dep_rate
         posts = max(1, -(-((over or end) - c["ts"]) // DAY))          # a day-long listing each day until it sells
-        lost = dep * ((posts - 1) if part >= 1 else posts)
+        # 171: deposits lost: every failed day-long listing, and at least the item's own usual relists (undercut reposts, expiries)
+        lost = dep * max((posts - 1) if part >= 1 else posts, relist.get(c["id"], 0))
         back = part * c["sell"] * cut + (1 - part) * min(c["sell"], last or c["sell"]) * cut - lost
-        book["done"].append({**c, "paid": cost, "end": over or end, "sold": part >= 1, "ret": round((back / cost - 1) * 100, 1)})
-    key = lambda c: ("w" if c.get("model") == "week" else c["days"], c["id"])
-    busy = {key(c) for c in still} | {key(c) for c in book["done"] if c["ts"] + c["days"] * DAY > now}
+        ret = round((back / cost - 1) * 100, 1)
+        book["done"].append({**c, "paid": cost, "end": over or end, "sold": part >= 1, "ret": ret})
+        _verdict(record, c, ret, over or end)
+    busy = {(kind_of(c), c["id"]) for c in still} | {(kind_of(c), c["id"]) for c in book["done"] if c["ts"] + c["days"] * DAY > now}
     for c in calls:
-        if key(c) not in busy: still.append({k: c[k] for k in ("days", "id", "cost", "sell", "units", "model") if k in c} | {"ts": now})
-    book["open"], book["done"] = still, [c for c in book["done"] if c["ts"] > now - KEEP][-5000:]
+        if (kind_of(c), c["id"]) not in busy:
+            still.append({"ts": now} | {k: c[k] for k in ("days", "id", "cost", "sell", "units", "model", "kind", "ts") if k in c}); busy.add((kind_of(c), c["id"]))
+    book["open"], book["done"] = still, [c for c in book["done"] if c["ts"] > now - KEEP][-8000:]
+    prune_verdicts(record, now)
     out = {}
-    for days in list(PERIODS) + ["week"]:
-        done = [c for c in book["done"] if (c.get("model") == "week") == (days == "week") and (days == "week" or c["days"] == days)]; spent = sum(c.get("paid", c["cost"]) * c["units"] for c in done)
-        out[days] = dict(n=len(done), open=sum((c.get("model") == "week") == (days == "week") and (days == "week" or c["days"] == days) for c in still), sold=sum(c["sold"] for c in done), won=sum(c["ret"] > 0 for c in done),
+    kinds = sorted({str(kind_of(c)) for c in book["done"]} | {str(k) for k in PERIODS})
+    for k in kinds:
+        done = [c for c in book["done"] if str(kind_of(c)) == k]; spent = sum(c.get("paid", c["cost"]) * c["units"] for c in done)
+        name = "week" if k == "w" else int(k) if k.isdigit() else k
+        out[name] = dict(n=len(done), open=sum(str(kind_of(c)) == k for c in still), sold=sum(c["sold"] for c in done), won=sum(c["ret"] > 0 for c in done),
                          ret=round(sum(c["ret"] * c.get("paid", c["cost"]) * c["units"] for c in done) / spent, 1) if done else None)
     return out
 
 
-# 154. Proven: an item and length the honest record says has paid. Two losses in a row pause it for a week.
-def proven(record, now):
-    """(days, id) -> (state, why). state: 1 proven, 0 paused or losing, 2 no record yet."""
-    by = {}
-    for c in record.get(HONEST, {}).get("done", []):
-        by.setdefault(("w" if c.get("model") == "week" else c["days"], c["id"]), []).append(c)
+def migrate_verdicts(record):
+    """Once: verdicts for what the honest record had already judged (the weekly ones were judged on the weeks that found them)."""
+    if "verdicts" in record: return
+    record["verdicts"] = {}
+    for c in sorted(record.get(HONEST, {}).get("done", []), key=lambda c: c["end"]):
+        _verdict(record, {**c, "seed": c.get("seed") or c.get("model") == "week"}, c["ret"], c["end"])
+
+
+def seed_chances(record, full, info, now):
+    """161, once: the suggestions the old practice record followed, judged again the honest way (they were made at the time, so they count)."""
+    if record.get("chances_seeded"): return
+    book = record.setdefault(HONEST, {"open": [], "done": []})
+    hold = dict(deal=3, trend=3, gap=2, craft=2)        # not weekday or hourly buys: those wait for their day or hour, which the old record didn't keep
+    for c in record.get("done", []) + record.get("open", []):
+        if c.get("strat") not in hold or c["id"] not in full: continue
+        units = max(1, round((info.get(c["id"], {}).get("sold24") or 0) * .05))
+        book["open"].append(dict(kind=c["strat"], days=hold[c["strat"]], id=c["id"], cost=c["cost"], sell=c["sell"], units=units, ts=c["ts"]))
+    record["chances_seeded"] = True
+
+
+def chance_calls(chances, now=None, tz="UTC"):
+    """Practice calls for the suggestions. A weekday buy is judged until its dear day; an hourly cycle starts at its cheap hour."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    hold = dict(deal=3, trend=3, gap=2, timing=7, craft=2, cycle=1)
+    out = []
+    for c in chances:
+        if c["strat"] not in hold: continue
+        call = dict(kind=c["strat"], days=hold[c["strat"]], id=c["id"], cost=c["cost"], sell=c["sell"], units=c["units"])
+        if c["strat"] == "timing": call["days"] = c.get("gap", 7)
+        if c["strat"] == "cycle" and c.get("hours") and now:
+            t = datetime.fromtimestamp(now, ZoneInfo(tz)).replace(minute=0, second=0, microsecond=0)
+            while t.hour != c["hours"][0] or t.timestamp() < now: t += timedelta(hours=1)
+            call["ts"] = int(t.timestamp())
+        out.append(call)
+    return out
+
+
+# 154, 162, 172. Proof from the verdicts: enough trades made after the pattern was found, paying more than the margin.
+WEEKLY_KINDS = {"w", "7", "timing"}
+
+
+def proven(record, now, margin=10):
+    """key -> dict(state, why, n, won, ret, tight, risky). key is (kind, id) with kind as kind_of gives it.
+    state: 1 proven, 0 losing, paused or under the margin, 2 no record yet, 3 early (paying, not enough trades yet)."""
     out = {}
-    for key, done in by.items():
-        done.sort(key=lambda c: c["end"])
-        spent = sum(c.get("paid", c["cost"]) * c["units"] for c in done)
-        ret = sum(c["ret"] * c.get("paid", c["cost"]) * c["units"] for c in done) / spent if spent else 0
-        if len(done) >= 2 and done[-1]["ret"] <= 0 and done[-2]["ret"] <= 0 and now - done[-1]["end"] < 7 * DAY:
-            out[key] = (0, f"lost the last two times; paused until {7 - int((now - done[-1]['end']) // DAY)} more days pass")
+    for key, vs in record.get("verdicts", {}).items():
+        k, i = key.rsplit(":", 1)
+        kind = int(k) if k.isdigit() else k
+        need = 2 if k in WEEKLY_KINDS else 5
+        real = [v for v in vs if not v[3]]
+        use = real or vs
+        n, won = len(use), sum(v[1] for v in use)
+        ret = sum(v[2] for v in use) / n if n else 0
+        weeks = {}
+        for v in use: weeks.setdefault(v[0] // 7, []).append(v[2])
+        risky = len(weeks) >= 2 and min(sum(x) / len(x) for x in weeks.values()) < 0
+        d = dict(n=len(real), won=sum(v[1] for v in real), ret=round(ret, 1), tight=0 < ret - margin < 5, risky=risky)
+        last2 = real[-2:]
+        if len(last2) == 2 and not last2[0][1] and not last2[1][1] and now // DAY - last2[1][0] < 7:
+            d.update(state=0, why=f"lost the last two times; paused until {7 - int(now // DAY - last2[1][0])} more days pass")
         elif ret <= 0:
-            out[key] = (0, f"{len(done)} practice {'trade' if len(done) == 1 else 'trades'} lost {abs(round(ret))}% on average")
-        elif len(done) < 2:
-            out[key] = (2, "only one practice trade so far")
+            d.update(state=0, why=f"{n} practice {'trade' if n == 1 else 'trades'} lost {abs(round(ret))}% on average")
+        elif ret < margin:
+            d.update(state=0, why=f"pays {round(ret)}% on average after costs, under the {margin}% margin")
+        elif not real:
+            d.update(state=3, why=f"looked good in past weeks ({won} of {n}), not yet judged since it was found")
+        elif len(real) < need:
+            d.update(state=3, why=f"{d['won']} of {len(real)} practice trades paid, {round(ret)}% on average; needs {need}")
         else:
-            out[key] = (1, f"{sum(c['ret'] > 0 for c in done)} of {len(done)} practice trades paid, {round(ret)}% on average")
+            d.update(state=1, why=f"{d['won']} of {len(real)} practice trades paid, {round(ret)}% on average")
+        out[(kind, int(i))] = d
     return out
 
 
@@ -333,5 +415,5 @@ def seed_cycles(record, cycles, full, tz, now):
             dt = datetime.fromtimestamp(r[T], z)
             if dt.weekday() != c["cheap"] or dt.hour < 12 or dt.date() in seen: continue
             seen.add(dt.date())
-            book["open"].append(dict(days=c["gap"], id=i, cost=r[MIN], sell=round(r[MIN] * c["high"] / max(1, c["low"])), units=c.get("units", 1), model="week", ts=r[T]))
+            book["open"].append(dict(days=c["gap"], id=i, cost=r[MIN], sell=round(r[MIN] * c["high"] / max(1, c["low"])), units=c.get("units", 1), model="week", ts=r[T], seed=True))
     record["weekly_seeded"] = True

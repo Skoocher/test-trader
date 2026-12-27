@@ -203,6 +203,8 @@ def data_lua(s, ver=""):
     lines += ["timed={"]                                 # days, item, most to pay, about what each costs, asking price, how many, sold in time out of 100 past times, falling
     for c in s.get("timed", []): lines.append(f"{{{c['days']},{c['id']},{c['buy']},{c['cost']},{c['sell']},{c['units']},{c['hit']},{int(c['falling'])},{num(round(c.get('allow') or 0))},{c.get('odds', c['hit'])},{c.get('proven', 2)},{quote(c.get('why_proven') or '')}}},")
     lines += ["},", "practice={" + ",".join(f"[{d}]={{{p['n']},{p['sold']},{p['won']},{num(p['ret'])}}}" for d, p in s.get("practice", {}).items()) + "},",
+              "evidence={" + ",".join(f"[{quote(k)}]={{{e['state']},{e['n']},{e['won']},{num(e['ret'])},{int(bool(e['tight']))},{int(bool(e['risky']))},{quote(e['why'])}}}" for k, e in sorted(s.get("evidence", {}).items())) + "},",
+              "relist={" + ",".join(f"[{i}]={num(r)}" for i, r in sorted(s.get("relist", {}).items())) + "},",
               "weekly={" + ",".join(f"[{i}]={{{c['cheap']},{c['dear']},{num(c['swing'])},{c['weeks']},{c['held']},{c['low']},{c['high']},{c.get('proven', 2)},{quote(c.get('why') or '')}}}" for i, c in sorted(s.get("weekly", {}).items())) + "},",
               "dmf={" + ",".join(f"[{i}]={{{v[0]},{v[1]}}}" for i, v in sorted(s.get("dmf", {}).items())) + "},",
               "hist={" + ",".join(f"[{i}]={quote(v)}" for i, v in sorted(s.get("hist", {}).items())) + "},",

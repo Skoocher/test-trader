@@ -654,6 +654,17 @@ class Addon(unittest.TestCase):
         self.lua.execute("MarketTrader_Data.timed[1][5] = 7600"); self.assertNotEqual(self.lua.eval("NS.SellList()[1].state"), 3)                                             # hardly better: not worth the wait
         self.setUp(); self.lua.execute(self.BAGS + "; MarketTrader_Data.timed = { { 1, 601, 1000, 1000, 1300, 9, 90, 0 } }"); r = next(x for x in self.lua.eval("NS.BankList()").values() if x.id == 601); self.assertEqual(r.state, 3)
 
+    # 160-162: every kind of trade is judged; only proven ones show, early ones at half the amount and after the proven.
+    def test_evidence_gates_every_kind(self):
+        self.lua.execute(self.TRADES + """; MarketTrader_Data.evidence = { ['1:601'] = { 1, 6, 5, 18, 0, 0, '5 of 6 practice trades paid, 18% on average' },
+            ['1:602'] = { 3, 1, 1, 25, 0, 0, '1 of 1 practice trades paid, 25% on average; needs 5' }, ['1:603'] = { 0, 4, 1, -6, 0, 0, '4 practice trades lost 6% on average' } }""")
+        rows = {r.name: r for r in self.lua.eval("(NS.TradeRows({ kind = 'timed', hold = 1 }))").values()}
+        self.assertEqual(sorted(rows), ["Gem", "Weed"])                                # Fur lost money in practice
+        self.assertEqual(rows["Weed"].hit, 83); self.assertTrue(rows["Weed"].measured)   # 5 of 6, measured
+        self.assertTrue(rows["Gem"].halved); self.assertEqual(rows["Gem"].units, 1)       # early: half of 2
+        self.assertEqual([r.name for r in self.lua.eval("(NS.TradeRows({ kind = 'timed', hold = 1 }))").values()][-1], "Gem")    # early ones last
+        self.lua.execute("MarketTraderDB.ui.unproven = true"); self.assertEqual(len(self.lua.eval("(NS.TradeRows({ kind = 'timed', hold = 1 }))")), 3)
+
     def test_timed_page(self):
         self.lua.execute(self.TRADES + """; MarketTraderDB.trade.kind, MarketTraderDB.trade.hold = 'timed', 1; NS.Open('main'); click('Trades'); P = MarketTraderFrame.Trades; function typed(box, s) if box.Type then box:Type(s) else box.text = s; box.scripts.OnTextChanged(box, true) end end
             R = P.table.rows; function names() local t = {}; for _, r in ipairs(R) do if r:IsVisible() then t[#t + 1] = r.x.name end end return table.concat(t, ',') end

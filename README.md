@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.39.0.
+For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.40.0.
 
 You get two things:
 
@@ -370,6 +370,12 @@ The practice record used to count every suggestion as if you bought at the snaps
 Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a **Buy** button: the first click asks the auction house for the price, the second (**Confirm**) buys. Vendor items say "Vendor: 4c each" and buy at an open vendor. Ingredients of a sub-craft get Buy buttons too, unless buying the sub-craft ready-made is cheaper, in which case that line says so and buys the finished item instead.
 
 Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons are greyed (they still work; hover says why), as are buys the addon suggests waiting on. If a price at Confirm would push the craft under your least profit, or is more than 10% over what was expected, **Confirm** turns orange and its hover gives the numbers. Nothing comes off the list unless you remove it.
+
+## Evidence on every trade (1.40)
+
+Every kind of suggestion (buy-and-hold, deals, trends, gaps, daily and weekly cycles, weekday buys, crafts) is now judged the honest way: you pay the price an hour later, take a fair share of sales, and lose a deposit on each failed listing, as often as that item's listings usually fail (an item twice as hard to sell as most costs twice the relists). Each judged practice trade leaves a verdict (date, item, kind, whether it paid, the return): no prices, kept a year, so proof keeps building past the 30-day limit on auction data.
+
+Each suggestion's hover starts with its evidence: **Strong (n)** when it has paid on enough practice trades made after the pattern was found (5 for daily kinds, 2 for weekly ones) by more than the 10% margin after costs; **Early (n)** when it's paying but has too few, shown at half the amount and after the proven ones; **Not paying** when it loses, is under the margin, or lost the last two times (paused a week). **Tight** marks less than 5% over the margin; **Risky** marks one losing week. The chance shown is measured from the practice trades once there are three or more; until then the hover says it's a rough guess. Only Strong and Early show; **Also show trades without a proven record** in Settings shows the rest. Vendor flips, disenchanting and routes aren't judged this way.
 
 ## Weekly cycles (1.39)
 
