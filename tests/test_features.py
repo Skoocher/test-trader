@@ -1090,3 +1090,53 @@ class Release141(unittest.TestCase):
         self.x("NS.LiveLevels = function(id) return { { 5000, 5 } } end")
         r = [r for r in self.e("(NS.BoardRows())").values() if not r.heading and r.id == 700][0]
         self.assertIsNone(r.stale)
+
+
+class Release142(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # 164: the daily hours for the kind of day; a single weekday needs 80%.
+    def test_day_cycle(self):
+        self.x("""MarketTrader_Data.cycle[700] = { 3, 19, 82, 18, 40, { fs = { 3, 19, 90, 30, 8 }, d1 = { 2, 18, 75, 20, 4 } }, { 90, 95, 100, 100, 110, 120, 85 } }
+            local wd = NS.Weekday(); FRI = T + ((4 - wd) % 7) * 86400; TUE = T + ((1 - wd) % 7) * 86400""")
+        self.assertEqual(self.e("NS.DayCycle(700, FRI).buy"), 3); self.assertEqual(self.e("NS.DayCycle(700, FRI).group"), "fs")
+        self.assertIsNone(self.e("NS.DayCycle(700, TUE)"))                                     # 75% on Tuesdays: not enough for one weekday
+        self.assertIn("Sat 120%", self.e("NS.BusyDays(700)"))
+
+    # 166: sales matched to their purchases by kind; two real losses on plan pause it; off-plan buys don't count.
+    def test_real_results_and_pause(self):
+        self.x("""local function L(s) table.insert(MarketTraderDB.log, s) end
+            MarketTraderDB.log = {}
+            L(('B|%d|Me|700|Peacebloom|10|10000|deal|1200|0|1'):format(T - 6 * 86400)); L(('S|%d|Me|700|Peacebloom|10|9000|0|450'):format(T - 5 * 86400))
+            L(('B|%d|Me|700|Peacebloom|10|10000|deal|1200|0|1'):format(T - 4 * 86400)); L(('S|%d|Me|700|Peacebloom|10|9500|0|475'):format(T - 3 * 86400))
+            L(('B|%d|Me|701|Silverleaf|5|1000|deal|300|0|0'):format(T - 2 * 86400)); L(('S|%d|Me|701|Silverleaf|5|1500|0|75'):format(T - 1 * 86400))""")
+        self.assertEqual(self.e("NS.RealResultsNow().kinds.deal.n"), 3); self.assertEqual(self.e("NS.RealResultsNow().kinds.deal.off"), 1)
+        self.assertIn("lost", self.e("NS.RealPause('deal', 700)")); self.assertIsNone(self.e("NS.RealPause('deal', 701)"))
+        self.assertEqual(self.e("NS.Evidence('deal', 700).state"), 0)
+        self.assertEqual(self.e("NS.Discipline().off"), 1)
+        self.x("NS.Open('main'); click('Investments'); click('By kind')"); self.assertIn("1 off plan", self.e("PLAIN(MarketTraderFrame.Real.note.text)"))
+
+    # 170: break-even, relists that still pay, one listing only, and holding a weekly-cycle buy for next week's dear day.
+    def test_exit_plans(self):
+        self.x("NS.DepositEach = function() return 100 end")
+        e = self.e("NS.ExitPlan({ id = 700, n = 10, each = 1000, sell = 1500, nowEach = 900 }, 'deal')")
+        self.assertGreater(e.relists, 0); self.assertFalse(e.oneOnly); self.assertGreater(e.breakEven, 1000)
+        e = self.e("NS.ExitPlan({ id = 700, n = 10, each = 1000, sell = 1080, nowEach = 900 }, 'deal')")
+        self.assertTrue(e.oneOnly)
+        self.x("local wd = NS.Weekday(); MarketTrader_Data.weekly = { [700] = { (wd + 5) % 7, (wd + 3) % 7, 24, 3, 3, 900, 1500, 1, 'ok' } }")
+        e = self.e("NS.ExitPlan({ id = 700, n = 10, each = 1000, sell = 1500, nowEach = 900, ts = T - 4 * 86400 }, 'week')")
+        self.assertIsNotNone(e.holdTo); self.assertIn("Hold for", e.why)
+        self.assertIn("Costly to relist", self.e("NS.RelistWarn(700, 150)")); self.assertIsNone(self.e("NS.RelistWarn(700, 5000)"))
+
+    # 173: an event coming up brings its past buys to the board (Early until it repeats); the calendar and test realm notes show below.
+    def test_board_events(self):
+        self.x("""NS.TradeRows = function() return {} end; MarketTrader_Data.weekly = {}
+            MarketTrader_Data.calendar = { { T + 4 * 86400, T + 11 * 86400, 'Darkmoon Faire (Elwynn Forest)', 'dmf' } }
+            MarketTrader_Data.evplans = { dmf = { { 700, 1, 1, 30, 0 } } }
+            MarketTrader_Data.speculative = { { T - 86400, 'Black Lotus now drops more often.', 'more', { 701 } } }""")
+        rows = [r for r in self.e("(NS.BoardRows())").values()]
+        buy = [r for r in rows if not r.heading and r.act == "Buy"][0]
+        self.assertEqual(buy.id, 700); self.assertEqual(buy.evidence.state, 3); self.assertEqual(buy.at, self.e("T + 86400"))
+        self.assertIn("Coming up", [r.name for r in rows if r.heading])
+        self.assertTrue(any(r.speculative for r in rows if not r.heading)); self.assertTrue(any(r.calendar for r in rows if not r.heading))
+        self.assertIn("Speculative", self.e("NS.SpeculativeFor(701)[1]"))

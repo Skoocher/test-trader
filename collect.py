@@ -1,6 +1,7 @@
 """Runs every hour: read the auction house, compare with last time, score the strategies, refresh the dashboard and addon."""
 import copy, json, os, shutil, sys, time, zlib
 from tracker import addon, analysis, calibrate, catalog, daily, gather, gear, listing, news, movement, seed, strategies, timed, workshop
+from tracker import events as calendar
 from tracker.blizzard import ApiError, Blizzard
 from tracker.store import Store, read, write
 
@@ -56,7 +57,7 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=
     hist = {i: line for i, rows in full.items() if rows and (info.get(i, {}).get("sold24") or 0) > 0 for line in [analysis.history_line(rows, now)] if line}   # 155: in game
     used = {i for r in cat["recipes"] for i, _ in r["reagents"]}                    # ingredients: when each is usually cheapest, for the watch list
     cheap = {i: c for i in used if i in histories for c in [analysis.cheap_times(histories[i], now, cfg["timezone"])] if c}
-    supply = {i: e["ts"] for e in sorted((told or {}).get("entries", []), key=lambda e: e["ts"]) if e.get("way") == "more" and now - e["ts"] <= news.ADVICE for i in e["ids"]}
+    supply = {i: e["ts"] for e in sorted((told or {}).get("entries", []), key=lambda e: e["ts"]) if e.get("way") == "more" and not e.get("ptr") and now - e["ts"] <= news.ADVICE for i in e["ids"]}
     cat["relist"] = analysis.relist_rates(full, now, cfg["failed_posts_per_sale"])          # 171: each item's own relists
     crafts = analysis.crafting(cat, books, info, cfg)
     chances = [c for c in strategies.find(cat, info, books, histories, crafts, other, now, cfg, hours) if not (c["strat"] in ("deal", "trend", "timing", "gap", "cycle") and c["id"] in stop)
@@ -81,6 +82,8 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=
     for c in calls: e = good.get((c["days"], c["id"]), none); c["proven"], c["why_proven"] = e["state"], e["why"]
     for i, c in weekly.items(): e = good.get(("w", i), none); c["proven"], c["why"] = e["state"], e["why"]
     evidence = {f"{k}:{i}": e for (k, i), e in good.items() if i in info}
+    calendar.learn(record, full, now, cfg["auction_house_cut_percent"] / 100, {i: d.get("sold24") for i, d in info.items()})     # 173
+    evplans = {k: [p for p in ps if p[0] in info] for k, ps in calendar.plans(record, now).items()}
     made = [c for c in workshop.find(cat, info, books, pasts, cfg) if c["id"] not in stop]
     lots = {i: t for i, p in pasts.items() if i in info and (info[i].get("sold24") or 0) >= 5 for t in [listing.table_for(p)] if t}     # batch sizes for the Sell panel
     made_score = timed.score(record, [c for c in made if c["std"]], full, now, cat, cfg, "crafted")
@@ -101,7 +104,9 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=
                 pays={i: v for i, v in cat.get("sells", {}).items() if i in info},
                 news=news.measure(told, full, now, {i: d.get("sold24") for i, d in info.items()}), news_read=(told or {}).get("read"), news_error=(told or {}).get("error"),
                 paused={i: [p[1], p[2]] for i, p in stop.items() if i in info}, cheap=cheap, supply=supply, lots=lots,
-                reset=list(cfg["weekly_reset"]), events=news.events(told, now, cfg["raid_openings"]))
+                reset=list(cfg["weekly_reset"]), events=news.events(told, now, cfg["raid_openings"]),
+                calendar=calendar.calendar(now), evplans=evplans, announced=calendar.ANNOUNCED,
+                speculative=[e for e in (told or {}).get("entries", []) if e.get("ptr") and now - e["ts"] <= 30 * 86400][:30])
 
 
 # 156: the Darkmoon cards and decks are single auctions (not stacked goods), so their prices are read straight from the listings.

@@ -781,12 +781,16 @@ class Release120(unittest.TestCase):
         hours = {1: analysis.best_hours(self.cycle_rows(), self.NOW, "UTC")}
         find = lambda h, **d: [c for c in strategies.find({"vendor": {}, "sells": {}, "recipes": [], "items": {1: dict(name="Herb", cat="Herb")}}, {1: {**info, **d}}, {1: [(1000, 500)]}, {1: []}, [], None, self.NOW, {**cfg, "min_chance_profit_copper": 0}, h) if c["strat"] == "cycle"]
         c = find(hours)[0]
-        self.assertAlmostEqual(c["buy"], 1000 * hours[1]["curve"][3] / 1000 * 1.02, delta=1); self.assertIn("Usually cheapest around 03:00", c["why"]); self.assertEqual(c["hours"][:3], [3, hours[1]["sell"], 100])
-        self.assertEqual(find({1: {**hours[1], "held": 60}}), [])                                            # doesn't hold often enough
+        p = analysis.day_pattern(hours[1]["groups"], analysis.local(self.NOW, "UTC")[1])
+        self.assertAlmostEqual(c["buy"], 1000 * p["low"] / 1000 * 1.02, delta=1); self.assertIn("usually cheapest around 03:00", c["why"]); self.assertEqual(c["hours"][:3], [3, p["sell"], 100])
+        self.assertIn(c["group"], ("wk", "fs", "su")); self.assertTrue(c["why"].startswith("On "))
+        weak = {k: ({**v, "held": 60} if k != "busy" else v) for k, v in hours[1]["groups"].items()}
+        self.assertEqual(find({1: {**hours[1], "groups": weak}}), [])                                     # 164: doesn't hold often enough on this kind of day
         self.assertEqual(find({}), [])
         from tests.test_addon import SUMMARY
         lua = addon.data_lua({**SUMMARY, "items": [{**SUMMARY["items"][0], "timing": {**hours[1], "days": 28}}]})
-        self.assertIn("cycle={\n[%d]={3,%d,100,11,59}," % (SUMMARY["items"][0]["id"], hours[1]["sell"]), lua)
+        self.assertIn("cycle={\n[%d]={3,%d,100,11,59,{" % (SUMMARY["items"][0]["id"], hours[1]["sell"]), lua)
+        self.assertIn("wk={3,", lua); self.assertIn("busy" not in lua and "}," or "", lua)
 
 
 class Release121(unittest.TestCase):
@@ -995,3 +999,68 @@ class WeeklyCycle(unittest.TestCase):
         self.assertEqual((c["cheap"], c["dear"]), (5, 2)); self.assertGreaterEqual(c["swing"], 25); self.assertEqual(c["held"], c["weeks"])
         flat = [[r[0], 1000, 1000, 1000, 100, 10, 20, 0, 0, 0] for r in rows]
         self.assertEqual(timed.weekly_cycles({1: flat}, {1: {"sold24": 500}}, rows[-1][0], "UTC"), {})
+
+
+class Release142(unittest.TestCase):
+    """164, 165, 173."""
+    START = 1795996800                                                       # Monday 30 November 2026, 00:00 UTC
+
+    def rows(self, days=28, weekend_only=False, cheap_min=False):
+        from datetime import datetime, timezone
+        out = []
+        for k in range(days * 24):
+            t = self.START + k * H; d = datetime.fromtimestamp(t, timezone.utc); wd, h = d.weekday(), d.hour
+            swing = wd in (4, 5) or not weekend_only
+            low = 800 if swing and h == 3 else 1200 if swing and 18 <= h <= 20 else 1000
+            out.append([t, 100 if cheap_min else low, low, low, 500, 9, 10 if 18 <= h <= 20 else 2, 0, 0, 0])
+        return out
+
+    # 164: the daily swing is worked out for each kind of day; a weekend-only swing doesn't show on a Tuesday.
+    def test_day_groups(self):
+        rows = self.rows(weekend_only=True); now = rows[-1][0]
+        g = analysis.day_patterns(rows, now, "UTC")
+        self.assertIn("fs", g); self.assertEqual((g["fs"]["buy"], g["fs"]["sell"]), (3, 19)); self.assertEqual(g["fs"]["held"], 100)
+        self.assertNotIn("wk", g)                                                         # no swing Monday to Thursday
+        self.assertIsNone(analysis.day_pattern(g, 1)); self.assertEqual(analysis.day_pattern(g, 4)["group"], "fs")
+        self.assertEqual(len(g["busy"]), 7)
+        self.assertEqual(analysis.day_pattern(analysis.day_patterns(self.rows(), now, "UTC"), 1)["own"], "wk")   # every day: its group first
+
+    # 165: weekly cycles use the main price, not the single cheapest unit, and no more than are usually there.
+    def test_weekly_main_price_and_amount(self):
+        from tracker import timed
+        from datetime import datetime, timezone
+        rows = []
+        for h in range(24 * 28):
+            t = self.START + h * 3600; wd = datetime.fromtimestamp(t, timezone.utc).weekday()
+            price = int(1000 * (0.85 if wd == 5 else 1.15 if wd == 2 else 1.0))
+            rows.append([t, 5, price, price, 200, 10, 20, 0, 0, 0])                         # one odd unit at 5c the whole time
+        c = timed.weekly_cycle(rows, rows[-1][0], "UTC")
+        self.assertEqual((c["cheap"], c["dear"]), (5, 2)); self.assertEqual(c["there"], 20); self.assertGreater(c["low"], 500)
+        out = timed.weekly_cycles({1: rows}, {1: {"sold24": 2000}}, rows[-1][0], "UTC")
+        self.assertEqual(out[1]["units"], 20)                                              # a twentieth of sales would be 100
+
+    # 173: a past event leaves verdicts (no prices); its kind's plan shows the week before the next one, Early until it repeats.
+    def test_events_learn_and_plan(self):
+        from tracker import events
+        s = events._ts("2026-12-07 04:00")
+        rows = [[t, 1000 if t < s else 1400, 1000 if t < s else 1400, 1000, 100, 9, 20, 0, 0, 0] for t in range(s - 5 * 86400, s + 6 * 86400, 3600)]
+        flat = [[t, 1000, 1000, 1000, 100, 9, 20, 0, 0, 0] for t, *_ in rows]
+        record = {}
+        events.learn(record, {1: rows, 2: flat}, s + 8 * 86400, .05, {1: 500, 2: 500})
+        self.assertEqual([v[1] for v in record["event_verdicts"]["dmf:1"]], [1]); self.assertEqual(record["event_verdicts"]["dmf:2"][0][1], 0)
+        self.assertNotIn("1000", json.dumps(record["event_verdicts"]["dmf:1"]))                # a return, not a price
+        events.learn(record, {1: rows}, s + 8 * 86400, .05, {1: 500}); self.assertEqual(len(record["event_verdicts"]["dmf:1"]), 1)   # once per event
+        p = events.plans(record, events._ts("2027-01-01 04:00"))
+        self.assertEqual(p["dmf"][0][:3], (1, 1, 1)); self.assertFalse(p["dmf"][0][4])     # one event: Early
+        self.assertNotIn(2, [x[0] for x in p["dmf"]])
+
+    # 173: test realm notes are read with the hotfixes but never pause anything.
+    def test_test_realm_notes_never_pause(self):
+        from tracker import news
+        e = dict(key="k", ts=1797000000, date="2026-12-16", section="", text="Dreamfoil now drops twice as often.", way="more", strong=True, ids=[13463], url="u", ptr=True)
+        self.assertEqual(news.paused({"entries": [e]}, 1797000000 + 3600, []), {})
+        self.assertIn(13463, news.paused({"entries": [{**e, "ptr": False}]}, 1797000000 + 3600, []))
+        topics = {"topic_list": {"topics": [{"id": 9, "title": "WoW Forever 1.60.2 PTR Development Notes", "created_at": "2026-12-16T18:00:00.000Z"},
+                                            {"id": 8, "title": "Midnight PTR Development Notes", "created_at": "2026-12-16T18:00:00.000Z"}]}}
+        found = news.discover({}, 1797000000, get=lambda url: topics)
+        self.assertEqual(list(found), ["9"]); self.assertTrue(found["9"]["ptr"])

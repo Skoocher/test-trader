@@ -30,14 +30,14 @@ function ns.TradePlan(x)
     return (KINDTEXT[x.strat] or "") .. " " .. (x.deal or "") .. "."
 end
 local ORDER = { "timed", "cycle", "deal", "craft", "disenchant", "vendor", "route", "timing", "trend", "gap" }
-local PAGES = { "Board", "Today", "Trades", "Cycles", "Crafting", "Professions", "Recipes", "Investments", "Auctions", "Bank", "Stock", "Shopping", "Kits", "Results", "Account", "Ledger", "Sell", "Export", "Settings" }
+local PAGES = { "Board", "Today", "Trades", "Cycles", "Crafting", "Professions", "Recipes", "Investments", "Auctions", "Bank", "Stock", "Shopping", "Kits", "Results", "Real", "Account", "Ledger", "Sell", "Export", "Settings" }
 -- The buttons along the top, and the smaller ones under them for pages that share a button: { label, page, view }.
 local GROUPS = {
     { "Action board", { { "Action board", "Board" }, { "Today's steps", "Today" } } }, { "Trades", { { "Suggestions", "Trades" }, { "Weekly cycles", "Cycles" } } },
     { "Crafting", { { "Crafting", "Crafting" }, { "Professions", "Professions" }, { "Recipes", "Recipes" } } },
     { "Shopping", { { "Shopping list", "Shopping", "list" }, { "Alerts", "Shopping", "alerts" }, { "Kits", "Kits" } } },
     { "My goods", { { "Stock", "Stock" }, { "Bank", "Bank" }, { "Auctions", "Auctions" }, { "Account", "Account" }, { "Ledger", "Ledger" } } },
-    { "Investments", { { "Holding", "Investments" }, { "Results", "Results" } } },
+    { "Investments", { { "Holding", "Investments" }, { "Results", "Results" }, { "By kind", "Real" } } },
     { "Sell", { { "Sell", "Sell" } } },
     { "Settings", { { "Settings", "Settings" }, { "Export", "Export" } } },
 }
@@ -79,7 +79,8 @@ local function chanceRow(x)
     local rough = can and ns.Rough(x[2])
     local row = { c = x, strat = x[1], id = x[2], name = d and d.name or ns.GoodName(x[2]), kind = LABEL[x[1]] or x[1], limit = limit, price = limit, sell = x[4], cap = x[5], units = x[5], profit = x[6], risk = x[8], can = can, vendor = x[1] == "vendor",
         key = "c:" .. x[1] .. ":" .. x[2], days = ns.HOLD_DAYS[x[1]] or 3, prof = x[11],
-        held = x[1] == "cycle" and MarketTrader_Data.cycle and MarketTrader_Data.cycle[x[2]] and MarketTrader_Data.cycle[x[2]][3] or nil,
+        held = x[1] == "cycle" and (select(2, ns.NextDayCycle(x[2])) or ns.CycleOf(x[2]) and { held = ns.CycleOf(x[2])[3] } or {}).held or nil,
+        evkind = x[1] == "cycle" and "cycle-" .. (x[14] or "wk") or nil,                 -- 164: proof for each kind of day
         deal = (x[1] == "craft" and "Craft %d, cost %s, sell %s" or x[1] == "disenchant" and "Craft %d, cost %s, dust etc. %s" or x[1] == "vendor" and "Buy %d up to %s, vendor %s" or "Buy %d up to %s, sell %s"):format(x[5], ns.Money(x[3]), ns.Money(x[4])),
         why = (rough or why) .. (rough and " Profit up to " or " Profit about ") .. ns.Money(x[6]) .. ". Risk: " .. x[8]:lower() .. "." }
     if can then
@@ -111,7 +112,7 @@ local function tradeRows(F)
     local out, all, ids, kinds = {}, 0, {}, {}
     local function keep(r)
         -- 160-162: every kind is judged honestly; only proven ones show (early ones at half the amount, after the proven)
-        local e = ns.Evidence(r.strat == "timed" and tostring(r.days) or r.strat, r.id)
+        local e = ns.Evidence(r.evkind or (r.strat == "timed" and tostring(r.days) or r.strat), r.id)
         if not ns.EvidenceShows(e) then return end
         r.evidence = e
         if e and e.state == 3 and not r.halved then
@@ -1143,7 +1144,7 @@ local function layoutMain(f)
     local iw, ih = splitPane(f.Investments, w, high, t)
     STOCK_ROWS, SHOP_ROWS, INVEST_ROWS = fitList(f.Stock, w, high, t), fitList(f.Shopping, sw, sh2, t), fitList(f.Investments, iw, ih, t)
     TODAY_ROWS, RECIPE_ROWS = fitList(f.Today, w, high, t), fitList(f.Recipes, w, high, t)
-    f.Board.rowsFit = fitList(f.Board, w, high, t)
+    f.Board.rowsFit, f.Real.rowsFit = fitList(f.Board, w, high, t), fitList(f.Real, w, high, t)
     f.Account.rowsFit, f.Ledger.rowsFit = fitList(f.Account, w, high, t), fitList(f.Ledger, w, high, t)
     fitSell(f.Sell, w, low, t)
     if f.Professions then f.Professions.P.layout(12, 0, w - 24, high - 24, t) end
@@ -1180,38 +1181,108 @@ local function boardPage()
     end
     local function grey(x, s) return (x.dropped or x.stale) and ("|cff777777" .. tostring(s):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. "|r") or s end
     B.table = ns.Table(B, {
-        { "when", "When", wide = 82, keep = 7, get = function(x) if x.heading then return "|cffd8c98a" .. x.name .. "|r" end; return grey(x, x.anyTime and (ns.BoardWhen(x.at, ns.now()):match("^%a+") .. " (any time)") or ns.BoardWhen(x.at, ns.now())) end },
-        { "act", "Do", wide = 40, keep = 8, get = function(x) return grey(x, (x.act == "Buy" and "|cff8fd0aeBuy|r" or "|cffffd100Post|r")) end },
-        { "name", "Item", wide = 130, keep = 99, get = function(x) return grey(x, "|cffffffff" .. x.name .. "|r" .. (x.new and " |cff66ccffNew|r" or "") .. (x.moved and " |cffffb060Moved|r" or "")) end },
+        { "when", "When", wide = 82, keep = 7, get = function(x) if x.heading then return "|cffd8c98a" .. x.name .. "|r" end
+            if x.speculative then return "|cff999999No date|r" end
+            if x.calendar then return x.at <= ns.now() and "|cff8fd0aeOn now|r" or ns.BoardWhen(x.at, ns.now()) end
+            return grey(x, x.anyTime and (ns.BoardWhen(x.at, ns.now()):match("^%a+") .. " (any time)") or ns.BoardWhen(x.at, ns.now())) end },
+        { "act", "Do", wide = 40, keep = 8, get = function(x) if x.heading then return "" end; if x.calendar or x.speculative then return "|cff80c8ff" .. x.act .. "|r" end; return grey(x, (x.act == "Buy" and "|cff8fd0aeBuy|r" or x.act == "Make" and "|cffe0a0ffMake|r" or "|cffffd100Post|r")) end },
+        { "name", "Item", wide = 130, keep = 99, get = function(x)
+            if x.heading then return "" end
+            if x.calendar then return "|cffffffff" .. x.name .. "|r" .. (x.confirmed == true and " |cff8fd0ae(in game calendar)|r" or x.confirmed == false and " |cffffb060(not in game calendar)|r" or "") end
+            if x.speculative then return "|cffaaaaaa" .. x.name .. "|r" end
+            return grey(x, "|cffffffff" .. x.name .. "|r" .. (x.new and " |cff66ccffNew|r" or "") .. (x.moved and " |cffffb060Moved|r" or "")) end },
         { "n", "Amount", wide = 44, keep = 6, right = true, get = function(x) return x.n and grey(x, tostring(x.n)) or "" end },
-        { "price", "Price", wide = 70, keep = 5, right = true, get = function(x) if x.act == "Buy" then return x.limit and grey(x, "up to " .. ns.Money(x.limit)) or "" end; return x.price and grey(x, ns.Money(x.price)) or "" end },
+        { "price", "Price", wide = 70, keep = 5, right = true, get = function(x) if x.act == "Make" then return x.cost and grey(x, "costs " .. ns.Money(x.cost)) or "" end; if x.act == "Buy" then return x.limit and grey(x, "up to " .. ns.Money(x.limit)) or "" end; return x.price and grey(x, ns.Money(x.price)) or "" end },
         { "profit", "Profit", wide = 64, keep = 9, right = true, val = function(x) return num(x.profit) end, get = function(x) return x.profit and grey(x, ns.Signed(math.floor(x.profit))) or "" end },
-        { "evidence", "Evidence", wide = 80, keep = 4, get = function(x) if x.dropped or x.stale then return "|cff777777–|r" end; if x.held then return "|cffaaaaaaYou hold it|r" end; return ns.EvidenceLabel(x.evidence) end },
+        { "evidence", "Evidence", wide = 80, keep = 4, get = function(x) if x.heading or x.calendar then return "" end; if x.speculative then return "|cff999999Speculative|r" end; if x.dropped or x.stale then return "|cff777777–|r" end; if x.held then return "|cffaaaaaaYou hold it|r" end; return ns.EvidenceLabel(x.evidence) end },
     }, { name = "board", button = 60, nosort = true,
         heading = function(x) return x.heading end,
         state = function(x) return (x.dropped or x.stale) and nil or x.act == "Buy" and x.part == 1 and "good" or x.act == "Post" and x.part == 1 and "warn" or nil end,
         tip = function(x)
             if x.dropped then return x.name, { x.dropped .. "." } end
-            local t = { ("%s %s %s · %s."):format(x.act, x.n or "", x.name, x.act == "Buy" and ("no more than %s each"):format(ns.Money(x.limit or 0)) or ("at %s each"):format(ns.Money(x.price or 0))) }
+            if x.calendar then
+                return x.name, { ("%s to %s."):format(date("%A %d %b %H:%M", x.at), date("%A %d %b %H:%M", x.ends)),
+                    x.confirmed == true and "The in-game calendar lists it." or x.confirmed == false and "|cffffb060The in-game calendar doesn't list it on that day: check the date.|r" or "Open the in-game calendar once to check this date.",
+                    "Buys for it show on the board in the week before, once a past event of this kind has paid." }
+            end
+            if x.speculative then
+                local t = { x.name, "|cffaaaaaaSpeculative: announced or on the test realm, with no live date. Notes only; the board never suggests buying on it, and it's dropped when the change goes live.|r" }
+                if x.ids then local names = {}; for k, i in ipairs(x.ids) do if k > 8 then break end; names[#names + 1] = ns.GoodName(i) end; if #names > 0 then t[#t + 1] = "Names: " .. table.concat(names, ", ") end end
+                return x.posted and ("Test realm note, " .. date("%d %b", x.posted)) or "Announced", t
+            end
+            local t = { ("%s %s %s · %s."):format(x.act, x.n or "", x.name, x.act == "Buy" and ("no more than %s each"):format(ns.Money(x.limit or 0)) or x.act == "Make" and ("about %s each to make"):format(ns.Money(x.cost or 0)) or ("at %s each"):format(ns.Money(x.price or 0))) }
             if x.stale then t[#t + 1] = "|cffff7060" .. x.stale .. ".|r" end
             if x.moved then t[#t + 1] = "|cffffb060" .. x.moved .. ".|r" end
             if x.profit then t[#t + 1] = ("Profit after the cut, deposits and usual relists: %s."):format(ns.Signed(math.floor(x.profit))) end
             if x.note and x.note ~= "" then t[#t + 1] = x.note end
             if x.evidence then t[#t + 1] = ns.EvidenceLine(x.evidence) end
+            local warn = x.act == "Buy" and x.n and num(x.n) > 0 and ns.RelistWarn(x.id, num(x.profit) / num(x.n)) or nil
+            if warn then t[#t + 1] = warn end
+            if x.hold and x.hold.exit then for _, l in ipairs(x.hold.exit.lines) do t[#t + 1] = l end end
+            for _, l in ipairs(ns.SpeculativeFor(x.id) or {}) do t[#t + 1] = l end
             return x.name, t
         end,
-        item = function(x) return not x.heading and x.id or false end,
+        item = function(x) return not x.heading and num(x.id) > 0 and not x.speculative and x.id or false end,
         buttons = {
-            { function(x) local o = ns.Offer(); if x.act == "Buy" then return o and o.id == x.id and o.stage == "offer" and "Confirm" or "Buy" end; return "Post" end,
-              function(x) return not x.heading and not x.dropped and not x.stale and x.part == 1 and (x.act == "Post" and ns.InvestReady(x.hold) or x.act == "Buy" and ns.atAuctionHouse) end,
+            { function(x) local o = ns.Offer(); if x.act == "Buy" then return o and o.id == x.id and o.stage == "offer" and "Confirm" or "Buy" end; return x.act == "Make" and "Make" or "Post" end,
+              function(x) return not x.heading and not x.dropped and not x.stale and x.part == 1 and (x.act == "Post" and ns.InvestReady(x.hold) or x.act == "Make" or x.act == "Buy" and ns.atAuctionHouse) end,
               function(x)
-                  if x.act == "Buy" then ns.TradeBuy(x.trade or x.cycle, say(B))
+                  if x.act == "Make" then said = ns.AddJob(x.id, num(x.n), "Action board"); ns.Refresh()
+                  elseif x.act == "Buy" then ns.TradeBuy(x.trade or x.cycle, say(B))
                   else said = ns.ListInvestment(x.id); ns.Refresh() end
               end,
               look = function(x) local o = ns.Offer(); if x.act == "Buy" and o and o.id == x.id and o.stage == "offer" then return o.warn and "warn" or nil end end,
-              tip = function(x) return x.act, { x.act == "Buy" and "First click asks the auction house for the price; Confirm buys." or "Puts it on the Sell page at its planned price." } end },
-            { "Search", function(x) return not x.heading and ns.atAuctionHouse end, function(x) said = ns.ShopSearch(x.name); ns.Refresh() end,
+              tip = function(x) return x.act, { x.act == "Buy" and "First click asks the auction house for the price; Confirm buys." or x.act == "Make" and "Adds it to your crafting list; the shopping list gets what it needs." or "Puts it on the Sell page at its planned price." } end },
+            { "Search", function(x) return not x.heading and not x.calendar and not x.speculative and ns.atAuctionHouse end, function(x) said = ns.ShopSearch(x.name); ns.Refresh() end,
               tip = function() return "Search", { "Shows it in the auction house window." } end } } })
+end
+
+-- 166, 167. Real results by kind: each sale matched to the purchases it came from, beside the practice record; discipline on top.
+local PRACTICE = { timed1 = 1, timed3 = 3, timed7 = 7, week = "week" }
+local function realPage()
+    local R = listPage("Real", function() end)
+    function R.head(w, t) at(R.note, 14, -2 * t, -14); return 44 * t end
+    local function pct(v) return v and ((v >= 0 and "+" or "") .. math.floor(v + .5) .. "%") or "–" end
+    R.table = ns.Table(R, {
+        { "kind", "Kind", wide = 110, keep = 99, get = function(x) return "|cffffffff" .. (ns.KIND_NAME[x.k] or x.k) .. "|r" end },
+        { "n", "Trades", wide = 46, keep = 8, right = true, val = function(x) return x.n end, get = function(x) return tostring(x.n) end },
+        { "won", "Paid", wide = 40, keep = 5, right = true, val = function(x) return x.won end, get = function(x) return tostring(x.won) end },
+        { "profit", "Profit", wide = 70, keep = 9, right = true, val = function(x) return x.profit end, get = function(x) return ns.Signed(math.floor(x.profit)) end },
+        { "ret", "Return", wide = 50, keep = 7, right = true, val = function(x) return x.ret end, get = function(x) return pct(x.ret) end },
+        { "practice", "Practice", wide = 56, keep = 4, right = true, val = function(x) return x.practice or -999 end, get = function(x) return pct(x.practice) end },
+        { "off", "Off plan", wide = 52, keep = 3, right = true, get = function(x) return x.off > 0 and "|cffffb060" .. x.off .. "|r" or "0" end },
+    }, { name = "real",
+        state = function(x) return x.ret >= 10 and "good" or x.ret < 0 and "bad" or "warn" end,
+        tip = function(x)
+            local t = { ("%d finished trade%s in 30 days: %d paid, %s on %s spent."):format(x.n, x.n == 1 and "" or "s", x.won, ns.Signed(math.floor(x.profit)), ns.Money(math.floor(x.spent))) }
+            if x.practice then t[#t + 1] = ("Practice trades of this kind returned %s after costs."):format(pct(x.practice)) end
+            if x.off > 0 then t[#t + 1] = ("|cffffb060%d were bought off plan (not through a Buy button): they don't count for or against a pattern.|r"):format(x.off) end
+            for _, it in ipairs(x.top) do t[#t + 1] = ("%s: %s"):format(ns.GoodName(it.id), ns.Signed(math.floor(it.profit))) end
+            return ns.KIND_NAME[x.k] or x.k, t
+        end })
+end
+local function drawReal()
+    local p = win.Real
+    local list = keep("real", function()
+        local real, out = ns.RealResults(30 * 86400), {}
+        for k, K in pairs(real.kinds) do
+            local h = MarketTrader_Data.honest and MarketTrader_Data.honest[PRACTICE[k] or k]
+            local top, by = {}, {}
+            for _, t in ipairs(real.trades) do if t.kind == k then by[t.id] = (by[t.id] or 0) + t.profit end end
+            for id, v in pairs(by) do top[#top + 1] = { id = id, profit = v } end
+            table.sort(top, function(a, b) return a.profit > b.profit end)
+            out[#out + 1] = { k = k, n = K.n, won = K.won, profit = K.profit, spent = K.spent, off = K.off, ret = K.spent > 0 and K.profit / K.spent * 100 or 0,
+                practice = h and num(h[4]) or nil, top = top, id = 0 }
+        end
+        table.sort(out, function(a, b) return a.profit > b.profit end)
+        return out, real
+    end)
+    local off = span(p, #list, p.rowsFit or 6)
+    local d, own = ns.Discipline(30 * 86400), ns.RealResults(30 * 86400).own
+    p.note:SetText(("Discipline: %d buys on plan, %d off plan, %d planned buys missed (missed ones don't count against an item).\n|cffaaaaaa%s|r"):format(d.on, d.off, d.missed,
+        own.sold + own.back > 0 and ("Your own listings: %d sold, %d came back (%d%% sold). Sale chances elsewhere are estimates."):format(own.sold, own.back, math.floor(own.sold / (own.sold + own.back) * 100 + .5))
+        or (#list == 0 and "No finished trades yet: a trade counts once all of it has sold." or "A trade counts once all of it has sold; failed listings' deposits are included.")))
+    p.table.fill(list, off)
 end
 
 local function drawBoard()
@@ -1221,8 +1292,12 @@ local function drawBoard()
     local gold = num(GetMoney and GetMoney() or 0)
     local nowN = 0; for _, x in ipairs(list) do if not x.heading and x.part == 1 and not x.dropped and not x.stale then nowN = nowN + 1 end end
     p.check:SetEnabled(ns.atAuctionHouse and true or false)
-    p.note:SetText(said or ("%d to do now · buys here would use %s of your %s · prices %s old\n|cffaaaaaaProfit is after the cut, deposits and usual relists. Greyed: no longer pays, with why on hover.|r"):format(
-        nowN, ns.Money(math.floor(spend)), ns.Money(gold), ns.AgeText and MarketTrader_Data.ts and ns.AgeText(MarketTrader_Data.ts):gsub(" ago", "") or "?"))
+    local coming = "Profit is after the cut, deposits and usual relists. Greyed: no longer pays, with why on hover."
+    for _, ev in ipairs(MarketTrader_Data.calendar or {}) do            -- 173: the next event
+        if ev[1] > ns.now() then coming = ("Next event: %s, %s."):format(ev[3], date("%a %d %b", ev[1])) .. " Profit is after all costs."; break end
+    end
+    p.note:SetText(said or ("%d to do now · buys here would use %s of your %s · prices %s old\n|cffaaaaaa%s|r"):format(
+        nowN, ns.Money(math.floor(spend)), ns.Money(gold), ns.AgeText and MarketTrader_Data.ts and (ns.AgeText(MarketTrader_Data.ts):gsub(" ago", "")) or "?", coming))
     p.table.fill(list, off)
 end
 
@@ -1250,7 +1325,7 @@ local function cyclesPage()
         tip = function(x)
             local t = { ("Usually cheapest on %s (about %s) and dearest on %s (about %s): a %d%% swing, the same way in %d of %d weeks."):format(ns.WEEKDAYS[x.cheap + 1], ns.Money(x.low), ns.WEEKDAYS[x.dear + 1], ns.Money(x.high), math.floor(x.swing + .5), x.held, x.weeks),
                 (x.proven == 1 and "|cff8fd0aeHonest practice: %s.|r" or "|cffffb060Honest practice: %s.|r"):format(x.why ~= "" and x.why or "no record yet"),
-                ("Buy up to %d (a twentieth of a day's sales), no more than %s each; list them the day before %s or on it."):format(x.units, ns.Money(x.limit), ns.WEEKDAYS[x.dear + 1]),
+                ("Buy up to %d, no more than %s each (a twentieth of a day's sales, and no more than the %s usually listed at that price); list them the day before %s or on it."):format(x.units, ns.Money(x.limit), x.there > 0 and tostring(x.there) or "number", ns.WEEKDAYS[x.dear + 1]),
                 "After the 5% cut and undercutting, a 20% swing leaves about 10-12%." }
             local potion, day = ns.CycleMakes(x.id)
             if potion then t[#t + 1] = ("Makes %s, which also cycles: dearest on %s."):format(potion, day) end
@@ -1942,11 +2017,14 @@ local function build()
             if tm.sell then lines[#lines + 1] = "|cff8fd0aeWhen to sell:|r " .. table.concat(tm.sell.lines, " ") end
             for _, a in ipairs(x.alts or {}) do lines[#lines + 1] = ("|cffaaaaaaAlso: %s, %s expected a day, %d%% chance.|r"):format(a.kind, ns.Money(math.floor(math.max(0, a.expDay))), a.chance) end
             if x.strat ~= "timed" then lines[#lines + 1] = x.deal; lines[#lines + 1] = x.why end
-            if x.cap and x.units > x.cap then lines[#lines + 1] = ("|cffffb060About %d should sell in time. The other %d are counted at today's price, in case they don't.|r"):format(x.cap, x.units - x.cap) end
+            if x.cap and x.units > x.cap then lines[#lines + 1] = ("|cffffb060An estimated %d should sell in time (from the market's sold counts). The other %d are counted at today's price, in case they don't.|r"):format(x.cap, x.units - x.cap) end
             if x.over then lines[#lines + 1] = ("|cffffb060Limited to what your gold buys, keeping 2g back: %d.|r"):format(x.units) end
             if x.strat == "timed" and ns.Rough(x.id) then lines[#lines + 1] = ns.Rough(x.id) end
             if x.evidence then table.insert(lines, 1, ns.EvidenceLine(x.evidence)) end
             if x.halved then table.insert(lines, 2, "|cffffb060Early: half the usual amount until it has more proof.|r") end
+            local warn = x.units and num(x.units) > 0 and ns.RelistWarn(x.id, num(x.profit) / num(x.units)) or nil      -- 170
+            if warn then lines[#lines + 1] = warn end
+            if x.strat == "cycle" and ns.BusyDays(x.id) then lines[#lines + 1] = "|cffaaaaaa" .. ns.BusyDays(x.id) .. "|r" end     -- 164
             if not x.measured then lines[#lines + 1] = "|cffaaaaaaThe chance is a rough guess for this kind of trade: not enough practice trades to measure it yet.|r" end
             if x.strat == "timed" then
                 local seen = MarketTrader_Data.honest and MarketTrader_Data.honest[x.days] or MarketTrader_Data.practice and MarketTrader_Data.practice[x.days]
@@ -2419,11 +2497,15 @@ local function build()
         { "by", "Sell by", wide = 46, keep = 2, get = function(x) return date("%a %d", x.by) end },
         { "status", "Status", wide = 58, keep = 9, get = function(x) local c = x.good and "|cff8fd0ae" or x.bad and "|cffff7060" or x.status == "Overdue" and "|cffffb060"; return c and c .. x.status .. "|r" or x.status end },
     }, { name = "investments", button = 52,
-        state = function(x) return x.bad and "bad" or (x.status == "Overdue" or x.late) and "warn" or (x.good or x.status == "Due") and "good" or nil end,
-        tip = function(x) return x.name, { ("%d held, bought or made for %s each, %s in all. From %s."):format(math.floor(x.n + .5), ns.Money(x.each), ns.Money(x.each * x.n), x.kind),
-        ("Aiming to sell at %s by %s."):format(ns.Money(x.sell), date("%A %d %b", x.by)), "|cff8fd0aeSells|r " .. ns.SellsWhen(x.id), x.say,
-        x.edited and "* You corrected this purchase. Edit, then Undo, puts back what was recorded." or nil,
-        "List opens the Sell page with it ready. Edit corrects what you paid or how many. Remove takes it off this page only; your gold records and weekly report keep it." } end,
+        state = function(x) return x.bad and "bad" or (x.status == "Overdue" or x.status == "Below break-even" or x.late) and "warn" or (x.good or x.status == "Due") and "good" or nil end,
+        tip = function(x)
+        local t = { ("%d held, bought or made for %s each, %s in all. From %s."):format(math.floor(x.n + .5), ns.Money(x.each), ns.Money(x.each * x.n), x.kind),
+        ("Aiming to sell at %s by %s."):format(ns.Money(x.sell), date("%A %d %b", x.by)), "|cff8fd0aeSells|r " .. ns.SellsWhen(x.id), x.say }
+        for _, l in ipairs(x.exit and x.exit.lines or {}) do t[#t + 1] = l end      -- 170: the exit plan
+        if x.edited then t[#t + 1] = "* You corrected this purchase. Edit, then Undo, puts back what was recorded." end
+        for _, l in ipairs({
+        "List opens the Sell page with it ready. Edit corrects what you paid or how many. Remove takes it off this page only; your gold records and weekly report keep it." }) do t[#t + 1] = l end
+        return x.name, t end,
         buttons = {
             { "List", function(x) return ns.InvestReady(x) end, function(x) said = ns.ListInvestment(x.id); ns.Refresh() end },
             { function(x) return v.editing and v.editing.key == x.key and "Editing" or "Edit" end, function(x) return x.key ~= nil and not x.key:find("^job:") end, function(x) v.startEdit(x) end },
@@ -2858,6 +2940,7 @@ local function build()
     ledgerPages()
     cyclesPage()
     boardPage()
+    realPage()
     sellPage()
     local pp = CreateFrame("Frame", nil, win); win.Professions = pp            -- 123
     pp.P = profPanel(pp, false)
@@ -3797,7 +3880,8 @@ function ns.Refresh()
             end
             lines[#lines + 1] = ""
         end
-        lines[#lines + 1] = "This is cash only, so stock you still hold counts as money out.\nYour dashboard shows true profit by strategy and item."
+        lines[#lines + 1] = "This is cash only, so stock you still hold counts as money out."
+        lines[#lines + 1] = "|cffaaaaaaInvestments > By kind shows what each kind of trade really made.|r"
         win.Results.body:SetText(table.concat(lines, "\n"))
     elseif tab == "Settings" then fillSettings(win.Settings)
     elseif tab == "Sell" then drawSell()
@@ -3806,6 +3890,7 @@ function ns.Refresh()
     elseif tab == "Ledger" then drawLedger()
     elseif tab == "Cycles" then drawCycles()
     elseif tab == "Board" then drawBoard()
+    elseif tab == "Real" then drawReal()
     else
         win.Export.help:SetText(report and ("|cffffd100Report on %s.|r Click in the box, press Ctrl+A then Ctrl+C, and paste it where you need it."):format(report.name)
             or "Click in the box, press Ctrl+A then Ctrl+C, and paste it into My gold on your dashboard.")

@@ -125,10 +125,79 @@ def best_hours(rows, now, tz):
             if buy in at and sell in at and at[buy]:
                 seen += 1; won += at[sell] / at[buy] >= need
         out.update(held=round(100 * won / seen) if seen >= PATTERN_DAYS / 2 else 0)
+    out["groups"] = day_patterns(rows, now, tz)                    # 164
     if total >= 20:                                               # when most of it sells: the best 3 hours in a row
         peak = max(range(24), key=lambda h: sold[h] + sold[(h + 1) % 24] + sold[(h + 2) % 24])
         out.update(peak=peak, peak_share=round(100 * (sold[peak] + sold[(peak + 1) % 24] + sold[(peak + 2) % 24]) / total))
     return out
+
+
+# 164. The daily swing by kind of day: weekday evenings and weekends trade differently, so the cheap and dear hours, and how
+# often they hold, are worked out for Monday to Thursday, Friday and Saturday, and Sunday, and for single weekdays with enough days.
+DAY_GROUPS = {"wk": (0, 1, 2, 3), "fs": (4, 5), "su": (6,), **{f"d{k}": (k,) for k in range(7)}}
+GROUP_DAYS = 4
+
+
+def _swing(days, sold):
+    """The cheap and dear hour over these days ({date: [(hour, price)]}), with how often the dear one beat the cheap one."""
+    by = defaultdict(list)
+    for v in days.values():
+        mid = median(p for _, p in v)
+        for h, p in v: by[h].append(p / mid)
+    mid = {h: median(v) for h, v in by.items() if len(v) >= len(days) / 2}
+    if len(mid) < 24: return None
+    avg = {h: (mid[(h - 1) % 24] + 2 * mid[h] + mid[(h + 1) % 24]) / 4 for h in range(24)}
+    buy, sell = min(avg, key=avg.get), max(avg, key=avg.get)
+    total = sum(sold.values())
+    if total >= 20:
+        busy = [h for h in range(24) if sold[h] >= .8 * total / 24]
+        if busy: sell = max(busy, key=avg.get)
+    swing = round((avg[sell] / avg[buy] - 1) * 100, 1)
+    if swing < 3 or buy == sell: return None
+    need, seen, won = 1 + swing / 200, 0, 0
+    for v in days.values():
+        at = dict(v)
+        if buy in at and sell in at and at[buy]:
+            seen += 1; won += at[sell] / at[buy] >= need
+    if seen < len(days) / 2: return None
+    return dict(buy=buy, sell=sell, swing=swing, held=round(100 * won / seen), days=len(days), low=round(avg[buy] * 1000), high=round(avg[sell] * 1000))
+
+
+def day_patterns(rows, now, tz):
+    """{group: pattern} for the day groups and single weekdays with at least GROUP_DAYS days, and busy: each weekday's sales
+    as % of the average day's."""
+    days, sold, wsold, wdays = defaultdict(list), defaultdict(lambda: defaultdict(float)), defaultdict(float), defaultdict(set)
+    for r in recent(rows, now, 30 * DAY):
+        if r[QTY]:
+            date, wd, hour = local(r[T], tz)
+            days[date].append((hour, r[LOW]))
+            sold[wd][hour] += r[SOLD] or 0
+            wsold[wd] += r[SOLD] or 0; wdays[wd].add(date)
+    days = {d: v for d, v in days.items() if len(v) >= 18}
+    out = {}
+    for g, wds in DAY_GROUPS.items():
+        these = {d: v for d, v in days.items() if d.weekday() in wds}
+        if len(these) < GROUP_DAYS: continue
+        hs = defaultdict(float)
+        for wd in wds:
+            for h, n in sold[wd].items(): hs[h] += n
+        p = _swing(these, hs)
+        if p: out[g] = p
+    per = {wd: wsold[wd] / len(wdays[wd]) for wd in wsold if wdays[wd]}
+    if len(per) == 7 and sum(per.values()):
+        mean = sum(per.values()) / 7
+        out["busy"] = [round(100 * per[wd] / mean) for wd in range(7)]
+    return out
+
+
+def day_pattern(groups, weekday, held=70):
+    """The pattern for this weekday: its own when that holds, else its group's; None when neither holds on this kind of day."""
+    group = next(g for g in ("wk", "fs", "su") if weekday in DAY_GROUPS[g])
+    p = (groups or {}).get(group)
+    if p and p["held"] >= held: return dict(p, group=group, own=group)
+    p = (groups or {}).get(f"d{weekday}")                    # a single weekday has few days, so it must hold more often
+    if p and p["held"] >= max(held, 80): return dict(p, group=group, own=f"d{weekday}")
+    return None
 
 
 def cheap_times(rows, now, tz):

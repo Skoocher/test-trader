@@ -3,7 +3,7 @@
 For each item it looks back at every hour when the price was about as low as it is now, and counts how often enough of it then sold
 at the asking price in time. Every suggestion is also followed afterwards, so each period shows how its calls really turned out."""
 from statistics import median
-from .analysis import DAY, HOUR, MED, MIN, N, QTY, SOLD, T
+from .analysis import DAY, HOUR, LOW, MED, MIN, N, QTY, SOLD, T
 from .store import KEEP
 from .strategies import net, sells_enough, up_to
 
@@ -297,6 +297,7 @@ def chance_calls(chances, now=None, tz="UTC"):
         if c["strat"] not in hold: continue
         call = dict(kind=c["strat"], days=hold[c["strat"]], id=c["id"], cost=c["cost"], sell=c["sell"], units=c["units"])
         if c["strat"] == "timing": call["days"] = c.get("gap", 7)
+        if c["strat"] == "cycle": call["kind"] = "cycle-" + c.get("group", "wk")          # 164: proof for each kind of day
         if c["strat"] == "cycle" and c.get("hours") and now:
             t = datetime.fromtimestamp(now, ZoneInfo(tz)).replace(minute=0, second=0, microsecond=0)
             while t.hour != c["hours"][0] or t.timestamp() < now: t += timedelta(hours=1)
@@ -349,10 +350,11 @@ def weekly_cycle(rows, now, tz, since=None):
     from datetime import datetime
     from zoneinfo import ZoneInfo
     z = ZoneInfo(tz)
-    days = {}
-    for r in rows:
-        if r[QTY] and r[MIN] and (since is None or r[T] >= since):
-            days.setdefault(datetime.fromtimestamp(r[T], z).date(), []).append(r[MIN])
+    days, stock = {}, {}
+    for r in rows:                                                   # 165: the main price (a tenth of the stock is at or under it), not one odd cheap unit
+        if r[QTY] and r[LOW] and (since is None or r[T] >= since):
+            d = datetime.fromtimestamp(r[T], z).date()
+            days.setdefault(d, []).append(r[LOW]); stock.setdefault(d, []).append(r[QTY])
     days = {d: median(v) for d, v in days.items() if len(v) >= 12}
     order = sorted(days)
     if len(order) < 21: return None
@@ -373,8 +375,11 @@ def weekly_cycle(rows, now, tz, since=None):
         if nxt is None: continue
         weeks += 1; held += rel[nxt] > v
     latest = median([days[x] for x in order[-7:]])
+    # 165: how many are usually there at the cheap price on the cheap day: a tenth of the stock is at or under the main price
+    there = [median(stock[d]) * .10 for d in days if d.weekday() == cheap and stock.get(d)]
     return dict(cheap=cheap, dear=dear, swing=round((mid[dear] - mid[cheap]) * 100, 1), weeks=weeks, held=held,
-                low=round(latest * mid[cheap]), high=round(latest * mid[dear]), gap=(dear - cheap) % 7 or 7)
+                low=round(latest * mid[cheap]), high=round(latest * mid[dear]), gap=(dear - cheap) % 7 or 7,
+                there=max(1, round(median(there))) if there else 0)
 
 
 def weekly_cycles(full, info, now, tz, since=None):
@@ -384,7 +389,8 @@ def weekly_cycles(full, info, now, tz, since=None):
         if not d or (d.get("sold24") or 0) < 300 or not rows: continue
         c = weekly_cycle(rows, now, tz, since)
         if c and 15 <= c["swing"] <= 60 and c["weeks"] >= 3 and c["held"] == c["weeks"] and c["low"] >= 300:     # far more is a thin market's spikes, not a cycle
-            c["units"] = max(1, round((d.get("sold24") or 0) * .05)); out[i] = c
+            want = max(1, round((d.get("sold24") or 0) * .05))
+            c["units"] = min(want, c["there"]) if c.get("there") else want; out[i] = c          # 165: no more than are usually there at that price
     return out
 
 
@@ -411,9 +417,9 @@ def seed_cycles(record, cycles, full, tz, now):
         rows = full.get(i) or []
         seen = set()
         for r in rows:
-            if not (r[QTY] and r[MIN]) or now - r[T] > 21 * DAY or now - r[T] < (c["gap"] + 1) * DAY: continue
+            if not (r[QTY] and r[LOW]) or now - r[T] > 21 * DAY or now - r[T] < (c["gap"] + 1) * DAY: continue
             dt = datetime.fromtimestamp(r[T], z)
             if dt.weekday() != c["cheap"] or dt.hour < 12 or dt.date() in seen: continue
             seen.add(dt.date())
-            book["open"].append(dict(days=c["gap"], id=i, cost=r[MIN], sell=round(r[MIN] * c["high"] / max(1, c["low"])), units=c.get("units", 1), model="week", ts=r[T], seed=True))
+            book["open"].append(dict(days=c["gap"], id=i, cost=r[LOW], sell=round(r[LOW] * c["high"] / max(1, c["low"])), units=c.get("units", 1), model="week", ts=r[T], seed=True))
     record["weekly_seeded"] = True

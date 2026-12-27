@@ -364,7 +364,7 @@ function ns.PinInvestments(out, held, all)
 end
 
 -- An Investments line that's ready to list: at its target, overdue, or in its best selling hours now.
-function ns.InvestReady(x) return x.status == "Due" or x.status == "Overdue" or (ns.SellsBestNow and ns.SellsBestNow(x.id)) or false end
+function ns.InvestReady(x) return x.status == "Due" or x.status == "Overdue" or x.status == "Below break-even" or (ns.SellsBestNow and ns.SellsBestNow(x.id)) or false end
 -- The Investments page's List button: open the Sell page with it prepared (or say where it is).
 function ns.ListInvestment(id)
     ns.OpenSide()

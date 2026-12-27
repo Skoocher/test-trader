@@ -177,17 +177,19 @@ function ns.ScanMail()
             if isNew(table.concat({ "B", id, paid }, "|"), expires, used) then
                 local i = ns.IntentFor(id)
                 local strat, sell, by = i and i.kind or ns.Strategy(id), i and i.sell or 0, i and i.by or 0
+                local plan = i and i.at and 1 or 0                -- 166: bought through a Buy button with a plan, or off plan
                 local best                               -- the price agreed at the auction house is the most reliable
                 for k, b in ipairs(DB.transit) do
                     if b.id == id and b.char == char and b.qty >= qty and (not best or b.qty == qty and DB.transit[best].qty ~= qty) then best = k end
                 end
                 if best then                             -- a big purchase can arrive in several letters
                     local b = DB.transit[best]
-                    paid, strat, sell, by = math.floor(b.paid * qty / b.qty + .5), b.strat, b.sell or sell, b.by or by
+                    paid, strat, sell, by, plan = math.floor(b.paid * qty / b.qty + .5), b.strat, b.sell or sell, b.by or by, b.plan or plan
                     b.paid, b.qty = b.paid - paid, b.qty - qty
                     if b.qty <= 0 then table.remove(DB.transit, best) end
                 end
-                ns.Log("B", id, name, qty, paid, strat, sell or 0, by or 0)
+                ns.Log("B", id, name, qty, paid, strat, sell or 0, by or 0, plan)
+                if plan == 1 and type(DB.board) == "table" and DB.board["Buy:" .. id] then DB.board["Buy:" .. id].bought = now() end
             end
         elseif not kind and items > 0 then
             local gone = subjectName(subject, AUCTION_EXPIRED_MAIL_SUBJECT)
@@ -546,6 +548,7 @@ function on.ADDON_LOADED(name)
     end
 end
 function on.PLAYER_LOGIN()
+    if C_Calendar and C_Calendar.OpenCalendar then pcall(C_Calendar.OpenCalendar) end
     if ns.ApplyTheme then pcall(ns.ApplyTheme) end
     pcall(ns.Tidy)
     local ok, removed = pcall(ns.RepairPurchases)
@@ -674,7 +677,7 @@ function ns.WonMessage(msg)
         if b.id == id and b.char == char and b.qty == qty and now() - num(b.at) < 120 then b.paid, b.chat = paid, true; return end
     end
     local i = ns.IntentFor(id)
-    DB.transit[#DB.transit + 1] = { id = id, qty = qty, paid = paid, strat = i and i.kind or ns.Strategy(id), sell = i and i.sell, by = i and i.by, char = char, at = now(), chat = true }
+    DB.transit[#DB.transit + 1] = { id = id, qty = qty, paid = paid, strat = i and i.kind or ns.Strategy(id), sell = i and i.sell, by = i and i.by, plan = i and i.at and 1 or 0, char = char, at = now(), chat = true }
 end
 
 -- Before 1.23 a letter could be recorded again each time a stack was taken out of it (65, then 45, 25 and 5 left), and the 1.22
@@ -783,7 +786,7 @@ function on.COMMODITY_PRICE_UNAVAILABLE() buying = nil; ns.DealDone(false) end
 function on.COMMODITY_PURCHASE_SUCCEEDED()
     if buying and buying.paid then
         local i = ns.IntentFor(buying.id)
-        DB.transit[#DB.transit + 1] = { id = buying.id, qty = buying.qty, paid = buying.paid, strat = i and i.kind or ns.Strategy(buying.id), sell = i and i.sell, by = i and i.by, char = char, at = now() }
+        DB.transit[#DB.transit + 1] = { id = buying.id, qty = buying.qty, paid = buying.paid, strat = i and i.kind or ns.Strategy(buying.id), sell = i and i.sell, by = i and i.by, plan = i and i.at and 1 or 0, char = char, at = now() }
     end
     buying = nil
     ns.DealDone(true)
@@ -804,5 +807,7 @@ function on.AUCTION_HOUSE_BROWSE_RESULTS_ADDED() ns.BrowseAnswer() end
 function on.AUCTION_HOUSE_BROWSE_FAILURE() ns.BrowseFailed() end
 
 local f = CreateFrame("Frame")
+-- 173: the in-game calendar confirms the event list (the game loads it after you ask once)
+function on.CALENDAR_UPDATE_EVENT_LIST() if ns.ReadCalendar then ns.ReadCalendar() end end
 for e in pairs(on) do pcall(f.RegisterEvent, f, e) end              -- an event this client lacks is skipped, not an error
 f:SetScript("OnEvent", function(_, e, ...) on[e](...) end)

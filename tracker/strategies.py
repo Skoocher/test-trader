@@ -45,6 +45,10 @@ def sells_enough(price, per_day, cfg):
     return per_day > cfg["min_sales_per_day_cheap"] if price < cfg["cheap_item_copper"] else per_day >= cfg["min_sales_per_day"]
 
 
+GROUP_NAME = {"wk": "Monday to Thursday", "fs": "Fridays and Saturdays", "su": "Sundays",
+              **{f"d{k}": n + "s" for k, n in enumerate("Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split())}}
+
+
 def find(cat, info, books, histories, crafts, other, now, cfg, hours=None):
     need, out = 1 + cfg["min_trade_margin_percent"] / 100, []
     today = analysis.local(now, cfg["timezone"])[1]
@@ -101,13 +105,20 @@ def find(cat, info, books, histories, crafts, other, now, cfg, hours=None):
                 if n: add("timing", i, limit, n, cost, target, f"{names[cheap]} is usually its cheapest day and {names[dear]} its dearest.", gap=(dear - cheap) % 7 or 7)
 
         # The daily cycle: cheap at one hour and dear at another on most days. A plan for the cheap hour, not a buy-now.
+        # 164: by kind of day. The next buy hour's day must have the pattern (Monday to Thursday, Friday and Saturday, or Sunday).
         h = (hours or {}).get(i) or {}
-        if h.get("buy") is not None and h.get("held", 0) >= 70 and h["buy"] != h["sell"]:
-            low, high = usual * h["curve"][h["buy"]] / 1000, usual * h["curve"][h["sell"]] / 1000
+        hour = analysis.local(now, cfg["timezone"])[2]
+        for ahead in (0, 1):
+            wd = (today + ahead) % 7
+            p = analysis.day_pattern(h.get("groups"), wd)
+            if not p or (ahead == 0 and p["buy"] < hour): continue
+            low, high = usual * p["low"] / 1000, usual * p["high"] / 1000
             if low * 1.08 <= net(high, i, cat, cfg) <= low * 1.6:              # 8% or more after the cut; far more is a thin market, not a cycle
                 limit = low * 1.02
-                add("cycle", i, limit, share, share * low, high, f"Usually cheapest around {h['buy']:02d}:00 and dearest around {h['sell']:02d}:00, on {h['held']}% of days.",
-                    hours=[h["buy"], h["sell"], h["held"], h.get("peak", h["sell"])])
+                on = GROUP_NAME[p["own"]]
+                add("cycle", i, limit, share, share * low, high, f"On {on}, usually cheapest around {p['buy']:02d}:00 and dearest around {p['sell']:02d}:00, on {p['held']}% of those days.",
+                    hours=[p["buy"], p["sell"], p["held"], h.get("peak", p["sell"])], group=p["group"], day=wd)
+            break
 
         away = (other or {}).get(i)
         if away:

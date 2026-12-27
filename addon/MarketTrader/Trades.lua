@@ -489,6 +489,50 @@ local function when(ts)
     return word .. " " .. date("%H:00", ts)
 end
 -- The next time it's this hour (local), from ts.
+-- The daily pattern over every day, or nil when there's none (an item can have patterns for some kinds of day only).
+function ns.CycleOf(id)
+    local c = MarketTrader_Data.cycle and MarketTrader_Data.cycle[id]
+    if not c or (num(c[3]) == 0 and num(c[5]) == 0) then return nil end
+    return c
+end
+-- 164. The daily swing for the kind of day `at` falls on: its own weekday when that holds on 70% of days, else Monday to
+-- Thursday, Friday and Saturday, or Sunday. { buy hour, sell hour, held %, swing %, days seen, group, own } or nil.
+ns.DAY_GROUP = { [0] = "wk", "wk", "wk", "wk", "fs", "fs", "su" }
+ns.GROUP_NAME = { wk = "Monday to Thursday", fs = "Fridays and Saturdays", su = "Sundays" }
+for k, d in ipairs({ "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays" }) do ns.GROUP_NAME["d" .. (k - 1)] = d end
+function ns.DayCycle(id, at)
+    local c = MarketTrader_Data.cycle and MarketTrader_Data.cycle[id]
+    local g = c and type(c[6]) == "table" and c[6]
+    if not g then return nil end
+    local wd = ns.Weekday(at or ns.now())
+    for _, key in ipairs({ ns.DAY_GROUP[wd], "d" .. wd }) do             -- its kind of day first; a single weekday must hold on 80%
+        local p = g[key]
+        if p and num(p[3]) >= (key:sub(1, 1) == "d" and 80 or 70) then return { buy = p[1], sell = p[2], held = p[3], swing = p[4], days = p[5], group = ns.DAY_GROUP[wd], own = key } end
+    end
+end
+-- The next buy hour from now whose day has the pattern (today's if it's still ahead, else tomorrow's): time, pattern.
+function ns.NextDayCycle(id, now)
+    now = now or ns.now()
+    for ahead = 0, 1 do
+        local day = now + ahead * 86400
+        local p = ns.DayCycle(id, day)
+        if p then
+            local t = date("*t", day); t.hour, t.min, t.sec = p.buy, 0, 0
+            local at = time(t)
+            if at + 3599 >= now then return math.max(at, now), p end
+        end
+    end
+end
+-- How busy each weekday is for this item, in words, for the hover.
+function ns.BusyDays(id)
+    local c = MarketTrader_Data.cycle and MarketTrader_Data.cycle[id]
+    local b = c and type(c[7]) == "table" and c[7]
+    if not b or #b < 7 then return nil end
+    local out = {}
+    for k, d in ipairs(ns.WEEKDAYS) do out[#out + 1] = ("%s %d%%"):format(d:sub(1, 3), b[k]) end
+    return "Sales by day, against the average day: " .. table.concat(out, " · ") .. "."
+end
+
 local function nextHour(ts, hour)
     local t = date("*t", ts)
     local at = ts - (t.min * 60 + t.sec) + ((hour - t.hour) % 24) * 3600
@@ -496,7 +540,7 @@ local function nextHour(ts, hour)
 end
 -- When it sells during the day, in words: "usually 11:00–14:00 (41% of its sales), and it's dearest around 13:00 on 82% of days."
 function ns.SellsWhen(id)
-    local c = MarketTrader_Data.cycle and MarketTrader_Data.cycle[id]
+    local c = ns.CycleOf(id)
     local dear = c and num(c[3]) >= 50 and ("dearest around %02d:00 on %d%% of days"):format(c[2], c[3])
     if c and num(c[5]) > 0 then return ("usually %02d:00–%02d:00 (%d%% of its sales)%s."):format(c[4], (c[4] + 3) % 24, c[5], dear and ", and it's " .. dear or "") end
     if dear then return ("best around %02d:00, %s."):format(c[2], dear) end
@@ -504,14 +548,14 @@ function ns.SellsWhen(id)
 end
 -- Is this one of its three busiest selling hours (local time)?
 function ns.SellsBestNow(id)
-    local c = MarketTrader_Data.cycle and MarketTrader_Data.cycle[id]
+    local c = ns.CycleOf(id)
     if not (c and num(c[5]) > 0) then return false end
     local h = tonumber(date("%H", ns.now()))
     return (h - c[4]) % 24 < 3
 end
 -- Listing now: does a listing of this many hours cover the busy hours and end while you're on?
 function ns.ListWhen(id, hours)
-    local c = MarketTrader_Data.cycle and MarketTrader_Data.cycle[id]
+    local c = ns.CycleOf(id)
     local ends = ns.now() + hours * 3600
     local covers = not c or ends >= nextHour(ns.now() + 1800, c[4]) + 3 * 3600
     return ("A %d-hour listing ends %s%s%s."):format(hours, when(ends), ns.Active(ends) and ns.HasPlaytimes() and ", while you're on" or ns.HasPlaytimes() and ", while you're away" or "",
@@ -553,7 +597,7 @@ local function weekday(ts) return (tonumber(date("%w", ts)) + 6) % 7 + 1 end
 -- Is any hour of the window [at, at + len hours) while you're on?
 local function onFor(at, len) for k = 0, math.max(0, len - 1) do if ns.Active(at + k * 3600) then return at + k * 3600 end end end
 function ns.TradeTiming(x)
-    local d, c = ns.Item(x.id), MarketTrader_Data.cycle and MarketTrader_Data.cycle[x.id]
+    local d, c = ns.Item(x.id), ns.CycleOf(x.id)
     local cheap = MarketTrader_Data.cheap and MarketTrader_Data.cheap[x.id]
     local now, days = ns.now(), math.max(1, num(x.days))
     local wg, wh, hg = ns.T("weekGap") / 100, ns.T("weekHeld"), ns.T("hourGap") / 100
@@ -658,13 +702,19 @@ end
 
 -- { lines, fits = can you do it in your playtimes, buyAt = when to buy (nil = now), tonight = a buy-tonight, sell-tomorrow trade }
 function ns.TradeSteps(x)
-    local c = MarketTrader_Data.cycle and MarketTrader_Data.cycle[x.id]
+    local c = ns.CycleOf(x.id)
     local d = ns.Item(x.id)
     local now, days = ns.now(), x.days or 1
     local out, fits = {}, true
     out[1] = ("|cffffd100A deal that's done within %s.|r"):format(days <= 1 and "a day" or days == 3 and "3 days" or days == 2 and "2 days" or days == 7 and "a week" or days .. " days")
     -- 1. Buy
     local buyAt
+    local raw = MarketTrader_Data.cycle and MarketTrader_Data.cycle[x.id]
+    local byDay = raw and type(raw[6]) == "table" and next(raw[6]) ~= nil
+    if x.kind == "Daily cycle" and byDay then                         -- 164: the hours for the kind of day it's bought on
+        local _, p = ns.NextDayCycle(x.id, now)
+        if p then c = { p.buy, p.sell, p.held, c and c[4] or p.sell, c and c[5] or 0 }; x.dayCycle = p else c = nil end
+    end
     if c and x.kind == "Daily cycle" then
         local at = nextHour(now, c[1])
         if ns.Active(at) then buyAt = at
@@ -740,9 +790,10 @@ function ns.CycleRows()
             local toBuy, toSell = (cheap - today) % 7, (dear - today) % 7
             local hold = 0
             for _, h in ipairs(ns.Holders and ns.Holders(id) or {}) do hold = hold + num(h[2]) end
-            local units = math.max(1, math.floor(num(ns.Item(id) and ns.Item(id).rate or 0) * .05 * (proven == 3 and .5 or 1) + .5))   -- early: half
+            local want = num(c[11]) > 0 and num(c[11]) or num(ns.Item(id) and ns.Item(id).rate or 0) * .05      -- 165: no more than are usually there at that price
+            local units = math.max(1, math.floor(want * (proven == 3 and .5 or 1) + .5))   -- early: half
             local r = { id = id, name = ns.GoodName(id), cheap = cheap, dear = dear, swing = num(c[3]), weeks = c[4], held = c[5], low = c[6], high = c[7], proven = proven, why = c[9],
-                hold = hold, toBuy = toBuy, toSell = toSell, units = units, strat = "week", days = (dear - cheap) % 7 == 0 and 7 or (dear - cheap) % 7, sell = c[7], price = c[6], limit = math.floor(c[6] * 1.05) }
+                hold = hold, toBuy = toBuy, toSell = toSell, units = units, there = num(c[10]), strat = "week", days = (dear - cheap) % 7 == 0 and 7 or (dear - cheap) % 7, sell = c[7], price = c[6], limit = math.floor(c[6] * 1.05) }
             if toBuy == 0 then r.now, r.rank = "|cff8fd0aeBuy today|r", 0
             elseif hold > 0 and toSell <= 2 then r.now, r.rank = toSell == 0 and "|cffffd100Sell today|r" or ("|cffffd100Sell %s|r"):format(WD[dear + 1]), 1
             else r.now, r.rank = ("Next buy: %s%s"):format(WD[cheap + 1], toBuy == 1 and " (tomorrow)" or (" (in %d days)"):format(toBuy)), 2 + toBuy end
@@ -769,7 +820,10 @@ end
 -- state: 1 proven, 0 losing / paused / under the margin, 2 no record, 3 early (paying, too few trades yet)
 local NOKIND = { vendor = true, disenchant = true, route = true }          -- not judged: a vendor price is fixed, the others aren't a single sale
 function ns.Evidence(kind, id)
-    if NOKIND[kind] or not MarketTrader_Data.evidence or next(MarketTrader_Data.evidence) == nil then return nil end   -- no judging in this price data
+    if NOKIND[kind] then return nil end
+    local paused = ns.RealPause and ns.RealPause(kind, id)                -- 166: real losses on plan count first
+    if paused then return { state = 0, n = 2, won = 0, ret = 0, why = "paused for a week: " .. paused, real = true } end
+    if not MarketTrader_Data.evidence or next(MarketTrader_Data.evidence) == nil then return nil end   -- no judging in this price data
     local e = MarketTrader_Data.evidence[kind .. ":" .. id]
     if not e then return { state = 2, n = 0, won = 0, ret = 0, why = "no practice record yet" } end
     return { state = e[1], n = e[2], won = e[3], ret = e[4], tight = e[5] == 1, risky = e[6] == 1, why = e[7] }
@@ -837,7 +891,7 @@ function ns.BoardRows()
     -- What you hold with a plan: sell it when it's due (locked until you've sold it)
     local ok, inv = pcall(ns.Investments)
     for _, h in ipairs(ok and inv and inv.rows or {}) do
-        local at = h.status == "On track" and h.by or now
+        local at = (h.status == "On track" or h.status == "Holding") and h.by or now
         if at <= now + 7 * 86400 then
             add({ act = "Post", id = h.id, name = h.name, n = h.n, price = h.sell, at = at, profit = (num(h.sell) * cut - num(h.each)) * h.n,
                 note = h.say, overdue = h.status == "Overdue", evidence = nil, held = true, hold = h })
@@ -847,14 +901,32 @@ function ns.BoardRows()
     local okT, trades = pcall(ns.TradeRows, {})
     for k, r in ipairs(okT and trades or {}) do
         if k > 20 then break end
-        add({ act = "Buy", id = r.id, name = r.name, n = r.units, limit = r.limit, at = math.max(now, r.buyAt or now), profit = r.profit, evidence = r.evidence,
-            trade = r, note = r.kind and (r.kind .. ". ") or "" })
+        local make = r.strat == "craft" or r.strat == "disenchant"
+        add({ act = make and "Make" or "Buy", id = r.id, name = r.name, n = r.units, limit = not make and r.limit or nil, at = math.max(now, r.buyAt or now), profit = r.profit, evidence = r.evidence,
+            trade = r, note = r.kind and (r.kind .. ". ") or "", cost = make and r.limit or nil })
     end
     -- Weekly cycles: buy on the cheap day, from its start
     for _, c in ipairs(ns.CycleRows and ns.CycleRows() or {}) do
         local at = c.toBuy == 0 and now or nextDay(c.cheap, now)
         add({ act = "Buy", id = c.id, name = c.name, n = c.units, limit = c.limit, at = at, profit = (c.high * cut - c.low) * c.units,
             evidence = { state = c.proven, n = 0, won = 0, ret = 0, why = c.why }, cycle = c, note = ("Weekly cycle: sell %s. "):format(ns.WEEKDAYS[c.dear + 1]), anyTime = c.toBuy ~= 0 })
+    end
+    -- 173: events coming up. What paid at past events of the same kind: buy in the 3 days before, sell in its first days.
+    for _, ev in ipairs(MarketTrader_Data.calendar or {}) do
+        local start, kind = ev[1], ev[4]
+        if start > now and start - now <= 7 * 86400 then
+            for _, p in ipairs((MarketTrader_Data.evplans or {})[kind] or {}) do
+                local id, seen, paid, ret, strong = p[1], p[2], p[3], p[4], p[5] == 1
+                local d = ns.Item(id)
+                local usual = d and num(d.usual) > 0 and d.usual or d and num(d.min) or 0
+                if usual > 0 then
+                    local units = math.max(1, math.floor(num(d.rate) * .05 * (strong and 1 or .5) + .5))
+                    add({ act = "Buy", id = id, name = ns.GoodName(id), n = units, limit = math.floor(usual * 1.02), at = math.max(now, start - 3 * 86400),
+                        profit = usual * ret / 100 * units, evidence = { state = strong and 1 or 3, n = seen, won = paid, ret = ret, why = ("rose %d%% on average at %d past %s"):format(math.floor(ret + .5), seen, ev[3]) },
+                        note = ("For %s, from %s: sell in its first days."):format(ev[3], date("%a %d %b %H:%M", start)), event = ev })
+                end
+            end
+        end
     end
     -- Planned actions that dropped off: still shown, with why, for a day after they were due
     for key, b in pairs(ns.DB.board) do
@@ -876,12 +948,63 @@ function ns.BoardRows()
     end)
     -- the three parts as headings
     local rows, last = {}, nil
-    local TITLE = { "Now", "Next 24 hours", "This week" }
+    local TITLE = { "Now", "Next 24 hours", "This week", "Coming up" }
     local spend = 0
     for _, r in ipairs(out) do
         if r.part ~= last then rows[#rows + 1] = { heading = true, name = TITLE[r.part], id = 0 }; last = r.part end
         rows[#rows + 1] = r
         if r.act == "Buy" and r.part <= 2 and not r.dropped and not r.stale then spend = spend + num(r.limit) * num(r.n) end
     end
+    -- 173: the calendar, then announced content and test realm notes (Speculative: notes only, never a buy)
+    local coming = {}
+    for _, ev in ipairs(MarketTrader_Data.calendar or {}) do
+        if ev[2] > now then coming[#coming + 1] = { act = "Event", id = 0, name = ev[3], at = ev[1], ends = ev[2], part = 4, calendar = ev, confirmed = ns.CalendarConfirms and ns.CalendarConfirms(ev) } end
+    end
+    for _, a in ipairs(MarketTrader_Data.announced or {}) do coming[#coming + 1] = { act = "Watch", id = 0, name = a[1], at = now + 365 * 86400, part = 4, speculative = true } end
+    for _, e in ipairs(MarketTrader_Data.speculative or {}) do
+        coming[#coming + 1] = { act = "Watch", id = e[4] and e[4][1] or 0, name = e[2], at = now + 366 * 86400, part = 4, speculative = true, ids = e[4], way = e[3], posted = e[1] }
+    end
+    if #coming > 0 then
+        table.sort(coming, function(a, b) return a.at < b.at end)
+        rows[#rows + 1] = { heading = true, name = TITLE[4], id = 0 }
+        for _, r in ipairs(coming) do rows[#rows + 1] = r end
+    end
     return rows, spend
+end
+-- 173: test realm notes that name this item, for hovers. A list of lines, or nil.
+function ns.SpeculativeFor(id)
+    local out
+    for _, e in ipairs(MarketTrader_Data.speculative or {}) do
+        for _, i in ipairs(e[4] or {}) do if i == id then out = out or {}; out[#out + 1] = ("|cffaaaaaaSpeculative (test realm, %s): %s|r"):format(date("%d %b", e[1]), e[2]); break end end
+    end
+    return out
+end
+-- 173: the in-game calendar confirms an event when it lists a holiday with the same first word on its first day.
+local seenHolidays
+function ns.ReadCalendar()
+    if not (C_Calendar and C_Calendar.GetNumDayEvents and C_Calendar.GetDayEvent) then return end
+    local ok = pcall(function()
+        seenHolidays = {}
+        local t = C_DateAndTime and C_DateAndTime.GetCurrentCalendarTime and C_DateAndTime.GetCurrentCalendarTime()
+        if not t then return end
+        for month = 0, 1 do
+            for day = 1, 31 do
+                for k = 1, num(C_Calendar.GetNumDayEvents(month, day)) do
+                    local e = C_Calendar.GetDayEvent(month, day, k)
+                    if e and e.title and e.startTime then
+                        local at = time({ year = e.startTime.year, month = e.startTime.month, day = e.startTime.monthDay, hour = 12 })
+                        seenHolidays[#seenHolidays + 1] = { title = e.title:lower(), day = date("%Y%m%d", at) }
+                    end
+                end
+            end
+        end
+    end)
+    return ok
+end
+function ns.CalendarConfirms(ev)
+    if not seenHolidays then return nil end
+    local word = (ev[3]:match("^(%a+)") or ""):lower()
+    if word == "feast" then word = "winter" end
+    for _, h in ipairs(seenHolidays) do if h.day == date("%Y%m%d", ev[1]) and h.title:find(word, 1, true) then return true end end
+    return false
 end

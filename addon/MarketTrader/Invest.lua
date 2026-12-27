@@ -2,7 +2,7 @@
 -- the price it's waiting for and when it should have sold by.
 local _, ns = ...
 local num = ns.num
-local KIND = { timed1 = "Daily", timed3 = "3 days", timed7 = "Weekly", deal = "Deal", trend = "Rising", timing = "Day of week", gap = "Price gap", vendor = "Vendor flip", route = "Other house", crafted = "Crafted", cycle = "Daily cycle" }
+local KIND = { week = "Weekly cycle", timed1 = "Daily", timed3 = "3 days", timed7 = "Weekly", deal = "Deal", trend = "Rising", timing = "Day of week", gap = "Price gap", vendor = "Vendor flip", route = "Other house", crafted = "Crafted", cycle = "Daily cycle" }
 ns.INVEST_KIND = KIND
 local function cut() return 1 - (MarketTrader_Data.cut or 5) / 100 end
 local function days(kind) return kind == "timed1" and 1 or kind == "timed7" and 7 or 3 end
@@ -221,6 +221,11 @@ function ns.Investments()
         elseif later then r.status, r.say = "Overdue", ("Overdue, but it usually reaches %s within %d days (%d%% of the times). Holding should pay."):format(ns.Money(later[1]), later[2], later[3])
         elseif today >= each then r.status, r.say = "Overdue", ("Overdue. Selling at today's price still makes %s each."):format(ns.Money(today - each))
         else r.status, r.bad, r.say = "Overdue", true, ("Overdue. Selling at today's price loses %s each. Cut your losses, or hold if you can wait."):format(ns.Money(each - today)) end
+        r.exit = ns.ExitPlan(r, kind)                                  -- 170
+        if r.exit and r.exit.holdTo and r.status == "Overdue" then
+            r.status, r.bad, r.good, r.by = "Holding", nil, nil, r.exit.holdTo
+            r.say = r.exit.why
+        end
         out.rows[#out.rows + 1] = r
         out.invested, out.now, out.expected = out.invested + each * n, out.now + today * n, out.expected + aim * n
     end
@@ -241,7 +246,7 @@ function ns.Investments()
             add(j.id, math.min(j.made, held[j.id] or j.made), j.cost, "crafted", h and h[1] or 0, h and j.at + h[2] * 86400 or (j.at or t) + 86400, j.at or t, key)
         end
     end
-    local order = { Due = 1, Overdue = 2, ["On track"] = 3 }
+    local order = { Due = 1, Overdue = 2, ["Below break-even"] = 2, ["On track"] = 3, Holding = 4 }
     table.sort(out.rows, function(a, b) if a.status ~= b.status then return order[a.status] < order[b.status] end if a.by ~= b.by then return a.by < b.by end return a.id < b.id end)
     return out
 end
@@ -335,4 +340,155 @@ function ns.Report(id)
     local tr = ns.DB.trace or {}
     for k = math.max(1, #tr - 19), #tr do add("  " .. tr[k]) end
     return table.concat(t, "\n"), name
+end
+
+---------------------------------------------------------------------------------------------------
+-- 166. Real results by kind: each sale matched to the purchases it came from (oldest first), with the kind of trade each
+-- purchase was for and whether it was on plan (bought through a Buy button, at or under the plan's price) or off plan.
+-- 167. Your own listings: how many sold against how many came back, to set beside the estimates.
+local EVKIND = { timed1 = "1", timed3 = "3", timed7 = "7", week = "w" }
+function ns.EvidenceKind(strat, ts)
+    if strat == "cycle" then return "cycle-" .. ns.DAY_GROUP[ns.Weekday(ts)] end
+    return EVKIND[strat] or strat
+end
+ns.KIND_NAME = KIND
+local realCache = {}
+function ns.RealResults(span)
+    local key = (span or 0) .. ":" .. #(ns.DB.log or {}) .. ":" .. math.floor(ns.now() / 300)          -- worked out again only when the log grows
+    if realCache[key] then return realCache[key] end
+    local res = ns.RealResultsNow(span)
+    local n = 0; for _ in pairs(realCache) do n = n + 1 end
+    if n >= 4 then realCache = {} end
+    realCache[key] = res
+    return res
+end
+function ns.RealResultsNow(span)
+    local now = ns.now()
+    local from = now - (span or 30 * 86400)
+    local buys, out = {}, { kinds = {}, items = {}, trades = {}, own = { sold = 0, back = 0 }, plan = { on = 0, off = 0 } }
+    local deposit = {}
+    for _, line in ipairs(ns.DB.log or {}) do
+        local f = { strsplit("|", line) }
+        local k, ts, id, n = f[1], tonumber(f[2]) or 0, tonumber(f[4]) or 0, tonumber(f[6]) or 0
+        if k == "B" and n > 0 and KIND[f[8] or ""] then
+            local q = buys[id] or {}; buys[id] = q
+            q[#q + 1] = { n = n, each = num(f[7]) / n, kind = f[8], ts = ts, plan = f[11] ~= "0", left = n, got = 0, sold = 0, lost = 0 }
+            if ts >= from then if f[11] == "0" then out.plan.off = out.plan.off + 1 else out.plan.on = out.plan.on + 1 end end
+        elseif k == "P" and n > 0 then deposit[id] = num(f[8]) / n
+        elseif k == "X" then
+            if ts >= from then out.own.back = out.own.back + n end
+            local lose, q = (deposit[id] or 0) * n, buys[id] or {}
+            for _, b in ipairs(q) do if b.left > 0 then b.lost = b.lost + lose; break end end        -- a failed listing costs the deposit
+        elseif k == "S" and n > 0 then
+            if ts >= from then out.own.sold = out.own.sold + n end
+            local each, left = (num(f[7]) - num(f[9])) / n, n
+            for _, b in ipairs(buys[id] or {}) do
+                if left <= 0 then break end
+                local t = math.min(b.left, left)
+                if t > 0 then b.left, b.got, b.sold, b.last, left = b.left - t, b.got + t * each, b.sold + t, ts, left - t end
+            end
+        end
+    end
+    out.lostOpen = {}
+    for id, q in pairs(buys) do
+        for _, b in ipairs(q) do
+            if b.left > 0 and b.lost > 0 then out.lostOpen[id] = (out.lostOpen[id] or 0) + b.lost end
+            if b.left == 0 and b.last and b.last >= from then                -- closed: every one bought has sold
+                local profit = b.got - b.lost - b.n * b.each
+                local t = { id = id, kind = b.kind, ek = ns.EvidenceKind(b.kind, b.ts), plan = b.plan, profit = profit, spent = b.n * b.each, ts = b.ts, closed = b.last,
+                    ret = b.n * b.each > 0 and profit / (b.n * b.each) * 100 or 0 }
+                out.trades[#out.trades + 1] = t
+                local K = out.kinds[b.kind] or { n = 0, won = 0, spent = 0, profit = 0, off = 0 }; out.kinds[b.kind] = K
+                K.n, K.won, K.spent, K.profit = K.n + 1, K.won + (profit > 0 and 1 or 0), K.spent + t.spent, K.profit + profit
+                if not b.plan then K.off = K.off + 1 end
+                local I = out.items[id] or { n = 0, profit = 0, spent = 0 }; out.items[id] = I
+                I.n, I.profit, I.spent = I.n + 1, I.profit + profit, I.spent + t.spent
+            end
+        end
+    end
+    table.sort(out.trades, function(a, b) return a.closed > b.closed end)
+    return out
+end
+-- Two real losses in a row on plan pause that item and kind for a week (off-plan buys and missed windows don't count).
+function ns.RealPause(ek, id)
+    local r = ns.RealResults(14 * 86400)
+    local seen = 0
+    for _, t in ipairs(r.trades) do
+        if t.id == id and t.ek == ek and t.plan then
+            if t.profit > 0 then return nil end
+            seen = seen + 1
+            if seen == 2 then return ns.now() - t.closed < 7 * 86400 and "your last two real trades of it, on plan, lost" or nil end
+        end
+    end
+end
+-- 166. Discipline: planned buys you followed, missed or did off plan, from the Action board and the purchases.
+function ns.Discipline(span)
+    local now, from = ns.now(), ns.now() - (span or 30 * 86400)
+    local r = ns.RealResults(span)
+    local missed = 0
+    for key, b in pairs(ns.DB.board or {}) do
+        if b.act == "Buy" and num(b.due) >= from and num(b.due) < now - 86400 and not b.bought then missed = missed + 1 end
+    end
+    return { on = r.plan.on, off = r.plan.off, missed = missed }
+end
+
+-- 167. How your own listings fail against the market's usual (0.6 failed listings for each sale): 1 until there are 20.
+function ns.OwnRelistFactor()
+    local own = ns.RealResults(30 * 86400).own
+    if own.sold + own.back < 20 or own.sold == 0 then return 1, nil end
+    local f = math.max(.5, math.min(2, (own.back / own.sold) / .6))
+    return f, ("your own listings: %d sold, %d came back"):format(own.sold, own.back)
+end
+-- How many failed listings each sale of this item costs: the market's rate for it (from the price data), scaled by your own.
+function ns.RelistRate(id)
+    local r = MarketTrader_Data.relist and MarketTrader_Data.relist[id]
+    return (r and num(r) > 0 and num(r) or .6) * (ns.OwnRelistFactor())
+end
+-- 170. The exit plan for something you hold: break-even, how many relists still beat selling lower or vendoring, and whether
+-- to hold a weekly-cycle buy for next week's dear day instead of relisting at a loss (up to 2 extra weeks).
+function ns.ExitPlan(r, kind)
+    local id, n, each = r.id, math.max(1, num(r.n)), num(r.each)
+    local c = cut()
+    local dep = ns.DepositEach and ns.DepositEach(id, 2) or 0
+    local rate = ns.RelistRate(id)
+    local be = (each + dep * rate) / c
+    local now = num(r.nowEach) / c                                       -- nowEach is after the cut
+    local vendor = ns.VendorPays and ns.VendorPays(id) or 0
+    local aim = num(r.sell) * c
+    local fallback = math.max(num(r.nowEach), vendor)
+    local relists = dep > 0 and math.floor((aim - fallback) / dep) or 3  -- each relist costs one deposit a unit
+    relists = math.max(0, math.min(5, relists))
+    local lost = (ns.RealResults(30 * 86400).lostOpen or {})[id] or 0
+    local out = { breakEven = math.ceil(be), deposit = dep, rate = rate, relists = relists, lost = lost, below = num(r.nowEach) > 0 and num(r.nowEach) < each + dep * rate }
+    out.oneOnly = dep > 0 and aim - each - dep <= 0 or relists == 0
+    if kind == "week" then
+        local w = MarketTrader_Data.weekly and MarketTrader_Data.weekly[id]
+        local d = ns.Item(id)
+        local next = w and num(w[7]) * c                                  -- next dear day's usual price after the cut
+        if w and num(w[8]) == 1 and next >= each + dep * rate and next > num(r.nowEach) and not (d and d.signal == "Falling") and ns.now() < num(r.ts) + 21 * 86400 then
+            local t = date("*t", ns.now()); t.hour, t.min, t.sec = 0, 0, 0
+            local at = time(t) + ((num(w[2]) - ns.Weekday(ns.now())) % 7) * 86400
+            if at <= ns.now() then at = at + 7 * 86400 end
+            out.holdTo = at
+            out.why = ("Hold for %s: its dear day usually pays %s each after the cut, more than selling now (%s) and over break-even (%s)."):format(date("%A %d %b", at), ns.Money(math.floor(next)), ns.Money(num(r.nowEach)), ns.Money(out.breakEven))
+        end
+    end
+    local lines = { ("Break-even %s each: what you paid, plus a %s deposit for the %.1f failed listings each sale usually takes, before the %d%% cut."):format(ns.Money(out.breakEven), ns.Money(dep), rate, MarketTrader_Data.cut or 5) }
+    if out.oneOnly then lines[#lines + 1] = "|cffffb060One listing only: one failed listing would wipe out the margin. If it comes back, sell at the going price.|r"
+    else lines[#lines + 1] = ("Relist up to %d time%s at the target; after that, selling at the going price or to a vendor pays more."):format(relists, relists == 1 and "" or "s") end
+    if lost > 0 then lines[#lines + 1] = ("Deposits lost on it so far: %s."):format(ns.Money(math.floor(lost))) end
+    if out.holdTo then lines[#lines + 1] = "|cff8fd0ae" .. out.why .. "|r" end
+    local _, own = ns.OwnRelistFactor()
+    if own then lines[#lines + 1] = "|cffaaaaaaFailed listings scaled by " .. own .. ".|r" end
+    out.lines = lines
+    return out
+end
+-- Before buying: is a failed listing a big part of the margin? A warning line, or nil.
+function ns.RelistWarn(id, marginEach)
+    local dep = ns.DepositEach and ns.DepositEach(id, 2) or 0
+    local rate = ns.RelistRate(id)
+    if dep <= 0 or num(marginEach) <= 0 then return nil end
+    local share = dep * rate / num(marginEach)
+    if share < .3 and dep < num(marginEach) / 2 then return nil end
+    return ("|cffffb060Costly to relist: each failed listing costs %s a unit and it usually takes %.1f a sale, %d%% of the margin.|r"):format(ns.Money(dep), rate, math.floor(share * 100 + .5))
 end

@@ -59,8 +59,36 @@ class Post(html.parser.HTMLParser):
         elif self.para is not None: self.para.append(d)
 
 
-def bullets(cooked):
-    p = Post(); p.feed(cooked or ""); return p.out
+def bullets(cooked, date=None):
+    """date: for posts without date lines (patch and test realm notes), the date they were posted."""
+    p = Post(); p.date = date; p.feed(cooked or ""); return p.out
+
+
+# 173. Official patch notes and test realm (PTR) notes for WoW Forever: the topics Blizzard's community managers start, from
+# their public topic lists (/topics/created-by/<name>.json, which the forum's robots.txt allows). Test realm changes aren't live,
+# so they never pause anything: they're kept as Speculative notes until a live post covers them.
+CREATED = "https://us.forums.blizzard.com/en/wow/topics/created-by/{}.json"
+AUTHORS = ("kaivax", "linxy")
+NOTES = re.compile(r"\b(ptr|test realm|patch notes|development notes)\b", re.I)
+
+
+def discover(state, now, get=None):
+    """WoW Forever patch and test realm topics from the last 60 days: {id: dict(title, ts, ptr)}. Read every 6 hours."""
+    get = get or fetch
+    found = dict(state.get("notes") or {})
+    if now - state.get("notes_read", 0) < 6 * 3600: return found
+    for who in AUTHORS:
+        try:
+            for t in ((get(CREATED.format(who)).get("topic_list") or {}).get("topics") or []):
+                title = t.get("title") or ""
+                if "forever" not in title.lower() or not NOTES.search(title): continue
+                ts = int(datetime.strptime((t.get("created_at") or "")[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp())
+                if now - ts > 60 * 86400: continue
+                found[str(t["id"])] = dict(title=title[:160], ts=ts, ptr=bool(re.search(r"\b(ptr|test realm)\b", title, re.I)))
+        except Exception as e:
+            print("Couldn't read Blizzard's patch note topics this time:", f"{type(e).__name__}: {e}"[:200])
+    state["notes_read"] = now
+    return {k: v for k, v in found.items() if now - v["ts"] <= 60 * 86400}
 
 
 class Matcher:
@@ -134,11 +162,15 @@ def update(state, now, names, scarce=(), get=fetch, topics=TOPICS):
     if now - state.get("read", 0) < EVERY: return state
     match = Matcher(names); match.cat["scarce"] = set(map(int, scarce))
     known = {e["key"] for e in state["entries"]}
+    if topics is TOPICS and get is fetch: state["notes"] = discover(state, now, get)
+    notes = state.get("notes") or {}
     try:
-        for topic in topics:
+        for topic in list(topics) + [int(k) for k in notes if int(k) not in topics]:
             t = get(FORUM.format(topic)); post = (t.get("post_stream") or {}).get("posts", [{}])[0]
             if (post.get("username") or "").lower() not in STAFF and not post.get("staff"): continue
-            for date, section, text in bullets(post.get("cooked")):
+            note = notes.get(str(topic))
+            posted = datetime.fromtimestamp(note["ts"], timezone.utc).strftime("%Y-%m-%d") if note else None
+            for date, section, text in bullets(post.get("cooked"), posted):
                 key = f"{topic}:{date}:{text}"[:300]
                 if key in known: continue
                 known.add(key)
@@ -147,7 +179,7 @@ def update(state, now, names, scarce=(), get=fetch, topics=TOPICS):
                 if way == "demand" and not ids and re.search(r"\braids?\b", text.lower()): ids = set().union(*(match.cat.get(c, set()) for c in ("Flask", "Elixir", "Potion")))
                 if not ids: continue
                 state["entries"].append(dict(key=key, ts=when(date, now, first), date=date, section=section, text=text[:400], way=way, strong=strong,
-                                             ids=sorted(ids), url=f"https://us.forums.blizzard.com/en/wow/t/{topic}"))
+                                             ids=sorted(ids), url=f"https://us.forums.blizzard.com/en/wow/t/{topic}", ptr=bool(note and note["ptr"])))
         state["read"] = now; state.pop("error", None)
     except Exception as e:                                     # the prices matter more: carry on without news
         state["error"] = f"{type(e).__name__}: {e}"[:200]; print("Couldn't read Blizzard's news this time:", state["error"])
@@ -160,7 +192,7 @@ def paused(state, now, recipes):
     since is None for goods made from them: their own history is kept."""
     out = {}
     for e in sorted((state or {}).get("entries", []), key=lambda e: e["ts"]):
-        if not e["strong"] or now - e["ts"] > ADVICE: continue
+        if not e["strong"] or now - e["ts"] > ADVICE or e.get("ptr"): continue          # 173: test realm changes aren't live
         for i in e["ids"]: out[i] = (e["ts"], e["ts"] + PAUSE, e["key"])
     for r in recipes:
         if r["product"] not in out:
@@ -180,7 +212,7 @@ def measure(state, rows, now, sold):
             after = [r for r in h if r[0] >= e["ts"] and r[1]]
             if before and after: moves.append([i, int(statistics.median(before)), after[-1][1]])
         changes = [b / a - 1 for _, a, b in moves]
-        out.append(dict(ts=e["ts"], date=e["date"], section=e["section"], text=e["text"], way=e["way"], strong=e["strong"], url=e["url"], key=e["key"],
+        out.append(dict(ts=e["ts"], date=e["date"], section=e["section"], text=e["text"], way=e["way"], strong=e["strong"], url=e["url"], key=e["key"], ptr=bool(e.get("ptr")), ids=e["ids"][:60],
                         n=len(e["ids"]), moves=moves[:12], change=round(statistics.median(changes) * 100) if changes else None))
     return out[:60]
 

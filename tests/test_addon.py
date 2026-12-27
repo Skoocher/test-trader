@@ -105,7 +105,7 @@ class Addon(unittest.TestCase):
         self.assertIn("13463:16", self.log("N")[-1])                     # in the post still counts as yours
         self.lua.execute("""MAIL = { { kind = "buyer", name = "Dreamfoil", bid = 1100, count = 16, items = { 13463, 16 }, expires = T + 2592000 } }
             fire('MAIL_INBOX_UPDATE'); fire('MAIL_INBOX_UPDATE')""")
-        self.assertEqual([l.split("|", 3)[3] for l in self.log("B")], ["13463|Dreamfoil|16|17600|deal|0|0"])
+        self.assertEqual([l.split("|", 3)[3] for l in self.log("B")], ["13463|Dreamfoil|16|17600|deal|0|0|0"])
 
     def test_failed_purchase_is_not_logged(self):
         self.lua.execute("C_AuctionHouse.StartCommoditiesPurchase(13463, 16); fire('COMMODITY_PRICE_UPDATED', 1, 9); fire('COMMODITY_PURCHASE_FAILED'); fire('MAIL_CLOSED')")
@@ -682,7 +682,7 @@ class Addon(unittest.TestCase):
         self.lua.execute("typed(R[2].box, '20')"); self.assertIn("| 10s | 13s | +47s |", self.lua.eval("cells(weed())")); self.assertEqual(self.lua.eval("MarketTraderDB.intent[601].kind"), "timed1")
         self.lua.execute("MONEY = 20000 + 5000; typed(R[weed()].box, '400')"); self.assertEqual(self.lua.eval("R[weed()].x.units"), self.lua.eval("NS.MostFor(601, 5000)"))
         self.assertIn("Limited to what your gold buys, keeping 2g back: %d." % self.lua.eval("NS.MostFor(601, 5000)"), self.lua.eval("tip(weed())"))
-        self.lua.execute("MONEY = 10 ^ 9; typed(R[weed()].box, '200')"); self.assertIn("About 50 should sell in time. The other 150 are counted at today's price", self.lua.eval("tip(weed())"))
+        self.lua.execute("MONEY = 10 ^ 9; typed(R[weed()].box, '200')"); self.assertIn("An estimated 50 should sell in time (from the market's sold counts). The other 150 are counted at today's price", self.lua.eval("tip(weed())"))
         self.lua.execute("NS.SetAmount('1:601', nil); NS.Refresh()")
         self.lua.execute("typed(P.boxes.low, '5s'); typed(P.boxes.total, '95s')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed"); self.assertIn("2 of 5 trades", self.lua.eval("P.note.text"))
         self.lua.execute("P.hold.scripts.OnClick(); click('Within 3 days')"); self.assertEqual(self.lua.eval("names()"), "Gem,Weed")                  # one row for Weed...
