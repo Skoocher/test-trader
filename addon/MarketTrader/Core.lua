@@ -587,6 +587,9 @@ function on.AUCTION_HOUSE_SHOW()
     C_Timer.After(2, function() if ns.atAuctionHouse then pcall(C_AuctionHouse.QueryOwnedAuctions, {}); pcall(ns.Hold); pcall(ns.ArriveAt, "auction"); pcall(ns.PrepareNext) end end)
 end
 function on.AUCTION_HOUSE_CLOSED() ns.atAuctionHouse = false; ns.DealClosed(); checking, cancelling, ns.ids, ns.sale = nil, nil, nil, nil; ns.ScanClosed(); ns.Snapshot(); ns.CloseSide() end
+-- 157: learn how much reputation a Darkmoon turn-in gives
+function on.UPDATE_FACTION() if ns.WatchDarkmoon then pcall(ns.WatchDarkmoon) end end
+function on.CURRENCY_DISPLAY_UPDATE() if ns.WatchDarkmoon then pcall(ns.WatchDarkmoon) end end
 function on.MODIFIER_STATE_CHANGED() if ns.TipShift then ns.TipShift() end end
 function on.GLOBAL_MOUSE_DOWN() if ns.ClickedSomewhere then pcall(ns.ClickedSomewhere) end end
 function on.PLAYER_REGEN_DISABLED() ns.Combat(true) end

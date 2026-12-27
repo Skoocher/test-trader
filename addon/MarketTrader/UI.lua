@@ -1933,7 +1933,65 @@ local function build()
     m.worth, m.mine, m.cools, m.search, m.camp = button(m, "Worth making", show("worth")), button(m, "My list", show("mine")), button(m, "Cooldowns", show("cools")), button(m, "Search", show("search")), button(m, "Camp", show("camp"))
     m.known = button(m, "All known", show("known"))
     m.turnins = button(m, "Turn-ins", show("turnins"))
-    m.views = { { m.worth, 92 }, { m.known, 70 }, { m.mine, 64 }, { m.cools, 72 }, { m.search, 54 }, { m.turnins, 62 }, { m.camp, 48 } }
+    m.decks = button(m, "Decks", show("decks"))                               -- 156
+    m.tickets = button(m, "Tickets", show("tickets"))                         -- 157
+    m.views = { { m.worth, 92 }, { m.known, 70 }, { m.mine, 64 }, { m.cools, 72 }, { m.search, 54 }, { m.turnins, 62 }, { m.decks, 50 }, { m.tickets, 54 }, { m.camp, 48 } }
+    -- 156: Darkmoon decks, the missing cards against the finished deck
+    m.tables.decks = ns.Table(m, {
+        { "name", "Deck", wide = 100, keep = 99, get = function(x) return (ns.TurninTracked(x.name) and "|cff8fd0ae* |r" or "") .. "|cffffd100" .. x.name .. "|r" end },
+        { "cards", "Cards", wide = 150, keep = 4, get = function(x)
+            if x.ready then return x.deckHave > 0 and "|cff8fd0aeDeck in hand|r" or "|cff8fd0aeAll 8: make the deck|r" end
+            local miss = {}; for k, c in ipairs(x.cards) do if c.have == 0 then miss[#miss + 1] = (c.each > 0 and "" or "|cffffb060") .. c.name:match("^(%a+)") .. (c.each > 0 and "" or "|r") end end
+            return ("%d/8 · need %s"):format(x.have, table.concat(miss, ", "))
+        end },
+        { "cost", "Cards", wide = 64, keep = 8, right = true, val = function(x) return x.cost end, get = function(x) return x.missing == 0 and "–" or (x.complete and "" or "|cffffb060") .. ns.Money(x.cost) .. (x.complete and "" or "+|r") end },
+        { "deckp", "Deck", wide = 64, keep = 7, right = true, val = function(x) return x.deckPrice end, get = function(x) return x.deckPrice > 0 and ns.Money(x.deckPrice) or "|cff777777none|r" end },
+        { "best", "Cheapest", wide = 90, keep = 6, get = function(x)
+            if x.ready then return "|cff8fd0aeReady|r" end
+            if x.best == "none" then return "|cffffb060Not complete|r" end
+            return ("|cff8fd0ae%s|r%s"):format(x.best == "cards" and "Cards" or "Deck", x.saving and x.saving > 0 and (" (-%s)"):format(ns.Money(x.saving)) or "")
+        end },
+        { "trinket", "Trinket", wide = 90, keep = 5, get = function(x) return "|cffa335ee" .. x.trinket:gsub("^Darkmoon Card: ", "") .. "|r" end },
+    }, { name = "decks", button = 66,
+        state = function(x) return x.ready and "good" or x.best == "none" and "warn" or nil end,
+        tip = function(x) return x.name, ns.DeckLines(x) end,
+        item = function(x) return x.id end,
+        buttons = {
+            { function(x) local _, k, n = ns.DeckSearchNext(x); return n and n > 1 and ("Search %d/%d"):format(k, n) or "Search" end,
+              function(x) return ns.atAuctionHouse and not x.ready and ns.DeckSearchNext(x) ~= nil end,
+              function(x) local c, k, n = ns.DeckSearch(x); if c then said = ("Searching for %s (%d of %d) in the auction house window. Click again for the next."):format(c.name, k, n); ns.Refresh() end end,
+              tip = function(x) local c, k, n = ns.DeckSearchNext(x); if c then return "Search", { ("Next: %s (%d of %d)."):format(c.name, k, n), "Goes through the cheapest way's items, then the finished deck to compare." } end end },
+            { function(x) return ns.TurninTracked(x.name) and "Untrack" or "Track" end, nil, function(x) said = ns.TrackTurnin(x); ns.Refresh() end,
+              tip = function(x) return "Track", { "Keeps it at the top of this list." } end } } })
+    -- 157: the cheapest way to a number of Darkmoon tickets
+    m.tables.tickets = ns.Table(m, {
+        { "name", "Buy", wide = 130, keep = 99, get = function(x) return ("|cffffd100%s|r |cffaaaaaax%d|r"):format(x.name, x.turns * x.per) .. (x.made and " |cff8fd0ae(make it)|r" or "") end },
+        { "turns", "Turn-ins", wide = 52, keep = 6, right = true, get = function(x) return tostring(x.turns) end },
+        { "tickets", "Tickets", wide = 52, keep = 7, right = true, get = function(x) return tostring(x.tickets) end },
+        { "buy", "Still to buy", wide = 60, keep = 5, right = true, get = function(x) return x.buy > 0 and tostring(x.buy) or "|cff8fd0aeHeld|r" end },
+        { "cost", "Cost", wide = 70, keep = 8, right = true, val = function(x) return x.cost end, get = function(x) return (x.rough and "about " or "") .. ns.Money(math.floor(x.cost)) end },
+    }, { name = "tickets", button = 60,
+        tip = function(x)
+            return x.name, { ("%d turn-ins of %d for %d tickets each (tier %d)."):format(x.turns, x.per, x.tier.tickets, x.tier.tickets == 1 and 1 or x.tier.tickets == 4 and 2 or x.tier.tickets == 8 and 3 or x.tier.tickets == 12 and 4 or 5),
+                x.tier.cut and ("Stops being offered at %d Darkmoon Faire reputation."):format(x.tier.cut) or "Always offered.",
+                x.made and "Cheaper to make from Dense Stone: one of your characters has the profession." or nil,
+                x.rough and "|cffffb060More than the listings the addon saw: the rest is priced at the dearest it saw.|r" or nil }
+        end,
+        item = function(x) return x.id end,
+        buttons = {
+            { function(x) local of = ns.Offer(); return of and x.step and of.id == x.id and of.stage == "offer" and "Confirm" or "Buy" end,
+              function(x) return x.step ~= nil end, function(x) ns.DoStep(x.step, say(m)) end,
+              look = function(x) local of = x.step and ns.Offer(); if of and of.id == x.id and of.stage == "offer" then return of.warn and "warn" or nil end end,
+              tip = function(x) return x.step.title, { x.step.why, "First click asks the auction house for the price; Confirm buys." } end },
+            { "Search", function() return ns.atAuctionHouse end, function(x) said = ns.ShopSearch(x.name); ns.Refresh() end,
+              tip = function(x) return "Search", { "Shows it in the auction house window." } end } } })
+    m.goalLabel = text(m, "small"); m.goalLabel:SetText("Goal")
+    m.goal = button(m, "", function()
+        local o = {}
+        for _, pz in ipairs(ns.TICKET_PRIZES) do o[#o + 1] = { ("%s (%d)"):format(pz[1], pz[2]), pz[2] } end
+        ns.Menu(m.goal, o, ns.DB.ui.ticketGoal or 50, function(v) if v then ns.DB.ui.ticketGoal = v; page, said = 1, nil; ns.Refresh() end end)
+    end)
+    m.goalBox = editBox(m, function(words) local n = tonumber(words); if n and n >= 1 and n <= 100000 and n == math.floor(n) then ns.DB.ui.ticketGoal = n; page, said = 1, nil; ns.RefreshSoon() end end)
     -- 135: Librams and Arcanums. One line each; the hover lists every part with what you have and where to get it.
     m.tables.turnins = ns.Table(m, {
         { "name", "Turn-in", wide = 150, keep = 99, get = function(x) return (ns.TurninTracked(x.name) and "|cff8fd0ae* |r" or "") .. "|cffffd100" .. x.name .. "|r" end },
@@ -2180,8 +2238,9 @@ local function build()
         m.which:SetShown(view == "worth" or view == "mine")
         m.favOnly:SetShown(view == "worth"); m.favOnly.label:SetShown(view == "worth")
         m.hideLoss:SetShown(view == "known"); m.hideLoss.label:SetShown(view == "known")
-        for _, o in ipairs({ m.find, m.findLabel }) do o:SetShown(view == "search" or view == "turnins") end
-        m.findLabel:SetText(view == "turnins" and "Find" or "Recipe")
+        for _, o in ipairs({ m.find, m.findLabel }) do o:SetShown(view == "search" or view == "turnins" or view == "decks") end
+        for _, o in ipairs({ m.goal, m.goalBox, m.goalLabel }) do o:SetShown(view == "tickets") end
+        m.findLabel:SetText((view == "turnins" or view == "decks") and "Find" or "Recipe")
         m.clear:SetShown(view == "mine")
         if view == "worth" or view == "mine" then
             local wide = math.min(150 * t, w - 26 - (view == "mine" and 84 * t or 0))
@@ -2194,7 +2253,11 @@ local function build()
             y = y - 25 * t
         elseif view == "known" then
             placeTick(m.hideLoss, 12, y + 1, w - 26, t); y = y - 25 * t
-        elseif view == "search" or view == "turnins" then
+        elseif view == "tickets" then
+            at(m.goalLabel, 14, y - 5 * t); m.goal:ClearAllPoints(); m.goal:SetPoint("TOPLEFT", 14 + 36 * t, y); m.goal:SetSize(math.min(240 * t, w - 140 * t), 20 * t)
+            m.goalBox:ClearAllPoints(); m.goalBox:SetPoint("TOPLEFT", 20 + 36 * t + math.min(240 * t, w - 140 * t), y); m.goalBox:SetSize(60 * t, 20 * t)
+            y = y - 25 * t
+        elseif view == "search" or view == "turnins" or view == "decks" then
             at(m.findLabel, 14, y - 5 * t); m.find:ClearAllPoints(); m.find:SetPoint("TOPLEFT", 14 + 50 * t, y); m.find:SetPoint("TOPRIGHT", -14, y); m.find:SetHeight(20 * t)
             y = y - 25 * t
         end
@@ -3378,7 +3441,7 @@ local function drawCraft()
     CRAFT_VIEW = view
     p.table = p.tables[view] or p.tables.worth
     if p.fit then CRAFT_ROWS = fitList(p, unpack(p.fit)) end                                  -- the top changes with the view and the question
-    local list = keep("craft" .. tostring(view), function() return p.list and ns.JobRows() or p.cool and ns.CooldownRows() or view == "search" and ns.ShopFind(p.find:GetText() or "") or view == "camp" and ns.StationRows() or view == "known" and ns.KnownRecipes() or view == "turnins" and ns.TurninRows(p.find:GetText() or "") or ns.Crafts() end)
+    local list = keep("craft" .. tostring(view), function() return p.list and ns.JobRows() or p.cool and ns.CooldownRows() or view == "search" and ns.ShopFind(p.find:GetText() or "") or view == "camp" and ns.StationRows() or view == "known" and ns.KnownRecipes() or view == "turnins" and ns.TurninRows(p.find:GetText() or "") or view == "decks" and ns.DeckRows(p.find:GetText() or "") or view == "tickets" and ns.TicketPlan(ns.DB.ui.ticketGoal or 50).rows or ns.Crafts() end)
     if view == "known" and ns.DB.ui.hideLoss then local keepIt = {}; for _, x in ipairs(list) do if x.profit and x.profit > 0 then keepIt[#keepIt + 1] = x end end; list = keepIt end
     if view == "search" then for _, x in ipairs(list) do x.fav = ns.Favourite(x.id) end end
     if view == "camp" then for _, x in ipairs(ns.SeedRows()) do list[#list + 1] = x end end
@@ -3386,7 +3449,7 @@ local function drawCraft()
     local jobs = 0; for _, j in ipairs(ns.DB.queue) do if not j.sub then jobs = jobs + 1 end end
     local ready = ns.CooldownsReady()
     p.mine:SetText("My list" .. (jobs > 0 and " (" .. jobs .. ")" or "")); p.cools:SetText("Cooldowns" .. (ready > 0 and " (" .. ready .. ")" or ""))
-    for b, on in pairs({ [p.worth] = view == "worth", [p.known] = view == "known", [p.mine] = view == "mine", [p.cools] = view == "cools", [p.search] = view == "search", [p.camp] = view == "camp", [p.turnins] = view == "turnins" }) do if on then b.face:SetColorTexture(ns.Face()) else b.face:SetColorTexture(.24, .25, .27, .95) end end
+    for b, on in pairs({ [p.worth] = view == "worth", [p.known] = view == "known", [p.mine] = view == "mine", [p.cools] = view == "cools", [p.search] = view == "search", [p.camp] = view == "camp", [p.turnins] = view == "turnins", [p.decks] = view == "decks", [p.tickets] = view == "tickets" }) do if on then b.face:SetColorTexture(ns.Face()) else b.face:SetColorTexture(.24, .25, .27, .95) end end
     if p.list then p.which:SetText("Sell from: " .. (ns.DB.seller or "its maker"))
     else for _, o in ipairs(RECIPES) do if o[2] == ns.DB.ui.recipes then p.which:SetText(o[1]) end end end
     p.favOnly:SetChecked(ns.DB.ui.favOnly)
@@ -3411,6 +3474,21 @@ local function drawCraft()
     elseif view == "turnins" then
         local ready = 0; for _, x in ipairs(list) do if x.ready then ready = ready + 1 end end
         p.note:SetText(said or #list == 0 and "No turn-in uses that." or ("%d Librams and Arcanums · %d ready to hand in · hover for every part and where to get it"):format(#list, ready))
+        p.table.fill(list, off)
+    elseif view == "decks" then
+        local ready = 0; for _, x in ipairs(list) do if x.ready then ready = ready + 1 end end
+        p.note:SetText(said or not MarketTrader_Data.dmf and "Run \"Update prices\" to load the card and deck prices." or ("4 Darkmoon decks · %d ready to hand in · the trinkets bind on pickup, so a deck is the only way · hover for every card"):format(ready))
+        p.table.fill(list, off)
+    elseif view == "tickets" then
+        local plan = keep("ticketplan", function() return ns.TicketPlan(ns.DB.ui.ticketGoal or 50) end)
+        local goal = ns.DB.ui.ticketGoal or 50
+        local name; for _, pz in ipairs(ns.TICKET_PRIZES) do if pz[2] == goal then name = pz[1] end end
+        p.goal:SetText(name and ("%s (%d)"):format(name, goal) or ("%d tickets"):format(goal))
+        if not p.goalBox:HasFocus() then p.goalBox:SetText(tostring(goal)) end
+        local where = ns.DarkmoonWhere()
+        local head = plan.need == 0 and ("|cff8fd0aeYou have %d tickets: enough for %d.|r"):format(plan.have, goal)
+            or ("%d tickets to go (you have %d): %d turn-ins, about %s%s."):format(plan.need, plan.have, plan.turns, ns.Money(math.floor(plan.cost)), plan.stuck and " |cffffb060Not enough listed to reach it.|r" or "")
+        p.note:SetText(said or head .. ("\n|cffaaaaaaReputation %d · %d a turn-in%s · level %d.%s|r"):format(plan.rep, plan.per, plan.measured and " (measured)" or " (guide figure until your first turn-in)", plan.level, where and " " .. where or " Turn-ins only work while the Faire is in town."))
         p.table.fill(list, off)
     elseif view == "camp" then
         local seeds = ns.HasGreenhouse()

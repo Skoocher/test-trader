@@ -203,6 +203,7 @@ def data_lua(s, ver=""):
     lines += ["timed={"]                                 # days, item, most to pay, about what each costs, asking price, how many, sold in time out of 100 past times, falling
     for c in s.get("timed", []): lines.append(f"{{{c['days']},{c['id']},{c['buy']},{c['cost']},{c['sell']},{c['units']},{c['hit']},{int(c['falling'])},{num(round(c.get('allow') or 0))},{c.get('odds', c['hit'])},{c.get('proven', 2)},{quote(c.get('why_proven') or '')}}},")
     lines += ["},", "practice={" + ",".join(f"[{d}]={{{p['n']},{p['sold']},{p['won']},{num(p['ret'])}}}" for d, p in s.get("practice", {}).items()) + "},",
+              "dmf={" + ",".join(f"[{i}]={{{v[0]},{v[1]}}}" for i, v in sorted(s.get("dmf", {}).items())) + "},",
               "hist={" + ",".join(f"[{i}]={quote(v)}" for i, v in sorted(s.get("hist", {}).items())) + "},",
               "honest={" + ",".join(f"[{d}]={{{p['n']},{p['sold']},{p['won']},{num(p['ret'])}}}" for d, p in s.get("honest", {}).items()) + "},",
               "band={" + ",".join(f"[{i['id']}]={{{','.join(f'{v:g}' for v in i['band'])}}}" for i in s["items"] if i.get("band")) + "},"]   # sells well from, to, how many a day, how many a day at the top

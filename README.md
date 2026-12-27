@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.37.0.
+For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.38.0.
 
 You get two things:
 
@@ -370,6 +370,12 @@ The practice record used to count every suggestion as if you bought at the snaps
 Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a **Buy** button: the first click asks the auction house for the price, the second (**Confirm**) buys. Vendor items say "Vendor: 4c each" and buy at an open vendor. Ingredients of a sub-craft get Buy buttons too, unless buying the sub-craft ready-made is cheaper, in which case that line says so and buys the finished item instead.
 
 Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons are greyed (they still work; hover says why), as are buys the addon suggests waiting on. If a price at Confirm would push the craft under your least profit, or is more than 10% over what was expected, **Confirm** turns orange and its hover gives the numbers. Nothing comes off the list unless you remove it.
+
+## Darkmoon Faire (1.38)
+
+**Crafting > Decks** compares, for each of the four Darkmoon decks (Beasts, Elementals, Portals, Warlords), the cards you don't hold on any character against the finished deck, and says which is cheaper and by how much. A missing card with none listed is shown in orange and the cards way counts as incomplete. The trinkets (Blue Dragon, Maelstrom, Twisting Nether, Heroism) bind on pickup, so handing in a deck is the only way to get one. **Search** goes through the cheapest way's items and then the finished deck; hover for every card, and what the cards you hold would sell for.
+
+**Crafting > Tickets** works out the cheapest way to a number of Darkmoon Prize Tickets: pick a prize (Storage Box 50, Amulet or Orb 1,200) or type a number. It reads your tickets, Darkmoon Faire reputation and level, counts turn-in items you already hold, spends the low-tier turn-ins (which stop as your reputation rises) where they save the most, and fills the rest with the cheapest 20-ticket turn-ins through the listed auctions. Each line has **Buy**, **Confirm** and **Search**. It assumes 100 reputation a turn-in until your first one, then uses what it measured, and says when the Faire is in town from the calendar.
 
 ## Librams and Arcanums (1.31)
 

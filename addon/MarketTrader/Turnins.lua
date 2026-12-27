@@ -140,3 +140,231 @@ function ns.TurninSearch(r)
     ns.searchAt[r.name] = k
     return p, ns.ShopSearch(p.name), k, n
 end
+
+---------------------------------------------------------------------------------------------------
+-- 156. Darkmoon card decks: buy the cards you're missing, or the finished deck? The trinkets bind on pickup, so they can only be
+-- had by handing in a deck at the Faire.
+
+local SUITS = { "Ace", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight" }
+ns.DECKS = {
+    { suit = "Beasts", deck = 19228, cards = { 19227, 19230, 19231, 19232, 19233, 19234, 19235, 19236 }, trinket = 19288, card = "Darkmoon Card: Blue Dragon" },
+    { suit = "Elementals", deck = 19267, cards = { 19268, 19269, 19270, 19271, 19272, 19273, 19274, 19275 }, trinket = 19289, card = "Darkmoon Card: Maelstrom" },
+    { suit = "Portals", deck = 19277, cards = { 19276, 19278, 19279, 19280, 19281, 19282, 19283, 19284 }, trinket = 19290, card = "Darkmoon Card: Twisting Nether" },
+    { suit = "Warlords", deck = 19257, cards = { 19258, 19259, 19260, 19261, 19262, 19263, 19264, 19265 }, trinket = 19287, card = "Darkmoon Card: Heroism" },
+}
+local function dmfPrice(id) local p = MarketTrader_Data.dmf and MarketTrader_Data.dmf[id]; return p and p[1] or 0, p and p[2] or 0 end
+
+function ns.DeckRows(words)
+    words = tostring(words or ""):lower()
+    local out = {}
+    for _, D in ipairs(ns.DECKS) do
+        local r = { deck = true, id = D.deck, name = D.suit .. " Deck", trinket = D.card, trinketId = D.trinket, cards = {}, have = 0, cost = 0, missing = 0, unlisted = 0, worth = 0 }
+        for k, id in ipairs(D.cards) do
+            local name = SUITS[k] .. " of " .. D.suit
+            local h = held(id)
+            local each, listed = dmfPrice(id)
+            local c = { id = id, name = name, have = h, each = each, listed = listed }
+            r.cards[k] = c
+            if h > 0 then r.have = r.have + 1; r.worth = r.worth + each
+            else r.missing = r.missing + 1; if each > 0 then r.cost = r.cost + each else r.unlisted = r.unlisted + 1 end end
+        end
+        r.deckHave = held(D.deck)
+        r.deckPrice, r.deckListed = dmfPrice(D.deck)
+        r.complete = r.unlisted == 0                                         -- every missing card can be bought now
+        if r.deckHave > 0 or r.missing == 0 then r.best, r.ready = "ready", true
+        elseif r.complete and (r.deckPrice == 0 or r.cost <= r.deckPrice) then r.best = "cards"
+        elseif r.deckPrice > 0 then r.best = "deck"
+        else r.best = "none" end
+        r.bestCost = r.best == "cards" and r.cost or r.best == "deck" and r.deckPrice or 0
+        r.saving = r.best == "cards" and r.deckPrice > 0 and r.deckPrice - r.cost or r.best == "deck" and r.complete and r.cost - r.deckPrice or nil
+        local hit = words == "" or r.name:lower():find(words, 1, true) or D.card:lower():find(words, 1, true)
+        for _, c in ipairs(r.cards) do if c.name:lower():find(words, 1, true) then hit = true end end
+        if hit then out[#out + 1] = r end
+    end
+    table.sort(out, function(a, b)
+        local ta, tb = ns.TurninTracked(a.name), ns.TurninTracked(b.name)
+        if ta ~= tb then return ta end
+        if (a.ready or false) ~= (b.ready or false) then return a.ready end
+        return a.have > b.have
+    end)
+    return out
+end
+function ns.DeckLines(r)
+    local t = { ("Hand the deck in at the Darkmoon Faire for %s (binds when picked up, so it can't be bought)."):format(r.trinket) }
+    if r.ready then t[#t + 1] = r.deckHave > 0 and "|cff8fd0aeYou have the deck: take it to the Faire.|r" or "|cff8fd0aeYou have all eight cards: right-click the Ace to make the deck.|r" end
+    t[#t + 1] = (r.complete and "Missing cards: %s in all." or "Missing cards: %s for the ones listed; some aren't listed at all."):format(ns.Money(r.cost))
+    t[#t + 1] = r.deckPrice > 0 and ("The finished deck: %s (%d listed)."):format(ns.Money(r.deckPrice), r.deckListed) or "No finished deck listed right now."
+    if r.saving and r.saving > 0 then t[#t + 1] = ("|cff8fd0aeCheapest: the %s, saving %s.|r"):format(r.best == "cards" and "cards" or "deck", ns.Money(r.saving)) end
+    for _, c in ipairs(r.cards) do
+        t[#t + 1] = (c.have > 0 and "|cff8fd0ae%s: you have it|r%s" or c.each > 0 and "%s: %s (%d listed)" or "|cffffb060%s: none listed|r"):format(c.name,
+            c.have > 0 and (c.each > 0 and (" (sells for about %s)"):format(ns.Money(c.each)) or "") or ns.Money(c.each), c.listed)
+    end
+    if r.worth > 0 and not r.ready then t[#t + 1] = ("The cards you hold would sell for about %s, if you'd rather sell than finish the deck."):format(ns.Money(r.worth)) end
+    return t
+end
+-- What Search goes through: the cheapest route's items you still need.
+ns.deckAt = ns.deckAt or {}
+local function deckList(r)
+    if r.best == "deck" then return { { id = r.id, name = r.name } } end
+    local t = {}
+    for _, c in ipairs(r.cards) do if c.have == 0 then t[#t + 1] = c end end
+    if r.deckPrice > 0 then t[#t + 1] = { id = r.id, name = r.name } end           -- then the finished deck, to compare
+    return t
+end
+function ns.DeckSearchNext(r) local l = deckList(r); if #l == 0 then return end; local k = (ns.deckAt[r.name] or 0) % #l + 1; return l[k], k, #l end
+function ns.DeckSearch(r) local c, k, n = ns.DeckSearchNext(r); if not c then return end; ns.deckAt[r.name] = k; ns.ShopSearch(c.name); return c, k, n end
+
+---------------------------------------------------------------------------------------------------
+-- 157. Darkmoon ticket calculator: the cheapest way to a number of tickets, from your tickets, reputation and level.
+
+ns.TICKET_TIERS = {
+    { tickets = 1, level = 1, cut = 500, items = { { 5134, 5 }, { 3240, 10 }, { 4363, 5 }, { 2309, 3 } } },
+    { tickets = 4, level = 10, cut = 1100, items = { { 11407, 5 }, { 3486, 7 }, { 4375, 7 }, { 2314, 3 } } },
+    { tickets = 8, level = 20, cut = 1700, items = { { 4582, 5 }, { 3835, 3 }, { 9313, 36 }, { 5739, 3 } } },
+    { tickets = 12, level = 30, cut = 2500, items = { { 5117, 5 }, { 7945, 1 }, { 11590, 6 }, { 8185, 1 } } },
+    { tickets = 20, level = 40, items = { { 11404, 10 }, { 19933, 10 }, { 12644, 8 }, { 15994, 6 }, { 15564, 8 } } },
+}
+ns.TICKET_PRIZES = { { "Darkmoon Storage Box (14-slot bag)", 50 }, { "Amulet of the Darkmoon", 1200 }, { "Orb of the Darkmoon", 1200 }, { "Darkmoon Flower", 5 } }
+local MADE = { [12644] = { 12365, 4, "blacksmithing", 250 } }            -- made cheaper than bought, if you have the profession
+
+function ns.DarkmoonRep()
+    local ok, n = pcall(GetNumFactions)
+    for i = 1, ok and num(n) or 0 do
+        local name, _, _, _, _, value = GetFactionInfo(i)
+        if name == "Darkmoon Faire" then return num(value) end
+    end
+    return ns.DB.dmfRepSeen
+end
+function ns.TicketsHeld()
+    local n = 0
+    pcall(function()
+        for i = 1, num(C_CurrencyInfo.GetCurrencyListSize()) do
+            local c = C_CurrencyInfo.GetCurrencyListInfo(i)
+            if c and c.name and c.name:find("Darkmoon Prize Ticket") then n = num(c.quantity) end
+        end
+    end)
+    if n == 0 then n = num(C_Item.GetItemCount(19182, true)) end
+    return n
+end
+-- Learns how much reputation one turn-in gives: when the tickets go up and so does the reputation.
+function ns.WatchDarkmoon()
+    local rep, tix = ns.DarkmoonRep(), ns.TicketsHeld()
+    local last = ns.dmfLast
+    if last and rep and last.rep and tix > last.tix and rep > last.rep then
+        local per = rep - last.rep
+        local turns = math.max(1, math.floor((tix - last.tix) / 20 + .5))        -- most turn-ins are one at a time; never smaller than a step
+        if per > 0 and per <= 300 * turns then ns.DB.dmfPer = math.floor(per / turns + .5) end
+    end
+    if rep then ns.DB.dmfRepSeen = rep end
+    ns.dmfLast = { rep = rep, tix = tix }
+end
+function ns.DarkmoonWhere()
+    local ok, text = pcall(function()
+        local now = C_DateAndTime.GetCurrentCalendarTime()
+        for d = 0, 30 do
+            local month, day = 0, now.monthDay + d
+            local n = C_Calendar.GetNumDayEvents(month, day)
+            for e = 1, num(n) do
+                local ev = C_Calendar.GetDayEvent(month, day, e)
+                if ev and tostring(ev.title):find("Darkmoon") then
+                    local t = ev.endTime
+                    return (d == 0 and "%s is on now%s." or "%s starts in %d days%s."):format(ev.title, d == 0 and (t and (", until %02d/%02d"):format(t.monthDay, t.month) or "") or d, d == 0 and "" or "")
+                end
+            end
+        end
+    end)
+    return ok and text or nil
+end
+
+local function bookCost(id, n, taken)
+    -- n more, after `taken` already planned; through the listed auctions, then at the dearest level seen
+    local levels, cost, left, skip, top = (ns.Book(id)), 0, n, taken or 0, 0
+    for _, l in ipairs(levels or {}) do
+        local q = l[2]
+        if skip >= q then skip = skip - q else
+            q = q - skip; skip = 0
+            local k = math.min(left, q); cost, left = cost + k * l[1], left - k
+        end
+        top = l[1]
+        if left == 0 then break end
+    end
+    if left > 0 then
+        local d = ns.Item(id)
+        local each = top > 0 and top or d and d.min or 0
+        if each <= 0 then return nil end
+        cost = cost + left * each
+    end
+    return cost, left > 0
+end
+local function canMake(prof, skill)
+    for _, p in pairs(ns.DB.prof or {}) do if num(p[prof]) >= skill then return true end end
+    return false
+end
+-- The cost of one more turn-in of this item (n items), after `taken` already planned and `free` held.
+local function turnCost(item, taken, free)
+    local id, n = item[1], item[2]
+    local fromStock = math.max(0, math.min(n, free - taken))
+    local buy = n - fromStock
+    if buy == 0 then return 0, false end
+    local m = MADE[id]
+    local made = m and canMake(m[3], m[4]) and bookCost(m[1], buy * m[2], (taken - free > 0 and (taken - free) or 0) * m[2])
+    local bought, rough = bookCost(id, buy, math.max(0, taken - free))
+    if made and (not bought or made < bought) then return made, false, true end
+    return bought, rough
+end
+
+function ns.TicketPlan(goal)
+    goal = math.max(0, math.floor(num(goal)))
+    local have = ns.TicketsHeld()
+    local need = math.max(0, goal - have)
+    local rep, per = ns.DarkmoonRep() or 0, ns.DB.dmfPer or 100
+    local level = UnitLevel and num(UnitLevel("player")) or 60
+    local plan = { goal = goal, have = have, need = need, rep = rep, per = per, measured = ns.DB.dmfPer ~= nil, level = level, rows = {}, cost = 0, tickets = 0, turns = 0 }
+    if need == 0 then return plan end
+    local taken, free, by = {}, {}, {}
+    local function freeOf(id) if free[id] == nil then free[id] = held(id) end; return free[id] end
+    local function cheapest(tier)
+        local best
+        for _, it in ipairs(tier.items) do
+            local c, rough, made = turnCost(it, taken[it[1]] or 0, freeOf(it[1]))
+            if c and (not best or c < best.c) then best = { item = it, c = c, rough = rough, made = made } end
+        end
+        return best
+    end
+    local function take(tier, b)
+        local id = b.item[1]
+        taken[id] = (taken[id] or 0) + b.item[2]
+        local r = by[id]
+        if not r then r = { id = id, name = ns.GoodName(id), per = b.item[2], turns = 0, tickets = 0, cost = 0, tier = tier, rough = false }; by[id] = r; plan.rows[#plan.rows + 1] = r end
+        r.turns, r.tickets, r.cost, r.rough, r.made = r.turns + 1, r.tickets + tier.tickets, r.cost + b.c, r.rough or b.rough, r.made or b.made
+        plan.cost, plan.tickets, plan.turns = plan.cost + b.c, plan.tickets + tier.tickets, plan.turns + 1
+    end
+    -- Low tiers: each turn-in uses up the same reputation, so spend those turns where a ticket is cheapest compared with the top tier.
+    local cur = rep
+    local top = ns.TICKET_TIERS[5]
+    while plan.tickets < need do
+        local tb = level >= top.level and cheapest(top)
+        local topEach = tb and tb.c / top.tickets
+        local pick, pickB, pickGain
+        for k = 1, 4 do
+            local tier = ns.TICKET_TIERS[k]
+            if level >= tier.level and cur < tier.cut then
+                local b = cheapest(tier)
+                if b then
+                    local short = need - plan.tickets
+                    local gain = topEach and (math.min(tier.tickets, short) * topEach - b.c) or -b.c / tier.tickets   -- what this turn saves on top-tier buying
+                    if not pickGain or gain > pickGain then pick, pickB, pickGain = tier, b, gain end
+                end
+            end
+        end
+        if pick and (not tb or pickGain > 0) then take(pick, pickB); cur = cur + per
+        elseif tb then take(top, tb); cur = cur + per
+        else plan.stuck = true; break end
+    end
+    table.sort(plan.rows, function(a, b) if a.tier.tickets ~= b.tier.tickets then return a.tier.tickets > b.tier.tickets end return a.cost > b.cost end)
+    for _, r in ipairs(plan.rows) do
+        r.buy = math.max(0, r.turns * r.per - freeOf(r.id))
+        if r.buy > 0 and ns.Location and ns.Location(r.id) and not r.made then local st = ns.BuyStep(r.id, r.buy); st.who = ns.char; r.step = st end
+    end
+    return plan
+end

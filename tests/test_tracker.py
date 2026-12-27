@@ -806,7 +806,7 @@ class Release121(unittest.TestCase):
         made = w.look(price=dip, transmute=True, crafts_per_batch=1)
         self.assertTrue(made and made[0]["units"] == 1)
         lua = addon.data_lua({**__import__("tests.test_addon", fromlist=["SUMMARY"]).SUMMARY, "workshop": [dict(c, odds=62)], "timed": [dict(days=1, id=13463, buy=1, cost=1, sell=2, units=1, hit=80, odds=71, falling=False, allow=0)]})
-        self.assertIn(",62},", lua); self.assertIn('{1,13463,1,1,2,1,80,0,0,71,2,""},', lua)
+        self.assertIn(",62},", lua); self.assertIn('{1,13463,1,1,2,1,80,0,0,71,2,""},', lua); self.assertIn("dmf={}", lua)
 
 
 class Release123(unittest.TestCase):
@@ -951,3 +951,10 @@ class History(unittest.TestCase):
         self.assertEqual(len(p.split(",")), 84); self.assertEqual(len(d.split(",")), 28)
         self.assertEqual(int(q.split(",")[-1], 36), 50)
         self.assertIsNone(analysis.history_line(rows[:5], now))
+
+
+class Darkmoon(unittest.TestCase):
+    def test_card_and_deck_prices(self):
+        raw = [{"item": {"id": 19227}, "buyout": 50000, "quantity": 1}, {"item": {"id": 19227}, "buyout": 45000, "quantity": 1},
+               {"item": {"id": 19228}, "buyout": 300000, "quantity": 1}, {"item": {"id": 2589}, "unit_price": 10, "quantity": 20}]
+        self.assertEqual(collect.dmf_prices(raw), {19227: [45000, 2], 19228: [300000, 1]})

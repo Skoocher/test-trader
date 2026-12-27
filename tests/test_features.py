@@ -980,6 +980,37 @@ class Release131(unittest.TestCase):
         self.x("IsAltKeyDown = function() return true end; MOUSE = W; NS.TipShift()"); self.assertTrue(self.e("GameTooltip:IsShown()"))
         self.x("IsAltKeyDown = function() return false end; MarketTraderDB.ui.tipAlt = nil")
 
+    # 156: Darkmoon decks: the missing cards against the finished deck; the trinkets can't be bought.
+    def test_darkmoon_decks(self):
+        self.x("""MarketTrader_Data.dmf = { [19227] = { 50000, 2 }, [19230] = { 40000, 1 }, [19231] = { 30000, 1 }, [19232] = { 30000, 1 }, [19233] = { 30000, 1 }, [19234] = { 30000, 1 },
+                [19235] = { 30000, 1 }, [19236] = { 30000, 1 }, [19228] = { 300000, 1 }, [19257] = { 900000, 1 } }
+            local real = NS.Holders; NS.Holders = function(id, f) if id == 19227 or id == 19230 then return { { 'Zug', 1, '1 bags' } } end return real(id, f) end""")
+        rows = {r.name: r for r in self.e("NS.DeckRows('')").values()}
+        b = rows["Beasts Deck"]
+        self.assertEqual((b.have, b.missing, b.cost, b.best), (2, 6, 180000, "cards")); self.assertEqual(b.saving, 120000)
+        w = rows["Warlords Deck"]; self.assertEqual(w.best, "deck"); self.assertFalse(w.complete)        # no Warlords cards listed
+        self.assertIn("binds when picked up", " ".join(self.e("NS.DeckLines(NS.DeckRows('beasts')[1])").values()))
+        self.x("NS.atAuctionHouse = true; S = {}; NS.ShopSearch = function(n) S[#S + 1] = n end; local r = NS.DeckRows('beasts')[1]; for _ = 1, 8 do NS.DeckSearch(r) end")
+        self.assertEqual(list(self.e("S").values())[:2], ["Three of Beasts", "Four of Beasts"]); self.assertEqual(list(self.e("S").values())[6], "Beasts Deck")
+        self.x("NS.Open('main'); click('Crafting'); click('Decks')"); self.assertIn("4 Darkmoon decks", self.e("PLAIN(MarketTraderFrame.Crafting.note.text)"))
+
+    # 157: the ticket calculator spends the low-tier turn-ins on plumes, then fills with the cheapest 20-ticket turn-ins.
+    def test_ticket_calculator(self):
+        self.x("""local I = MarketTrader_Data.items
+            I[5117] = { 'Vibrant Plume', 825, 829, 2000, 900, 'Moving', 0, false, 0, 0 }; I[11407] = { 'Torn Bear Pelt', 120, 130, 900, 900, 'Moving', 0, false, 0, 0 }
+            I[19933] = { 'Glowing Scorpid Blood', 2000, 1800, 3000, 500, 'Moving', 0, false, 0, 0 }; I[12644] = { 'Dense Grinding Stone', 2711, 2970, 2000, 1800, 'Moving', 0, false, 0, 0 }
+            MarketTrader_Data.book = MarketTrader_Data.book or {}; MarketTrader_Data.book[5117] = { 825, 2000 }; MarketTrader_Data.book[19933] = { 2000, 200, 2400, 1000 }; MarketTrader_Data.book[12644] = { 2711, 2000 }
+            MarketTrader_Data.book[11407] = { 120, 900 }
+            GetNumFactions = function() return 1 end; GetFactionInfo = function() return 'Darkmoon Faire', '', 4, 0, 3000, 0 end; UnitLevel = function() return 60 end""")
+        plan = self.e("NS.TicketPlan(1200)")
+        rows = {r.name: r for r in plan.rows.values()}
+        self.assertEqual(rows["Vibrant Plume"].turns, 25); self.assertNotIn("Torn Bear Pelt", rows)
+        self.assertGreaterEqual(plan.tickets, 1200); self.assertEqual(plan.turns, 25 + 45)
+        self.assertIn("Glowing Scorpid Blood", rows); self.assertIn("Dense Grinding Stone", rows)       # split once the cheap blood runs out
+        small = {r.name: r.turns for r in self.e("NS.TicketPlan(50)").rows.values()}
+        self.assertEqual(small, {"Vibrant Plume": 4, "Torn Bear Pelt": 1})                       # 48 from plumes, the last few from a cheap pelt turn-in
+        self.x("NS.Open('main'); click('Crafting'); click('Tickets')"); self.assertIn("tickets to go", self.e("PLAIN(MarketTraderFrame.Crafting.note.text)"))
+
     # 137: a remembered search shows in its box, and an empty result says so with Clear search.
     def test_saved_search_shown(self):
         self.x("NS.Open('main'); click('Professions'); P = MarketTraderFrame.Professions.P; P.F.find = 'green lens'; P.F.show = 'all'; NS.ForgetProfessionRows(); NS.Refresh()")

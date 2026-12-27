@@ -97,6 +97,24 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=
                 reset=list(cfg["weekly_reset"]), events=news.events(told, now, cfg["raid_openings"]))
 
 
+# 156: the Darkmoon cards and decks are single auctions (not stacked goods), so their prices are read straight from the listings.
+DMF_CARDS = [19227, 19230, 19231, 19232, 19233, 19234, 19235, 19236, 19258, 19259, 19260, 19261, 19262, 19263, 19264, 19265,
+             19268, 19269, 19270, 19271, 19272, 19273, 19274, 19275, 19276, 19278, 19279, 19280, 19281, 19282, 19283, 19284]
+DMF_DECKS = [19228, 19257, 19267, 19277]
+
+
+def dmf_prices(raw):
+    """item -> [cheapest buyout, how many listed] for the Darkmoon cards and decks."""
+    want, out = set(DMF_CARDS + DMF_DECKS), {}
+    for a in raw or []:
+        i = a.get("item", {}).get("id")
+        if i not in want: continue
+        each = (a.get("buyout") or 0) // max(1, a.get("quantity") or 1) or a.get("unit_price") or 0
+        if not each: continue
+        o = out.setdefault(i, [each, 0]); o[0] = min(o[0], each); o[1] += max(1, a.get("quantity") or 1)
+    return out
+
+
 def publish(folder, summary):
     write(os.path.join(folder, "data", "summary.json"), {k: v for k, v in summary.items() if k not in ("books", "makes", "gather", "plain", "lots", "hist")})
     shutil.copy(os.path.join(ROOT, "web", "index.html"), os.path.join(folder, "index.html"))
@@ -180,6 +198,7 @@ def main(folder="site"):
                        gather.load({i: d["name"] for i, d in cat["items"].items()})["scarce"]) if cfg["blizzard_news"] else {}
     summary = summarise(store, cat, cfg, record, other, rates=bulk.get("rates"), told=told)
     summary["seed"] = dict(done=len(began.get("done", [])), total=began.get("total", 0), off=began.get("off"))
+    summary["dmf"] = dmf_prices(raw)
     past = read(os.path.join(data, "gear-history.json"), {})
     wares = gear.build(cat, raw, past, ts)
     began["built"] = edition()
