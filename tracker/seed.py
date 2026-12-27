@@ -74,7 +74,7 @@ def run(store, cat, cfg, progress, fetch=None, sleep=time.sleep):
     if not cfg["starter_history"] or progress["off"]: return progress
     fetch = fetch or (lambda i: request(f"{SITE}/api/m/{cfg['region']}-2-{cfg['house_id']}/item/{i}?hours=720", tries=2, timeout=40)[0])
     first = set(cfg["always_follow"])
-    rank = lambda i: (cat["items"][i]["name"] not in first, cat["items"][i]["cat"] == "Other goods", -(store.items[i]["h"][-1][5] if store.items[i]["h"] else 0))
+    rank = lambda i: (cat["items"][i]["cat"] != "Darkmoon cards", cat["items"][i]["name"] not in first, cat["items"][i]["cat"] == "Other goods", -(store.items[i]["h"][-1][5] if store.items[i]["h"] else 0))
     queue = sorted((i for i in cat["items"] if i in store.items), key=rank)
     progress["total"] = len(queue)
     done, asked = set(progress["done"]), progress.setdefault("asked", {})      # asked: when, for the ones already done

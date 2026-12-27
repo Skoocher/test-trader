@@ -958,3 +958,9 @@ class Darkmoon(unittest.TestCase):
         raw = [{"item": {"id": 19227}, "buyout": 50000, "quantity": 1}, {"item": {"id": 19227}, "buyout": 45000, "quantity": 1},
                {"item": {"id": 19228}, "buyout": 300000, "quantity": 1}, {"item": {"id": 2589}, "unit_price": 10, "quantity": 20}]
         self.assertEqual(collect.dmf_prices(raw), {19227: [45000, 2], 19228: [300000, 1]})
+
+
+class DarkmoonFollowed(unittest.TestCase):
+    def test_cards_followed_and_seeded_first(self):
+        from tracker import catalog
+        self.assertEqual(len(catalog.DARKMOON), 36); self.assertEqual(catalog.DARKMOON[19228], "Beasts Deck"); self.assertEqual(catalog.DARKMOON[19276], "Ace of Portals")

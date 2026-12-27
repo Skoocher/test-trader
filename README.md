@@ -375,6 +375,8 @@ Each craft is also rechecked against your **Worth making** thresholds at today's
 
 **Crafting > Decks** compares, for each of the four Darkmoon decks (Beasts, Elementals, Portals, Warlords), the cards you don't hold on any character against the finished deck, and says which is cheaper and by how much. A missing card with none listed is shown in orange and the cards way counts as incomplete. The trinkets (Blue Dragon, Maelstrom, Twisting Nether, Heroism) bind on pickup, so handing in a deck is the only way to get one. **Search** goes through the cheapest way's items and then the finished deck; hover for every card, and what the cards you hold would sell for.
 
+The cards and decks are followed hourly like everything else (with a one-time fill of their last 30 days), so **History** and Ctrl+click work on them.
+
 **Crafting > Tickets** works out the cheapest way to a number of Darkmoon Prize Tickets: pick a prize (Storage Box 50, Amulet or Orb 1,200) or type a number. It reads your tickets, Darkmoon Faire reputation and level, counts turn-in items you already hold, spends the low-tier turn-ins (which stop as your reputation rises) where they save the most, and fills the rest with the cheapest 20-ticket turn-ins through the listed auctions. Each line has **Buy**, **Confirm** and **Search**. It assumes 100 reputation a turn-in until your first one, then uses what it measured, and says when the Faire is in town from the calendar.
 
 ## Librams and Arcanums (1.31)

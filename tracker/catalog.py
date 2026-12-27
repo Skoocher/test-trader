@@ -167,6 +167,15 @@ def lessons(cat):
     return cat
 
 
+# 158: the Darkmoon cards and decks, followed (and their starter history filled) like everything else
+SUITS = {"Beasts": (19228, [19227, 19230, 19231, 19232, 19233, 19234, 19235, 19236]), "Elementals": (19267, [19268, 19269, 19270, 19271, 19272, 19273, 19274, 19275]),
+         "Portals": (19277, [19276, 19278, 19279, 19280, 19281, 19282, 19283, 19284]), "Warlords": (19257, [19258, 19259, 19260, 19261, 19262, 19263, 19264, 19265])}
+DARKMOON = {}
+for _suit, (_deck, _cards) in SUITS.items():
+    DARKMOON[_deck] = f"{_suit} Deck"
+    for _rank, _i in zip(["Ace", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"], _cards): DARKMOON[_i] = f"{_rank} of {_suit}"
+
+
 def widen(cat, raw, known, cfg):
     """Adds every crafting material and consumable on the auction house, then the busiest other goods."""
     count, listed = {}, {}
@@ -186,6 +195,8 @@ def widen(cat, raw, known, cfg):
     busy = [i for i, n in sorted(count.items(), key=lambda x: -x[1]) if n >= 8 and i not in cat["items"] and name(i)]
     for i in list(dict.fromkeys(already + busy))[:cfg["max_other_goods"]]:
         cat["items"][i] = dict(name=name(i), cat="Other goods")
+    for i, n in DARKMOON.items():
+        cat["names"].setdefault(i, n); cat["items"].setdefault(i, dict(name=n, cat="Darkmoon cards"))
     cat["sells"] = {i: ref[i][1] for i in cat["items"] if i in ref and ref[i][1]}
     cat["sells"].update({i: v[3] for i, v in cat.get("gear_facts", {}).items() if v[3]})
     price = {}                                                               # recipes themselves for sale
