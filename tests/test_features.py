@@ -986,6 +986,7 @@ class Release131(unittest.TestCase):
         self.x("""local wd = NS.Weekday()
             MarketTrader_Data.weekly = { [700] = { wd, (wd + 3) % 7, 24.5, 3, 3, 5000, 6200, 1, '3 of 3 practice trades paid, 14% on average' },
                                          [701] = { (wd + 2) % 7, (wd + 5) % 7, 30, 3, 3, 900, 1200, 0, 'lost the last two times' } }""")
+        self.x("NS.TodayPrice = function() return 4000 end")
         rows = list(self.e("NS.CycleRows()").values())
         self.assertEqual([r.id for r in rows], [700]); self.assertIn("Buy today", rows[0].now); self.assertEqual(rows[0].days, 3)
         self.x("MarketTraderDB.ui.unproven = true"); self.assertEqual(len(self.e("NS.CycleRows()")), 2)
@@ -1063,7 +1064,7 @@ class Release141(unittest.TestCase):
         self.x("""local wd = NS.Weekday()
             MarketTrader_Data.weekly = { [700] = { wd, (wd + 3) % 7, 24.5, 3, 3, 5000, 6200, 1, '3 of 3 paid' },
                                          [701] = { (wd + 2) % 7, (wd + 5) % 7, 30, 3, 3, 900, 1200, 1, '3 of 3 paid' } }
-            NS.TradeRows = function() return {} end""")
+            NS.TradeRows = function() return {} end; NS.TodayPrice = function() return 4000 end""")
         rows = list(self.e("(NS.BoardRows())").values())
         heads = [r.name for r in rows if r.heading]
         self.assertEqual(heads[0], "Now"); self.assertIn("This week", heads)
@@ -1083,11 +1084,11 @@ class Release141(unittest.TestCase):
     def test_board_stale_prices(self):
         self.x("""local wd = NS.Weekday()
             MarketTrader_Data.weekly = { [700] = { wd, (wd + 3) % 7, 24.5, 3, 3, 5000, 6200, 1, '3 of 3 paid' } }
-            NS.TradeRows = function() return {} end
+            NS.TradeRows = function() return {} end; NS.TodayPrice = function() return 4000 end
             NS.LiveLevels = function(id) if id == 700 then return { { 9000, 5 } } end end""")
         r = [r for r in self.e("(NS.BoardRows())").values() if not r.heading and r.id == 700][0]
         self.assertIn("no longer pays", r.stale)
-        self.x("NS.LiveLevels = function(id) return { { 5000, 5 } } end")
+        self.x("NS.LiveLevels = function(id) return { { 4000, 5 } } end")
         r = [r for r in self.e("(NS.BoardRows())").values() if not r.heading and r.id == 700][0]
         self.assertIsNone(r.stale)
 
@@ -1140,3 +1141,48 @@ class Release142(unittest.TestCase):
         self.assertIn("Coming up", [r.name for r in rows if r.heading])
         self.assertTrue(any(r.speculative for r in rows if not r.heading)); self.assertTrue(any(r.calendar for r in rows if not r.heading))
         self.assertIn("Speculative", self.e("NS.SpeculativeFor(701)[1]"))
+
+
+class Release143(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    def cycle(self):
+        self.x("""local wd = NS.Weekday(); NS.DepositEach = function() return 0 end; NS.TradeRows = function() return {} end
+            MarketTrader_Data.items[700][4] = 6000
+            MarketTrader_Data.weekly = { [700] = { wd, (wd + 3) % 7, 24.5, 3, 3, 5000, 6200, 3, 'looked good', 40, 20 } }""")
+
+    # 174, 179: the limit comes from the profit; a cheap day that isn't cheap today offers no Buy.
+    def test_not_cheap_today_and_limit(self):
+        self.cycle()
+        worth, safe = int(6200 * .95 / 1.1), int(self.e("NS.Item(700).usual") * .95)
+        self.assertEqual(self.e("(NS.CycleLimit(700, MarketTrader_Data.weekly[700]))"), min(worth, safe))
+        self.x("NS.TodayPrice = function() return 9000 end")
+        r = self.e("NS.CycleRows()[1]"); self.assertTrue(r.notCheap); self.assertIn("Not cheap today", r.now)
+        self.assertEqual(len([x for x in self.e("(NS.BoardRows())").values() if not x.heading and x.act == "Buy"]), 0)
+        self.x("NS.TodayPrice = function() return 4500 end")
+        r = self.e("NS.CycleRows()[1]"); self.assertFalse(r.notCheap); self.assertIn("Buy today", r.now); self.assertTrue(r.early)
+
+    # 176: Early keeps Buy, with a warning, at half; your amount can only go lower.
+    def test_early_amount(self):
+        self.cycle(); self.x("NS.TodayPrice = function() return 4500 end")
+        self.assertEqual(self.e("NS.CycleRows()[1].units"), 10)                                   # half of 20
+        self.x("NS.SetAmount('w:700', 4)"); self.assertEqual(self.e("NS.CycleRows()[1].units"), 4)
+        self.x("NS.SetAmount('w:700', 50)"); self.assertEqual(self.e("NS.CycleRows()[1].units"), 10)
+        self.x("NS.Open('main'); click('Trades'); click('Weekly cycles')")
+        tip = self.e("PLAIN(table.concat(select(2, MarketTraderFrame.Cycles.table.tip(NS.CycleRows()[1])), ' '))")
+        self.assertIn("Early: only checked against the past weeks", tip)
+
+    # 180: a refused Buy records no plan.
+    def test_refused_buy_keeps_no_plan(self):
+        self.x("NS.Intend(700, 'week', 6200, 3)"); self.assertIsNone(self.e("MarketTraderDB.intent[700]")); self.assertEqual(self.e("NS.pendingIntent[700].kind"), "week")
+
+    # 181: a hand purchase of something the addon trades shows as No plan; a plan can be attached, and it stays off plan.
+    def test_attach_plan(self):
+        self.cycle()
+        self.x("""give('Bankalt', 0, 700, 6); NS.Hold(); MarketTraderDB.log = { ('B|%d|Me|700|Flask|6|30000||0|0|0'):format(T - 3600) }""")
+        r = [x for x in self.e("NS.Investments().rows").values() if x.id == 700][0]
+        self.assertEqual(r.status, "No plan"); self.assertTrue(r.noPlan)
+        choices = self.e("NS.PlanChoices(700)"); self.assertIn("Weekly cycle", choices[1][1])
+        self.x(f"NS.AttachPlan('{r.key}', NS.PlanChoices(700)[1][2])")
+        r = [x for x in self.e("NS.Investments().rows").values() if x.id == 700][0]
+        self.assertEqual(r.kind, "Weekly cycle"); self.assertTrue(r.attached); self.assertTrue(r.offPlan)

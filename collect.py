@@ -75,8 +75,9 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=
     timed.score(record, calls, full, now, cat, cfg, "checked")                               # every suggestion, to check the chances against later
     weekly = timed.weekly_cycles(full, info, now, cfg["timezone"], since=now - 35 * 86400)   # 159: the same cheap and dear weekday every week
     timed.seed_cycles(record, weekly, full, cfg["timezone"], now)
+    timed.missed_cycles(record, weekly, full, info, now, cfg["timezone"], cfg["auction_house_cut_percent"] / 100, cfg["min_trade_margin_percent"])   # 175
     timed.migrate_verdicts(record); timed.seed_chances(record, full, info, now)                # 161, 162
-    honest = timed.honest(record, [c for c in calls if c["std"]] + timed.cycle_calls(weekly, info, now, cfg["timezone"]) + timed.chance_calls(chances, now, cfg["timezone"]), full, now, cat, cfg)   # 153, 161: every kind judged the way a real trade goes
+    honest = timed.honest(record, [c for c in calls if c["std"]] + timed.cycle_calls(weekly, info, now, cfg["timezone"], cfg["auction_house_cut_percent"] / 100, cfg["min_trade_margin_percent"]) + timed.chance_calls(chances, now, cfg["timezone"]), full, now, cat, cfg)   # 153, 161: every kind judged the way a real trade goes
     good = timed.proven(record, now, cfg["min_trade_margin_percent"])                         # 154, 162, 172: only what has paid, by more than the margin
     none = dict(state=2, why="no practice record yet", n=0, won=0, ret=0, tight=False, risky=False)
     for c in calls: e = good.get((c["days"], c["id"]), none); c["proven"], c["why_proven"] = e["state"], e["why"]

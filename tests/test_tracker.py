@@ -1064,3 +1064,22 @@ class Release142(unittest.TestCase):
                                             {"id": 8, "title": "Midnight PTR Development Notes", "created_at": "2026-12-16T18:00:00.000Z"}]}}
         found = news.discover({}, 1797000000, get=lambda url: topics)
         self.assertEqual(list(found), ["9"]); self.assertTrue(found["9"]["ptr"])
+
+
+class Release143(unittest.TestCase):
+    # 175: a cheap day that never came within the limit is a failed week; 174: no practice buy while it's over the limit.
+    def test_missed_cheap_day(self):
+        from tracker import timed
+        from datetime import datetime, timezone
+        start = 1795996800                                                    # Monday 30 November 2026
+        c = dict(cheap=6, dear=2, low=1000, high=1300, gap=3, units=5)
+        sunday = start + 6 * 86400
+        rows = [[t, 1500, 1500, 1500, 100, 9, 10, 0, 0, 0] for t in range(sunday, sunday + 86400, 3600)]
+        record = {}
+        timed.missed_cycles(record, {1: c}, {1: rows}, {1: {"typical": 1200}}, sunday + 86400 + 3600, "UTC")
+        self.assertEqual(record["verdicts"]["w:1"][0][1], 0)
+        timed.missed_cycles(record, {1: c}, {1: rows}, {1: {"typical": 1200}}, sunday + 86400 + 7200, "UTC"); self.assertEqual(len(record["verdicts"]["w:1"]), 1)   # once
+        cheap = [[t, 900, 900, 900, 100, 9, 10, 0, 0, 0] for t in range(sunday, sunday + 86400, 3600)]
+        r2 = {}; timed.missed_cycles(r2, {1: c}, {1: cheap}, {1: {"typical": 1200}}, sunday + 86400 + 3600, "UTC"); self.assertNotIn("verdicts", r2)
+        self.assertEqual(timed.cycle_calls({1: c}, {1: {"low": 1500, "typical": 1200}}, sunday + 3600, "UTC"), [])
+        self.assertEqual(len(timed.cycle_calls({1: c}, {1: {"low": 900, "typical": 1200}}, sunday + 3600, "UTC")), 1)

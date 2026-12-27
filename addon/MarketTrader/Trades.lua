@@ -178,8 +178,11 @@ end
 function ns.SetAmount(key, n) ns.DB.amount[key] = n and math.max(0, math.floor(n)) or nil end
 
 -- Remembers what you meant to do with something, so a purchase can be followed as an investment.
+-- 180: a Buy click only holds the plan; it's recorded when the purchase goes through, so a refused Buy never makes a later
+-- hand purchase count as on plan.
+ns.pendingIntent = {}
 function ns.Intend(id, kind, sell, days)
-    ns.DB.intent[id] = { kind = kind, sell = math.floor(num(sell) + .5), by = ns.now() + math.floor((days or 3) * 86400), at = ns.now() }
+    ns.pendingIntent[id] = { kind = kind, sell = math.floor(num(sell) + .5), by = ns.now() + math.floor((days or 3) * 86400), at = ns.now() }
 end
 function ns.IntentFor(id)
     local i = ns.DB.intent[id]
@@ -781,6 +784,26 @@ end
 local WD = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" }
 ns.WEEKDAYS = WD
 function ns.Weekday(ts) return (tonumber(date("%w", ts or ns.now())) + 6) % 7 end       -- Monday 0
+-- 174: today's cheapest: the live auction house answer when there's a recent one, else the last price update's.
+function ns.TodayPrice(id)
+    local levels = ns.LiveLevels and ns.LiveLevels(id, 1800)
+    if levels and levels[1] then return levels[1][1], true end
+    local d = ns.Item(id)
+    if d and num(d.min) > 0 then return num(d.min), false end
+end
+-- 179: the most worth paying for a weekly cycle: the lower of what still makes the margin at the dear day's price and what
+-- doesn't lose if the cycle fails and it sells only at its usual price. Both after the cut and the usual failed listings.
+-- Returns the limit, the first figure and the second.
+function ns.CycleLimit(id, c)
+    local cut = 1 - (MarketTrader_Data.cut or 5) / 100
+    local margin = (MarketTrader_Data.rules and num(MarketTrader_Data.rules.margin) > 0 and MarketTrader_Data.rules.margin or 10) / 100
+    local relist = (ns.DepositEach and ns.DepositEach(id, 2) or 0) * (ns.RelistRate and ns.RelistRate(id) or .6)
+    local d = ns.Item(id)
+    local usual = d and num(d.usual) > 0 and num(d.usual) or num(c[6])
+    local worth = math.floor((num(c[7]) * cut - relist) / (1 + margin))
+    local safe = math.floor(usual * cut - relist)
+    return math.max(0, math.min(worth, safe)), worth, safe
+end
 function ns.CycleRows()
     local out, today = {}, ns.Weekday()
     for id, c in pairs(MarketTrader_Data.weekly or {}) do
@@ -792,9 +815,18 @@ function ns.CycleRows()
             for _, h in ipairs(ns.Holders and ns.Holders(id) or {}) do hold = hold + num(h[2]) end
             local want = num(c[11]) > 0 and num(c[11]) or num(ns.Item(id) and ns.Item(id).rate or 0) * .05      -- 165: no more than are usually there at that price
             local units = math.max(1, math.floor(want * (proven == 3 and .5 or 1) + .5))   -- early: half
+            local limit, worth, safe = ns.CycleLimit(id, c)
             local r = { id = id, name = ns.GoodName(id), cheap = cheap, dear = dear, swing = num(c[3]), weeks = c[4], held = c[5], low = c[6], high = c[7], proven = proven, why = c[9],
-                hold = hold, toBuy = toBuy, toSell = toSell, units = units, there = num(c[10]), strat = "week", days = (dear - cheap) % 7 == 0 and 7 or (dear - cheap) % 7, sell = c[7], price = c[6], limit = math.floor(c[6] * 1.05) }
-            if toBuy == 0 then r.now, r.rank = "|cff8fd0aeBuy today|r", 0
+                hold = hold, toBuy = toBuy, toSell = toSell, units = units, suggested = units, there = num(c[10]), strat = "week", days = (dear - cheap) % 7 == 0 and 7 or (dear - cheap) % 7, sell = c[7], price = c[6],
+                limit = limit, worth = worth, safe = safe, key = "w:" .. id }
+            local typed = ns.DB.amount and ns.DB.amount[r.key]                    -- 176: your own amount, never more than suggested
+            if typed then r.units = math.max(0, math.min(typed, units)) end
+            r.today, r.live = ns.TodayPrice(id)
+            r.early = proven == 3
+            if toBuy == 0 and r.today and r.today > limit then                 -- 174: the cheap day, but it isn't cheap today
+                r.notCheap = true
+                r.now, r.rank = ("|cffffb060Not cheap today: %s, limit %s|r"):format(ns.Money(r.today), ns.Money(limit)), 0.5
+            elseif toBuy == 0 then r.now, r.rank = "|cff8fd0aeBuy today|r" .. (r.early and " |cffffb060(Early)|r" or ""), 0
             elseif hold > 0 and toSell <= 2 then r.now, r.rank = toSell == 0 and "|cffffd100Sell today|r" or ("|cffffd100Sell %s|r"):format(WD[dear + 1]), 1
             else r.now, r.rank = ("Next buy: %s%s"):format(WD[cheap + 1], toBuy == 1 and " (tomorrow)" or (" (in %d days)"):format(toBuy)), 2 + toBuy end
             out[#out + 1] = r
@@ -908,8 +940,10 @@ function ns.BoardRows()
     -- Weekly cycles: buy on the cheap day, from its start
     for _, c in ipairs(ns.CycleRows and ns.CycleRows() or {}) do
         local at = c.toBuy == 0 and now or nextDay(c.cheap, now)
-        add({ act = "Buy", id = c.id, name = c.name, n = c.units, limit = c.limit, at = at, profit = (c.high * cut - c.low) * c.units,
-            evidence = { state = c.proven, n = 0, won = 0, ret = 0, why = c.why }, cycle = c, note = ("Weekly cycle: sell %s. "):format(ns.WEEKDAYS[c.dear + 1]), anyTime = c.toBuy ~= 0 })
+        if not c.notCheap and c.units > 0 then                                   -- 174: not cheap today: no buy (it shows as Dropped, with the price)
+        add({ act = "Buy", id = c.id, name = c.name, n = c.units, limit = c.limit, at = at, profit = (c.high * cut - math.min(c.limit, c.today or c.low)) * c.units,
+            evidence = { state = c.proven, n = 0, won = 0, ret = 0, why = c.why }, cycle = c, note = ("Weekly cycle: sell %s. "):format(ns.WEEKDAYS[c.dear + 1]) .. (c.early and "|cffffb060Early: not yet proven on a live week.|r " or ""), anyTime = c.toBuy ~= 0 })
+        end
     end
     -- 173: events coming up. What paid at past events of the same kind: buy in the 3 days before, sell in its first days.
     for _, ev in ipairs(MarketTrader_Data.calendar or {}) do
@@ -933,7 +967,7 @@ function ns.BoardRows()
         if not seen[key] then
             if (b.due or 0) < now - 7 * 86400 then ns.DB.board[key] = nil
             elseif (b.due or 0) <= now + 86400 and (b.due or 0) >= now - 86400 and b.act then
-                local live = cheapestLive(b.id)
+                local live = ns.TodayPrice(b.id)
                 local why = live and b.limit and live > b.limit and ("now %s, over the %s limit"):format(ns.Money(live), ns.Money(b.limit))
                     or b.act == "Post" and "sold, or no longer held" or "no longer suggested at today's prices or its record stopped paying"
                 out[#out + 1] = { act = b.act, id = b.id, name = b.name or ns.GoodName(b.id), at = b.due, part = part(b.due, now), dropped = "Dropped: " .. why, key = key }

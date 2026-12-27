@@ -394,16 +394,44 @@ def weekly_cycles(full, info, now, tz, since=None):
     return out
 
 
-def cycle_calls(cycles, info, now, tz):
-    """Practice calls for today's cheap-day items: buy now, sell by the dear day."""
+def cycle_limit(c, d, cut=.05, margin=10):
+    """179: the most worth paying: the lower of what makes the margin at the dear price and what doesn't lose at the usual price."""
+    usual = (d or {}).get("typical") or c["low"]
+    return min(c["high"] * (1 - cut) / (1 + margin / 100), usual * (1 - cut))
+
+
+def cycle_calls(cycles, info, now, tz, cut=.05, margin=10):
+    """Practice calls for today's cheap-day items: buy now, sell by the dear day. 174/175: only at an hour when it's within the limit."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
     today = datetime.fromtimestamp(now, ZoneInfo(tz)).weekday()
     out = []
     for i, c in cycles.items():
         if c["cheap"] != today: continue
+        low = (info.get(i) or {}).get("low")
+        if low and low > cycle_limit(c, info.get(i), cut, margin): continue
         out.append(dict(days=c["gap"], id=i, cost=c["low"], sell=c["high"], units=c.get("units", 1), model="week"))
     return out
+
+
+def missed_cycles(record, cycles, full, info, now, tz, cut=.05, margin=10):
+    """175: a cheap day on which it never came within the limit is a failed week for that cycle: a verdict that it didn't pay
+    (no prices kept). Judged once, the day after."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    z = ZoneInfo(tz)
+    yday = (datetime.fromtimestamp(now, z) - timedelta(days=1)).date()
+    seen = record.setdefault("cycle_checked", {})
+    for k in [k for k, d in seen.items() if d < int(now // DAY) - 30]: del seen[k]
+    for i, c in cycles.items():
+        if c["cheap"] != yday.weekday() or f"{i}:{yday}" in seen: continue
+        prices = [r[LOW] for r in full.get(i) or [] if r[QTY] and r[LOW] and datetime.fromtimestamp(r[T], z).date() == yday]
+        if len(prices) < 12: continue
+        seen[f"{i}:{yday}"] = int(now // DAY)
+        best, limit = min(prices), cycle_limit(c, info.get(i), cut, margin)
+        if best > limit:
+            ret = round((c["high"] * (1 - cut) / best - 1) * 100, 1)
+            _verdict(record, dict(model="week", id=i), min(ret, 0), now)              # never within the limit: it didn't pay
 
 
 def seed_cycles(record, cycles, full, tz, now):

@@ -679,7 +679,7 @@ class Addon(unittest.TestCase):
             self.assertIn(bit, t)
         # Your own amount: what it costs and should bring in, kept within your gold less 2g.
         self.lua.execute("function weed() for i, r in ipairs(R) do if r:IsVisible() and r.x.id == 601 then return i end end end")            # it moves as its profit changes
-        self.lua.execute("typed(R[2].box, '20')"); self.assertIn("| 10s | 13s | +47s |", self.lua.eval("cells(weed())")); self.assertEqual(self.lua.eval("MarketTraderDB.intent[601].kind"), "timed1")
+        self.lua.execute("typed(R[2].box, '20')"); self.assertIn("| 10s | 13s | +47s |", self.lua.eval("cells(weed())")); self.assertEqual(self.lua.eval("NS.pendingIntent[601].kind"), "timed1")
         self.lua.execute("MONEY = 20000 + 5000; typed(R[weed()].box, '400')"); self.assertEqual(self.lua.eval("R[weed()].x.units"), self.lua.eval("NS.MostFor(601, 5000)"))
         self.assertIn("Limited to what your gold buys, keeping 2g back: %d." % self.lua.eval("NS.MostFor(601, 5000)"), self.lua.eval("tip(weed())"))
         self.lua.execute("MONEY = 10 ^ 9; typed(R[weed()].box, '200')"); self.assertIn("An estimated 50 should sell in time (from the market's sold counts). The other 150 are counted at today's price", self.lua.eval("tip(weed())"))
@@ -696,7 +696,7 @@ class Addon(unittest.TestCase):
         self.lua.execute("""CONFIRMED = {}; C_AuctionHouse.ConfirmCommoditiesPurchase = function(id, n) CONFIRMED[#CONFIRMED + 1] = id .. 'x' .. n end; C_AuctionHouse.CancelCommoditiesPurchase = function() end
             fire('AUCTION_HOUSE_SHOW'); R[2].buttons[2].scripts.OnClick(); fire('COMMODITY_PRICE_UPDATED', 1100, 55000)""")
         self.assertIn("50 Weed for 5g 50s, 11s each. Press Confirm to buy.", self.lua.eval("P.note.text")); self.assertEqual(self.lua.eval("R[2].buttons[2].label and R[2].buttons[2].label.text or R[2].buttons[2].text"), "Confirm")
-        self.lua.execute("R[2].buttons[2].scripts.OnClick()"); self.assertEqual(list(self.lua.eval("CONFIRMED").values()), ["601x50"]); self.assertEqual(self.lua.eval("MarketTraderDB.intent[601].kind"), "timed1")
+        self.lua.execute("R[2].buttons[2].scripts.OnClick()"); self.assertEqual(list(self.lua.eval("CONFIRMED").values()), ["601x50"]); self.assertEqual(self.lua.eval("NS.pendingIntent[601].kind"), "timed1")
         self.lua.execute("NS.DealDone(true); R[2].buttons[2].scripts.OnClick(); fire('COMMODITY_PRICE_UPDATED', 1300, 65000)")
         self.assertIn("over the trade's limit of 12s each. Nothing was bought.", self.lua.eval("P.note.text")); self.assertEqual(len(self.lua.eval("CONFIRMED")), 1)
         self.lua.execute("MarketTrader_Data.practice = { [1] = { 30, 20, 22, 4 } }; NS.Refresh()"); self.assertIn("In practice so far, 20 of 30 trades like this sold in time", self.lua.eval("tip(2)"))
@@ -827,7 +827,7 @@ class Addon(unittest.TestCase):
         self.lua.execute("SlashCmdList.MARKETTRADER('invest')"); self.assertTrue(self.lua.eval("MarketTraderFrame.Investments:IsShown()"))
         self.lua.execute("SlashCmdList.MARKETTRADER('cooldowns')"); self.assertTrue(self.lua.eval("MarketTraderFrame.Crafting:IsShown() and MarketTraderFrame.Crafting.cool"))
         self.lua.execute("NS.Open('main'); click('Investments')"); self.assertIn("Invested 20g · 1 lots · now 45g 12s · at target 42g 75s · +22g 75s", self.lua.eval("PLAIN(MarketTraderFrame.Investments.note:GetText())"))
-        self.assertEqual(self.lua.eval("PLAIN(MarketTraderFrame.Investments.table.rows[1].cells[8].text)"), "Due")
+        self.assertTrue(self.lua.eval("PLAIN(MarketTraderFrame.Investments.table.rows[1].cells[8].text)").startswith("Due"))
         self.assertIn("\nI|%d|all|14227~50~4000~3 days~9000~1897638200" % self.lua.eval("T"), self.lua.eval("NS.Export()"))
         # Remove one line (two clicks), then clear the rest from Settings (two clicks). The log keeps them.
         self.lua.execute("NS.Open('main'); click('Investments'); V = MarketTraderFrame.Investments; R = V.table.rows[1]; R.buttons[3].scripts.OnClick()")

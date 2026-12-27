@@ -44,12 +44,17 @@ local function place(owner)
         GameTooltip:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", ns.DB.ui.tipXY[1], ns.DB.ui.tipXY[2]); return
     end
     local win = topOf(owner)
-    local tw, sw = GameTooltip:GetWidth() or 300, UIParent:GetWidth() or 1920
-    local wl, wr = win:GetLeft() or 0, win:GetRight() or 0
+    -- 178: everything in the screen's own units (the window can be scaled), and never off the screen
+    local function k(f) return (f.GetEffectiveScale and f:GetEffectiveScale() or 1) / (UIParent.GetEffectiveScale and UIParent:GetEffectiveScale() or 1) end
+    local tw, sw = (GameTooltip:GetWidth() or 300) * k(GameTooltip), UIParent:GetWidth() or 1920
+    local wl, wr = (win:GetLeft() or 0) * k(win), (win:GetRight() or 0) * k(win)
     local ah = AuctionHouseFrame or AuctionFrame
-    local right = wr + 4 + tw <= sw and not overlaps(ah, wr, wr + 4 + tw)
-    local left = wl - 4 - tw >= 0 and not overlaps(ah, wl - 4 - tw, wl)
+    local function ahOver(l, r) if not ah then return false end; local a = k(ah); return overlaps(ah, l / a, r / a) end
+    local right = wr + 4 + tw <= sw and not ahOver(wr, wr + 4 + tw)
+    local left = wl - 4 - tw >= 0 and not ahOver(wl - 4 - tw, wl)
+    if not right and not left then right = wr + 4 + tw <= sw; left = not right and wl - 4 - tw >= 0 end      -- over the auction house rather than off the screen
     local dy = math.min(0, (owner:GetTop() or 0) - (win:GetTop() or 0))
+    if GameTooltip.SetClampedToScreen then GameTooltip:SetClampedToScreen(true) end
     if right or not left then GameTooltip:SetPoint("TOPLEFT", win, "TOPRIGHT", 4, dy) else GameTooltip:SetPoint("TOPRIGHT", win, "TOPLEFT", -4, dy) end
 end
 function ns.ShowTip(owner, anchor, title, lines, item)

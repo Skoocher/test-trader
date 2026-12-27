@@ -371,6 +371,17 @@ Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a 
 
 Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons are greyed (they still work; hover says why), as are buys the addon suggests waiting on. If a price at Confirm would push the craft under your least profit, or is more than 10% over what was expected, **Confirm** turns orange and its hover gives the numbers. Nothing comes off the list unless you remove it.
 
+## Weekly cycles you can trust on the day (1.43)
+
+- **Today's price first.** On a weekly cycle's cheap day, **Buy today** and the Buy button show only when today's cheapest (the live auction house answer when there is one, else the last price update) is within the limit. Otherwise the row says **Not cheap today**, with the price and the limit, and the Action board leaves it out. A cheap day on which it never came within the limit counts as a failed week for that cycle.
+- **A limit from the profit.** The most worth paying is the lower of what still makes the 10% margin at the dear day's price and what doesn't lose if the cycle fails and it sells only at its usual price, both after the cut and the usual failed listings. Hover shows both figures.
+- **Early keeps its Buy, with a warning,** at half the amount. The new **Buy** box sets how many; it can only lower the suggestion.
+- **One request at a time.** Buy waits for the auction house (a search still answering, the message throttle, a purchase just cancelled) instead of sending over it, which gave "Internal auction error". Background price checks wait while a purchase is being asked for or made.
+- **Plans count only when the purchase goes through.** A refused Buy click no longer makes a later hand purchase count as on plan.
+- **Hand purchases:** goods the addon trades that you bought by hand in the last 7 days show on Investments as **No plan**. **Plan** attaches the item's weekly cycle or a 1, 3 or 7 day hold, for a sell date and an exit plan; it stays marked off plan.
+- **Tooltips stay on screen**, on the window's free side (over the auction house rather than off the edge), allowing for the window's scale.
+- **Investments, narrow window:** with the Sell by column left out, Status shows the day ("On track · Thu").
+
 ## Daily swings by kind of day, real results, exit plans and events (1.42)
 
 **Daily cycles by kind of day.** The cheap and dear hours are now worked out separately for Monday to Thursday, Fridays and Saturdays, and Sundays (and for a single weekday when it holds on at least 80% of its days), because weekends trade differently. A daily cycle shows only on days its pattern holds (on 70% of those days), with the exact buy hour, post hour and listing length, fitted to your playtimes; each kind of day needs its own 5 judged practice trades before it counts as Strong. Hover shows how busy each weekday is for that item.

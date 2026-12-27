@@ -384,6 +384,7 @@ local function send(req)
 end
 function pump()
     if checking or #queue == 0 then return end
+    if ns.Offer and ns.Offer() then C_Timer.After(1, pump); return end     -- 177: no searches while a purchase is being asked for or made
     if not ready() then C_Timer.After(.5, pump); return end
     send(table.remove(queue, 1))
 end
@@ -408,6 +409,7 @@ function ns.Levels(id, done, bg)
     end
     pump()
 end
+function ns.AHBusy() return checking ~= nil end          -- 177: a search waiting for its answer
 function ns.SearchBusy()
     if checking and not checking.bg then return true end
     for _, q in ipairs(queue) do if not q.bg then return true end end
@@ -784,6 +786,9 @@ function on.COMMODITY_PRICE_UPDATED(_, total) if buying then buying.paid = num(t
 function on.COMMODITY_PURCHASE_FAILED() buying = nil; ns.DealDone(false) end
 function on.COMMODITY_PRICE_UNAVAILABLE() buying = nil; ns.DealDone(false) end
 function on.COMMODITY_PURCHASE_SUCCEEDED()
+    if buying and ns.pendingIntent and ns.pendingIntent[buying.id] then         -- 180: the plan counts once the purchase has gone through
+        DB.intent[buying.id] = ns.pendingIntent[buying.id]; DB.intent[buying.id].at = now(); ns.pendingIntent[buying.id] = nil
+    end
     if buying and buying.paid then
         local i = ns.IntentFor(buying.id)
         DB.transit[#DB.transit + 1] = { id = buying.id, qty = buying.qty, paid = buying.paid, strat = i and i.kind or ns.Strategy(buying.id), sell = i and i.sell, by = i and i.by, plan = i and i.at and 1 or 0, char = char, at = now() }

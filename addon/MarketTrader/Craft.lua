@@ -485,9 +485,22 @@ end
 local deal, mailing, collecting
 function ns.Offer() return deal end
 
-local function buy(s, say)
+local waiting
+local function buy(s, say, tries)
     if not ns.atAuctionHouse then return say("Open the auction house first.") end
     if ns.Scanning() then return say("Wait for the scan to finish.") end
+    -- 177: one request at a time. Asking while a search or the last purchase is still with the auction house gets
+    -- "Internal auction error", so wait for it (up to 10 seconds), then send.
+    tries = tries or 0
+    local busy = (tries < 20 and ns.AHBusy and ns.AHBusy()) or (C_AuctionHouse.IsThrottledMessageSystemReady and not C_AuctionHouse.IsThrottledMessageSystemReady())
+        or (ns.lastCancel and GetTime and GetTime() - ns.lastCancel < 1)                 -- a search gets 2 seconds to answer
+    if busy and not (deal and deal.id == s.id and deal.stage == "offer") then
+        if tries >= 100 then waiting = nil; return say("The auction house is still busy. Press Buy again in a moment.") end
+        if tries == 0 then say("Waiting for the auction house...") end
+        waiting = s
+        return C_Timer.After(.1, function() if waiting == s then buy(s, say, tries + 1) end end)
+    end
+    waiting = nil
     if deal and deal.id == s.id and deal.stage == "offer" then
         deal.stage = "buying"; say("Buying...")
         return C_AuctionHouse.ConfirmCommoditiesPurchase(deal.id, deal.n)
@@ -495,7 +508,7 @@ local function buy(s, say)
     if deal and deal.stage == "buying" then return say("Still buying the last one. Try again in a moment.") end
     local stack = select(8, C_Item.GetItemInfo(s.id))
     if num(stack) == 1 then return say(ns.GoodName(s.id) .. " doesn't stack, so it can't be bought from here. Search for it on the game's Browse tab.") end
-    if deal then pcall(C_AuctionHouse.CancelCommoditiesPurchase) end
+    if deal then pcall(C_AuctionHouse.CancelCommoditiesPurchase); ns.lastCancel = GetTime and GetTime() or 0 end
     local this = { id = s.id, n = s.n, cost = s.cost, limit = s.limit, note = s.note, whose = s.whose, name = ns.GoodName(s.id), say = say, stage = "asking", margin = s.margin, jobName = s.jobName }
     deal = this
     say("Asking for the price...")
@@ -512,7 +525,8 @@ function ns.DealPrice(total)
     deal.total = num(total)
     if num(deal.limit) > 0 and deal.total / deal.n > deal.limit * 1.001 then              -- dearer than the trade allows: no Confirm
         deal.stage = "dear"
-        pcall(C_AuctionHouse.CancelCommoditiesPurchase)
+        pcall(C_AuctionHouse.CancelCommoditiesPurchase); ns.lastCancel = GetTime and GetTime() or 0
+        if ns.pendingIntent then ns.pendingIntent[deal.id] = nil end
         deal.say(("%d %s would cost %s, %s each: over %s limit of %s each. Nothing was bought. Lower How many, or wait for the price."):format(deal.n, deal.name, ns.Money(deal.total), ns.Money(deal.total / deal.n), deal.whose or "the trade's", ns.Money(deal.limit)))
         deal = nil; ns.Refresh(); return
     end

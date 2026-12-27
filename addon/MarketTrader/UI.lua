@@ -1320,13 +1320,21 @@ local function cyclesPage()
         { "swing", "Swing", wide = 44, keep = 8, right = true, val = function(x) return x.swing end, get = function(x) return ("%d%%"):format(math.floor(x.swing + .5)) end },
         { "held", "Weeks", wide = 40, keep = 3, right = true, get = function(x) return ("%d/%d"):format(x.held, x.weeks) end },
         { "hold", "You have", wide = 50, keep = 4, right = true, val = function(x) return x.hold end, get = function(x) return x.hold > 0 and tostring(x.hold) or "|cff555555–|r" end },
+        { "n", "Buy", wide = 44, keep = 7, box = true },                                       -- 176: how many, never more than suggested
     }, { name = "cycles", button = 60,
-        state = function(x) return x.toBuy == 0 and "good" or x.hold > 0 and x.toSell <= 2 and "warn" or nil end,
+        state = function(x) return x.notCheap and "warn" or x.toBuy == 0 and (x.early and "warn" or "good") or x.hold > 0 and x.toSell <= 2 and "warn" or nil end,
+        box = function(x) return x.toBuy == 0 and not x.notCheap and x.units or nil end,
+        typed = function(x, n) ns.SetAmount(x.key, n and math.min(n, x.suggested) or nil); said = nil; ns.Refresh() end,
         tip = function(x)
             local t = { ("Usually cheapest on %s (about %s) and dearest on %s (about %s): a %d%% swing, the same way in %d of %d weeks."):format(ns.WEEKDAYS[x.cheap + 1], ns.Money(x.low), ns.WEEKDAYS[x.dear + 1], ns.Money(x.high), math.floor(x.swing + .5), x.held, x.weeks),
                 (x.proven == 1 and "|cff8fd0aeHonest practice: %s.|r" or "|cffffb060Honest practice: %s.|r"):format(x.why ~= "" and x.why or "no record yet"),
-                ("Buy up to %d, no more than %s each (a twentieth of a day's sales, and no more than the %s usually listed at that price); list them the day before %s or on it."):format(x.units, ns.Money(x.limit), x.there > 0 and tostring(x.there) or "number", ns.WEEKDAYS[x.dear + 1]),
+                ("Buy up to %d, no more than %s each (a twentieth of a day's sales, and no more than the %s usually listed at that price); list them the day before %s or on it."):format(x.suggested, ns.Money(x.limit), x.there > 0 and tostring(x.there) or "number", ns.WEEKDAYS[x.dear + 1]),
                 "After the 5% cut and undercutting, a 20% swing leaves about 10-12%." }
+            -- 179: why the limit is what it is; 174: today's price; 176: Early's warning
+            t[#t + 1] = ("Limit %s: the lower of %s (still makes the margin at %s's price) and %s (doesn't lose if the cycle fails and it sells at its usual price), after the cut and the usual failed listings."):format(
+                ns.Money(x.limit), ns.Money(x.worth), ns.WEEKDAYS[x.dear + 1], ns.Money(x.safe))
+            if x.today then t[#t + 1] = (x.today > x.limit and "|cffffb060Today: %s%s, over the limit. Don't buy; the cycle may not hold this week.|r" or "|cff8fd0aeToday: %s%s, within the limit.|r"):format(ns.Money(x.today), x.live and " (live)" or "") end
+            if x.early then t[#t + 1] = "|cffffb060Early: only checked against the past weeks it was found in, not yet judged on a live week. Half the usual amount; lower it in the Buy box if you like.|r" end
             local potion, day = ns.CycleMakes(x.id)
             if potion then t[#t + 1] = ("Makes %s, which also cycles: dearest on %s."):format(potion, day) end
             return x.name, t
@@ -1334,9 +1342,12 @@ local function cyclesPage()
         item = function(x) return x.id end,
         buttons = {
             { function(x) local o = ns.Offer(); return o and o.id == x.id and o.stage == "offer" and "Confirm" or "Buy" end,
-              function(x) return x.toBuy == 0 end, function(x) ns.TradeBuy(x, say(C)) end,
-              look = function(x) local o = ns.Offer(); if o and o.id == x.id and o.stage == "offer" then return o.warn and "warn" or nil end end,
-              tip = function(x) return "Buy", { ("Up to %d at no more than %s each. It goes on Investments to sell on %s."):format(x.units, ns.Money(x.limit), ns.WEEKDAYS[x.dear + 1]), "First click asks the auction house for the price; Confirm buys." } end },
+              function(x) return x.toBuy == 0 and not x.notCheap and x.units > 0 end, function(x) ns.TradeBuy(x, say(C)) end,
+              look = function(x) local o = ns.Offer(); if o and o.id == x.id and o.stage == "offer" then return o.warn and "warn" or nil end; if x.early then return "warn" end end,
+              tip = function(x)
+                  local t = { ("Up to %d at no more than %s each. It goes on Investments to sell on %s."):format(x.units, ns.Money(x.limit), ns.WEEKDAYS[x.dear + 1]), "First click asks the auction house for the price; Confirm buys." }
+                  if x.early then table.insert(t, 1, "|cffffb060Early: not yet proven on a live week. Buy only what you're happy to risk.|r") end
+                  return "Buy", t end },
             { "Search", function() return ns.atAuctionHouse end, function(x) said = ns.ShopSearch(x.name); ns.Refresh() end,
               tip = function(x) return "Search", { "Shows it in the auction house window." } end } } })
 end
@@ -1347,9 +1358,11 @@ local function drawCycles()
     local off = span(p, #list, p.rowsFit or 6)
     p.all:SetChecked(ns.DB.ui.unproven and true or false)
     local today, buy, sell = ns.Weekday(), 0, 0
-    for _, x in ipairs(list) do if x.toBuy == 0 then buy = buy + 1 elseif x.hold > 0 and x.toSell <= 2 then sell = sell + 1 end end
+    local dear = 0
+    for _, x in ipairs(list) do if x.notCheap then dear = dear + 1 elseif x.toBuy == 0 then buy = buy + 1 elseif x.hold > 0 and x.toSell <= 2 then sell = sell + 1 end end
     local h = MarketTrader_Data.honest and MarketTrader_Data.honest.week
-    p.note:SetText(said or not MarketTrader_Data.weekly and "Run \"Update prices\" to load these." or ("%s: %d to buy today, %d to sell soon, of %d weekly cycles.%s"):format(ns.WEEKDAYS[today + 1], buy, sell, #list,
+    p.note:SetText(said or not MarketTrader_Data.weekly and "Run \"Update prices\" to load these." or ("%s: %d to buy today%s, %d to sell soon, of %d weekly cycles.%s"):format(ns.WEEKDAYS[today + 1], buy,
+        dear > 0 and (" (%d more not cheap today)"):format(dear) or "", sell, #list,
         h and h[1] > 0 and (" |cffaaaaaaHonest practice: %d trades, %s%d%% on average.|r"):format(h[1], num(h[4]) >= 0 and "+" or "", math.floor(num(h[4]) + .5)) or ""))
     p.table.fill(list, off)
 end
@@ -2495,7 +2508,10 @@ local function build()
         { "now", "Now", wide = 54, keep = 5, right = true, get = function(x) return x.nowEach > 0 and ((x.nowEach >= x.each and "|cff8fd0ae" or "|cffff7060") .. ns.Money(x.nowEach) .. "|r") or "–" end },
         { "aim", "Target", wide = 54, keep = 4, right = true, get = function(x) return ns.Money(x.sell) end },
         { "by", "Sell by", wide = 46, keep = 2, get = function(x) return date("%a %d", x.by) end },
-        { "status", "Status", wide = 58, keep = 9, get = function(x) local c = x.good and "|cff8fd0ae" or x.bad and "|cffff7060" or x.status == "Overdue" and "|cffffb060"; return c and c .. x.status .. "|r" or x.status end },
+        { "status", "Status", wide = 64, keep = 9, get = function(x) local c = x.good and "|cff8fd0ae" or x.bad and "|cffff7060" or x.status == "Overdue" and "|cffffb060"
+            -- 182: with the Sell by column left out (a narrow window), the status carries the day
+            local day = v.table and v.table.shown and not v.table.shown[7] and x.status ~= "No plan" and (" · " .. date("%a", x.by)) or ""
+            return (c and c .. x.status .. "|r" or x.status) .. day end },
     }, { name = "investments", button = 52,
         state = function(x) return x.bad and "bad" or (x.status == "Overdue" or x.status == "Below break-even" or x.late) and "warn" or (x.good or x.status == "Due") and "good" or nil end,
         tip = function(x)
@@ -2507,7 +2523,17 @@ local function build()
         "List opens the Sell page with it ready. Edit corrects what you paid or how many. Remove takes it off this page only; your gold records and weekly report keep it." }) do t[#t + 1] = l end
         return x.name, t end,
         buttons = {
-            { "List", function(x) return ns.InvestReady(x) end, function(x) said = ns.ListInvestment(x.id); ns.Refresh() end },
+            { function(x) return (x.noPlan or x.attached) and not ns.InvestReady(x) and "Plan" or "List" end,
+              function(x) return ns.InvestReady(x) or x.noPlan or x.attached end,
+              function(x, b)
+                  if ns.InvestReady(x) and not x.noPlan then said = ns.ListInvestment(x.id); ns.Refresh(); return end
+                  local opts = {}                                                -- 181: attach a plan to a hand purchase
+                  for _, c in ipairs(ns.PlanChoices(x.id)) do opts[#opts + 1] = { c[1], c[2] } end
+                  if x.attached then opts[#opts + 1] = { "Take the plan off", false } end
+                  ns.Menu(b or v, opts, nil, function(plan) said = ns.AttachPlan(x.key, plan or nil); ns.Refresh() end)
+              end,
+              tip = function(x) if x.noPlan or x.attached then return "Plan", { "Give this hand purchase a plan: its weekly cycle, or a hold for 1, 3 or 7 days. You get a sell date and an exit plan; it stays marked off plan." } end
+                  return "List", { "Opens the Sell page with it ready." } end },
             { function(x) return v.editing and v.editing.key == x.key and "Editing" or "Edit" end, function(x) return x.key ~= nil and not x.key:find("^job:") end, function(x) v.startEdit(x) end },
             { function(x) return v.removing == x.key and "Sure?" or "Remove" end, function(x) return x.key ~= nil end, function(x)
             if v.removing == x.key then ns.HideInvestment(x.key); v.removing, said = nil, nil

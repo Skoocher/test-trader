@@ -22,16 +22,30 @@ function ns.ClearInvestments()
     ns.DB.investClearAt = last
     return #rows
 end
+-- 181: a hand purchase shows as "No plan" only for goods the addon suggests trading (a weekly cycle, a buy-and-hold or
+-- another chance), so ingredients bought for your own crafting stay off the page.
+local function tradable(id)
+    if MarketTrader_Data.weekly and MarketTrader_Data.weekly[id] then return true end
+    for _, c in ipairs(MarketTrader_Data.timed or {}) do if c[2] == id then return true end end
+    for _, c in ipairs(MarketTrader_Data.chances or {}) do if c[2] == id and c[1] ~= "craft" and c[1] ~= "disenchant" then return true end end
+    return false
+end
 local function lots()
     local open = {}
     for _, line in ipairs(ns.DB.log) do
         local f = { strsplit("|", line) }
         local k, id, n = f[1], tonumber(f[4]) or 0, tonumber(f[6]) or 0
-        if k == "B" and KIND[f[8] or ""] and n > 0 then
+        local key = k == "B" and n > 0 and f[2] .. ":" .. id .. ":" .. n
+        local attached = key and type(ns.DB.attach) == "table" and ns.DB.attach[key]          -- 181: a plan you attached to a hand purchase
+        local recent = key and ns.now() - (tonumber(f[2]) or 0) < 7 * 86400 and tradable(id)
+        if key and (KIND[f[8] or ""] or attached or recent) then
             open[id] = open[id] or {}
-            local key = f[2] .. ":" .. id .. ":" .. n
             local e = type(ns.DB.investEdit) == "table" and ns.DB.investEdit[key]
-            table.insert(open[id], { n = e and e.n or n, each = e and e.each or num(f[7]) / n, ts = tonumber(f[2]), kind = f[8], sell = tonumber(f[9]) or 0, by = tonumber(f[10]) or 0, who = f[3], key = key, hidden = hidden(key, f[2]), edited = e and true or nil })
+            local kind, sell, by = f[8], tonumber(f[9]) or 0, tonumber(f[10]) or 0
+            local none = not KIND[kind or ""]
+            if attached then kind, sell, by = attached.kind, attached.sell, attached.by end
+            table.insert(open[id], { n = e and e.n or n, each = e and e.each or num(f[7]) / n, ts = tonumber(f[2]), kind = (none and not attached) and "none" or kind, sell = sell, by = by, who = f[3], key = key,
+                hidden = hidden(key, f[2]), edited = e and true or nil, noPlan = none and not attached or nil, attached = attached and true or nil, offPlan = f[11] == "0" or nil })
         elseif (k == "S" or k == "W" or k == "D") and open[id] then
             local left = n
             for _, l in ipairs(open[id]) do local t = math.min(l.n, left); l.n, left = l.n - t, left - t; if left <= 0 then break end end
@@ -235,7 +249,16 @@ function ns.Investments()
         local extra = math.max(0, open - (held[id] or 0))                       -- used up some other way, such as crafting: the oldest go first
         for _, l in ipairs(list) do
             local gone = math.min(l.n, extra); extra = extra - gone
-            if l.n - gone > 0 and not l.hidden then add(id, l.n - gone, l.each, l.kind, l.sell, l.by, l.ts, l.key); out.rows[#out.rows].edited = l.edited end      -- a cleared lot still counts as held
+            if l.n - gone > 0 and not l.hidden then
+                add(id, l.n - gone, l.each, l.kind, l.sell, l.by, l.ts, l.key)
+                local r = out.rows[#out.rows]
+                r.edited, r.noPlan, r.attached, r.offPlan = l.edited, l.noPlan, l.attached, l.offPlan
+                if l.noPlan then                                                  -- 181: bought by hand with no plan
+                    r.status, r.good, r.bad, r.kind = "No plan", nil, nil, "No plan"
+                    r.say = "Bought by hand, with no plan. Plan gives it a sell date and an exit plan (it stays marked off plan); Remove if it's for your own use."
+                    out.invested, out.now, out.expected = out.invested - r.each * r.n, out.now - r.nowEach * r.n, out.expected - r.sell * cut() * r.n
+                end
+            end      -- a cleared lot still counts as held
         end
         held[id] = math.max(0, (held[id] or 0) - open)
     end
@@ -246,7 +269,7 @@ function ns.Investments()
             add(j.id, math.min(j.made, held[j.id] or j.made), j.cost, "crafted", h and h[1] or 0, h and j.at + h[2] * 86400 or (j.at or t) + 86400, j.at or t, key)
         end
     end
-    local order = { Due = 1, Overdue = 2, ["Below break-even"] = 2, ["On track"] = 3, Holding = 4 }
+    local order = { Due = 1, Overdue = 2, ["Below break-even"] = 2, ["On track"] = 3, Holding = 4, ["No plan"] = 5 }
     table.sort(out.rows, function(a, b) if a.status ~= b.status then return order[a.status] < order[b.status] end if a.by ~= b.by then return a.by < b.by end return a.id < b.id end)
     return out
 end
@@ -370,9 +393,10 @@ function ns.RealResultsNow(span)
     for _, line in ipairs(ns.DB.log or {}) do
         local f = { strsplit("|", line) }
         local k, ts, id, n = f[1], tonumber(f[2]) or 0, tonumber(f[4]) or 0, tonumber(f[6]) or 0
-        if k == "B" and n > 0 and KIND[f[8] or ""] then
+        local att = k == "B" and n > 0 and type(ns.DB.attach) == "table" and ns.DB.attach[f[2] .. ":" .. id .. ":" .. n]
+        if k == "B" and n > 0 and (KIND[f[8] or ""] or att) then
             local q = buys[id] or {}; buys[id] = q
-            q[#q + 1] = { n = n, each = num(f[7]) / n, kind = f[8], ts = ts, plan = f[11] ~= "0", left = n, got = 0, sold = 0, lost = 0 }
+            q[#q + 1] = { n = n, each = num(f[7]) / n, kind = KIND[f[8] or ""] and f[8] or att.kind, ts = ts, plan = f[11] ~= "0", left = n, got = 0, sold = 0, lost = 0 }
             if ts >= from then if f[11] == "0" then out.plan.off = out.plan.off + 1 else out.plan.on = out.plan.on + 1 end end
         elseif k == "P" and n > 0 then deposit[id] = num(f[8]) / n
         elseif k == "X" then
@@ -491,4 +515,26 @@ function ns.RelistWarn(id, marginEach)
     local share = dep * rate / num(marginEach)
     if share < .3 and dep < num(marginEach) / 2 then return nil end
     return ("|cffffb060Costly to relist: each failed listing costs %s a unit and it usually takes %.1f a sale, %d%% of the margin.|r"):format(ns.Money(dep), rate, math.floor(share * 100 + .5))
+end
+
+-- 181: plans you can attach to a hand purchase: the item's weekly cycle (sell on its dear day), or a hold for 1, 3 or 7 days.
+function ns.PlanChoices(id)
+    local out, d = {}, ns.Item(id)
+    local usual = d and num(d.usual) > 0 and num(d.usual) or d and num(d.min) or 0
+    local w = MarketTrader_Data.weekly and MarketTrader_Data.weekly[id]
+    if w then
+        local t = date("*t", ns.now()); t.hour, t.min, t.sec = 23, 0, 0
+        local by = time(t) + ((num(w[2]) - ns.Weekday(ns.now())) % 7) * 86400
+        if by < ns.now() + 3600 then by = by + 7 * 86400 end
+        out[#out + 1] = { ("Weekly cycle: sell %s at %s"):format(ns.WEEKDAYS[num(w[2]) + 1], ns.Money(num(w[7]))), { kind = "week", sell = num(w[7]), by = by } }
+    end
+    for _, k in ipairs({ { 1, "timed1", "Sell within a day" }, { 3, "timed3", "Sell within 3 days" }, { 7, "timed7", "Sell within a week" } }) do
+        out[#out + 1] = { ("%s at %s"):format(k[3], ns.Money(usual)), { kind = k[2], sell = usual, by = ns.now() + k[1] * 86400 } }
+    end
+    return out
+end
+function ns.AttachPlan(key, plan)
+    if type(ns.DB.attach) ~= "table" then ns.DB.attach = {} end
+    ns.DB.attach[key] = plan
+    return plan and "Plan attached. It's still marked off plan, so it doesn't count for or against a pattern." or "Plan taken off."
 end
