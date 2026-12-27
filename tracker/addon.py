@@ -208,7 +208,7 @@ def data_lua(s, ver=""):
               "weekly={" + ",".join(f"[{i}]={{{c['cheap']},{c['dear']},{num(c['swing'])},{c['weeks']},{c['held']},{c['low']},{c['high']},{c.get('proven', 2)},{quote(c.get('why') or '')}}}" for i, c in sorted(s.get("weekly", {}).items())) + "},",
               "dmf={" + ",".join(f"[{i}]={{{v[0]},{v[1]}}}" for i, v in sorted(s.get("dmf", {}).items())) + "},",
               "hist={" + ",".join(f"[{i}]={quote(v)}" for i, v in sorted(s.get("hist", {}).items())) + "},",
-              "honest={" + ",".join(f"[{d if d != 'week' else quote('week')}]={{{p['n']},{p['sold']},{p['won']},{num(p['ret'])}}}" for d, p in s.get("honest", {}).items()) + "},",
+              "honest={" + ",".join(f"[{d if isinstance(d, int) or str(d).isdigit() else quote(str(d))}]={{{p['n']},{p['sold']},{p['won']},{num(p['ret'])}}}" for d, p in s.get("honest", {}).items()) + "},",
               "band={" + ",".join(f"[{i['id']}]={{{','.join(f'{v:g}' for v in i['band'])}}}" for i in s["items"] if i.get("band")) + "},"]   # sells well from, to, how many a day, how many a day at the top
     lines += ["crafts={"]                                      # item, made per craft, how many, cost each, asking price, days, profit, sold in time %, why, profession, skill, has a cooldown
     for c in s.get("workshop", []): lines.append(f"{{{c['id']},{c['makes']},{c['units']},{c['cost']},{c['sell']},{c['days']},{c['profit']},{c['hit']},{quote(c['why'])},{quote(c['prof'])},{num(c['skill'])},{int(c['slow'])},{num(round(c.get('allow') or 0))},{c.get('odds', c['hit'])}}},")

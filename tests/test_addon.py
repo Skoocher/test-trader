@@ -907,3 +907,12 @@ class Addon(unittest.TestCase):
 
 
 if __name__ == "__main__": unittest.main()
+
+
+class DataLoads(unittest.TestCase):
+    # The data file must load whatever the practice kinds are called: a bare word as a key breaks the whole file in game.
+    def test_practice_kinds_are_quoted(self):
+        import lupa
+        lua = addon.data_lua({**SUMMARY, "honest": {1: dict(n=1, sold=1, won=1, ret=2), "craft": dict(n=1, sold=1, won=1, ret=2), "week": dict(n=1, sold=1, won=1, ret=2)}})
+        L = lupa.LuaRuntime(); L.execute(lua)
+        self.assertEqual(L.eval("MarketTrader_Data.honest.craft[1]"), 1); self.assertEqual(L.eval("MarketTrader_Data.honest[1][1]"), 1)
