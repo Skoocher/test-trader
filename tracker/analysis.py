@@ -311,3 +311,30 @@ def crafting(cat, books, info, cfg):
         out.append(row)
     rank = {"Craft": 0, "Disenchant": 0, "Wait": 1, "Slow seller": 2, "Skip": 3, "No price": 4}
     return sorted(out, key=lambda x: (rank[x["verdict"]], -(x.get("profit") or 0)))
+
+
+def history_line(rows, now):
+    """155. A short price history for the addon: the lowest price and how many were listed every 2 hours for 7 days, then the day's
+    middle lowest price for 28 days. Prices are in copper; a missing value is empty. Returns None when there is too little."""
+    recent = [r for r in rows if now - 7 * DAY < r[T] <= now and r[QTY]]
+    if len(recent) < 24: return None
+    start = int((now - 7 * DAY) // (2 * HOUR) * 2 * HOUR)
+    price, qty = [None] * 84, [None] * 84
+    for r in recent:
+        k = int((r[T] - start) // (2 * HOUR))
+        if 0 <= k < 84:
+            price[k] = r[MIN] if price[k] is None else min(price[k], r[MIN]); qty[k] = r[QTY]
+    days = {}
+    for r in rows:
+        if now - 28 * DAY < r[T] <= now and r[QTY]: days.setdefault(int((r[T] - (now - 28 * DAY)) // DAY), []).append(r[MIN])
+    daily = [sorted(days[k])[len(days[k]) // 2] if k in days else None for k in range(28)]
+    b36 = lambda v: "" if v is None else _b36(int(v))
+    return f"{start}|{','.join(b36(v) for v in price)}|{','.join(b36(v) for v in qty)}|{','.join(b36(v) for v in daily)}"
+
+
+def _b36(n):
+    d = "0123456789abcdefghijklmnopqrstuvwxyz"
+    if n <= 0: return "0"
+    out = ""
+    while n: n, r = divmod(n, 36); out = d[r] + out
+    return out

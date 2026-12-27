@@ -338,6 +338,8 @@ function ns.Steps(who)
         end
         for id, dest in pairs(ns.Instead()) do
             local n = bagged[id] or 0
+            local keepN = ns.KeepOnHand and ns.KeepOnHand(id)                       -- 151: the kept amount stays
+            if keepN then n = math.max(0, n - math.max(0, keepN - (ns.InBank and ns.InBank(id) or 0))) end
             if n > 0 then
                 if dest == "bank" then banked[#banked + 1] = { id, n }
                 elseif dest ~= who and everyone[dest] then post[dest] = post[dest] or {}; table.insert(post[dest], { id, n }) end

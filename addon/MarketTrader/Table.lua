@@ -101,7 +101,13 @@ function ns.Table(parent, cols, o)
             r.edge:SetShown(c ~= nil); if c then r.edge:SetColorTexture(c[1], c[2], c[3], .9) end
         end
         r.paint()
-        if o.click then r:SetScript("OnMouseUp", function(_, b) if r.x then o.click(r.x, b, r) end end) end
+        -- 155: Ctrl+click on an item row opens its price history
+        r:SetScript("OnMouseUp", function(_, b)
+            if not r.x then return end
+            local id = o.item ~= false and not (o.heading and o.heading(r.x)) and (o.item and o.item(r.x) or tonumber(r.x.id))
+            if id and IsControlKeyDown and IsControlKeyDown() and ns.ShowHistory then return ns.ShowHistory(id) end
+            if o.click then o.click(r.x, b, r) end
+        end)
         r:SetScript("OnEnter", function() r.paint(true); tip(r) end)
         r:SetScript("OnLeave", function() r.paint(); GameTooltip:Hide() end)
         r.cells = {}

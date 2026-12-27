@@ -738,6 +738,31 @@ class Release129Sell(unittest.TestCase):
         self.assertEqual(bad, [], "\n".join(map(str, bad[:5])))
 
 
+    # 155: price history in game, from the compact line in the price data.
+    def test_price_history(self):
+        self.silk(); self.prepare()
+        self.x("""local t = {}; for k = 1, 84 do t[k] = k % 7 == 0 and '' or tostring(1800 + k) end
+            local q = {}; for k = 1, 84 do q[k] = 'a' end
+            local d = {}; for k = 1, 28 do d[k] = '1zz' end
+            MarketTrader_Data.hist = { [14227] = '1000000|' .. table.concat(t, ',') .. '|' .. table.concat(q, ',') .. '|' .. table.concat(d, ',') }""")
+        h = self.e("NS.History(14227)")
+        self.assertEqual(h.start, 1000000); self.assertEqual(h.price[1], int("1801", 36)); self.assertIsNone(h.price[7]); self.assertEqual(h.qty[1], 10)
+        self.x("V = MarketTraderFrame.Sell; NS.Refresh(); V.detail.history.scripts.OnClick()")
+        self.assertTrue(self.e("MarketTraderHistory:IsShown()")); self.assertIn("Bars", self.e("PLAIN(MarketTraderHistory.note.text)"))
+        self.x("MarketTraderHistory.month.scripts.OnClick()"); self.assertEqual(self.e("MarketTraderHistory.range"), "month")
+        self.x("NS.ShowHistory(999999)"); self.assertIn("No history", self.e("PLAIN(MarketTraderHistory.note.text)"))
+
+    # 151: keep some on this character before selling: only what's above it is offered.
+    def test_keep_some(self):
+        self.silk(); self.prepare(); self.x("V = MarketTraderFrame.Sell; NS.Refresh()")
+        self.x("V.instead.scripts.OnClick(); click('Keep some')"); self.assertTrue(self.e("V.keepAsk:IsShown()"))
+        self.x("V.keepAsk.box:SetText('350'); V.keepAsk.ok.scripts.OnClick()")
+        self.assertEqual(self.e("NS.KeepOnHand(14227)"), 350); self.assertIn("keep 350", self.e("PLAIN(V.instead.text)"))
+        r = next(r for r in self.e("NS.SellList()").values() if r.id == 14227); self.assertEqual(r.spare, 50); self.assertLessEqual(r.qty, 50); self.assertIn("Keeping 350", r.why)
+        self.x("NS.KeepOnHand(14227, 500); NS.Changed()")
+        r = next(r for r in self.e("NS.SellList()").values() if r.id == 14227); self.assertEqual(r.qty, 0); self.assertIn("Keeping all", r.why); self.assertFalse(r.ticked)
+        self.assertEqual(self.e("(NS.BankAltAdvice(14227, 400))"), "keep")
+
     # 148: the reason for the colour on its own line, and the facts at the foot.
     def test_status_line_and_facts(self):
         self.silk(); self.prepare(); self.x("V = MarketTraderFrame.Sell; NS.Refresh()")

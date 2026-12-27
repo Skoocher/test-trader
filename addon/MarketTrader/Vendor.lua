@@ -28,6 +28,7 @@ local function junkWhy(id, count, bound)
     if price <= 0 then return nil end
     class, sub = num(class), num(sub)
     if class == QUEST or class == KEY then return nil end
+    if ns.KeepOnHand and ns.KeepOnHand(id) then return nil end                    -- 151: you keep some: never offered as junk
     if class == MISC and sub == 2 or tostring(name or ""):find("Carrier") then return nil end
     local each = num(quality) ~= 0 and ns.PriceOf(id) or 0
     local cut = 1 - (MarketTrader_Data.cut or 5) / 100

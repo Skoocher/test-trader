@@ -211,7 +211,9 @@ function ns.Timed(days, f)
     local gold = GetMoney and num(GetMoney()) or 0
     f = f or {}
     for _, c in ipairs(MarketTrader_Data.timed or {}) do
-        if c[1] == days then
+        -- 154: only trades the honest practice record says have paid (c[11]: 1 proven, 0 losing or paused, 2 no record yet), unless you ask for the rest
+        local proven = c[11]
+        if c[1] == days and (proven == nil or proven == 1 or ns.DB.ui.unproven) then
             local id, d, most = c[2], ns.Item(c[2]), c[6]
             local first, cap = (ns.Book(id))[1], c[6]
             if ns.DB.ui.fit and first then most = math.min(most, math.floor(gold * ns.T("share") / 100 / first[1])) end
@@ -224,7 +226,7 @@ function ns.Timed(days, f)
             local strict = c[10] ~= nil                                   -- newer data carries the marked-down chance; older data was already filtered
             if each > 0 and (not strict or (c[10] >= ns.T("chance") and each * n >= ns.T("least"))) and ns.SellsEnough(id, c[5]) then
                 all = all + 1
-                local r = { id = id, name = ns.GoodName(id), days = days, limit = c[3], price = cost / n, sell = c[5], units = n, each = each, profit = each * n, hit = c[10] or c[7], seen = c[7], falling = c[8] == 1, cap = cap, key = days .. ":" .. id, allow = allow }
+                local r = { id = id, name = ns.GoodName(id), days = days, limit = c[3], price = cost / n, sell = c[5], units = n, each = each, profit = each * n, hit = c[10] or c[7], seen = c[7], falling = c[8] == 1, cap = cap, key = days .. ":" .. id, allow = allow, proven = proven, whyProven = c[12] }
                 local amount, over = ns.Amount(r.key, r)
                 if amount ~= n or ns.DB.amount[r.key] then
                     local e = ns.Expect(r, amount)

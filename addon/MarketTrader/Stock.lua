@@ -226,6 +226,8 @@ function ns.BankAltAdvice(id, held)
     if type(ns.DB.toBank) ~= "table" then ns.DB.toBank = {} end
     local own = ns.DB.toBank[id]
     if own == true then return "send", "You ticked it." elseif own == false then return "keep", "You chose to keep it." end
+    local keepN = ns.KeepOnHand and ns.KeepOnHand(id)
+    if keepN and num(held) <= keepN then return "keep", ("You keep %d on this character."):format(keepN) end
     local need, names = needed()
     if need[id] or names[ns.GoodName(id)] then return "keep", "My list or a kit needs it." end
     if ns.InSellList and ns.InSellList(id) then return "keep", "It's in your sell queue." end

@@ -604,6 +604,21 @@ class Addon(unittest.TestCase):
         self.lua.execute("""AuctionHouseFrameDisplayMode = { Buy = 1 }; AuctionHouseFrame = { SetDisplayMode = function() end, SearchBar = { SetSearchText = function(_, s) FOUND = s end, StartSearch = function() WENT = true end } }; click('Search')""")
         self.assertTrue(self.lua.eval("WENT")); self.assertIn(self.lua.eval("FOUND"), ("Lotus", "Odd Oil")); self.assertEqual(self.lua.eval("MarketTraderDB.shop.n"), 5)
 
+    # 152: a real shopping list: several crafts, merged ingredients, Buy, × and Remove.
+    def test_shopping_list(self):
+        self.lua.execute(self.SHOP + """; NS.Hold = function() end; NS.Open('main'); click('Shopping'); P = MarketTraderFrame.Shopping
+            function typed(box, s) if box.Type then box:Type(s) else box.text = s; box.scripts.OnTextChanged(box, true) end end
+            typed(P.find, 'flask'); click('Pick'); typed(P.make, '5'); click('Add to list')""")
+        self.assertEqual(len(self.lua.eval("NS.ShopList()")), 1); self.assertTrue(self.lua.eval("P.ltable.shown or P.useTable()"))
+        rows = list(self.lua.eval("(NS.ShopListRows())").values())
+        self.assertTrue(rows[0].head); self.assertEqual(rows[0].n, 5)
+        names = [r.name for r in rows if r.part]; self.assertIn("Lotus", names); self.assertIn("Vial", names)
+        lotus = next(r for r in rows if r.part and r.name == "Lotus"); self.assertEqual(lotus.step.kind, "buy")
+        self.lua.execute("NS.ShopSkip(504, true)")
+        self.assertNotIn("Vial", [r.name for r in self.lua.eval("(NS.ShopListRows())").values() if r.part])
+        self.lua.execute("NS.Refresh(); click('Remove'); click('Sure?')"); self.assertEqual(len(self.lua.eval("NS.ShopList()")), 0)
+        self.lua.execute("NS.ShopAdd(700, 2); NS.Refresh(); click('Clear list'); click('Sure?')"); self.assertEqual(len(self.lua.eval("NS.ShopList()")), 0)
+
     def test_real_vendor_prices_are_remembered(self):
         self.lua.execute(self.SHOP + """; GetMerchantNumItems = function() return 3 end; GetMerchantItemID = function(i) return ({ 504, 503, 777 })[i] end
             C_MerchantFrame.GetItemInfo = function(i) return ({ { price = 2000, stackCount = 5, numAvailable = -1 }, { price = 10, stackCount = 1, numAvailable = 2 }, { price = 5, stackCount = 1, numAvailable = -1 } })[i] end; fire('MERCHANT_SHOW')""")
@@ -615,6 +630,12 @@ class Addon(unittest.TestCase):
             MarketTrader_Data.rules = { fee = 0 }; MarketTrader_Data.book = { [601] = { 1000, 30, 1100, 500, 1500, 99 }, [602] = { 50000, 5 }, [603] = { 200, 400 } }; MarketTrader_Data.band = { [601] = { 950, 1300, 880, 140 } }
             MarketTrader_Data.timed = { { 1, 601, 1200, 1050, 1300, 50, 88, 1 }, { 1, 602, 55000, 50000, 60000, 2, 91, 0 }, { 1, 603, 210, 200, 250, 100, 95, 0 }, { 3, 601, 1200, 1050, 1300, 100, 90, 0 } }"""
     def timed(self, days, f="{}"): return [(r.name, r.units, round(r.price), round(r.each), round(r.profit)) for r in self.lua.eval(f"(NS.Timed({days}, {f}))").values()]
+    # 154: only proven trades show, unless you ask for the rest; the hover says why.
+    def test_only_proven_trades(self):
+        self.lua.execute(self.TRADES + """; MarketTrader_Data.timed = { { 1, 601, 1200, 1050, 1300, 50, 88, 1, 0, 88, 1, '3 of 3 practice trades paid' }, { 1, 602, 55000, 50000, 60000, 2, 91, 0, 0, 91, 0, 'lost the last two times' }, { 1, 603, 210, 200, 250, 100, 95, 0, 0, 95, 2, 'no practice record yet' } }""")
+        self.assertEqual([x[0] for x in self.timed(1)], ["Weed"])
+        self.lua.execute("MarketTraderDB.ui.unproven = true"); self.assertEqual(sorted(x[0] for x in self.timed(1)), ["Fur", "Gem", "Weed"])
+
     def test_timed_trades_and_filters(self):
         self.lua.execute(self.TRADES)
         # Weed: 30 at 10s and 20 at 11s cost 520s for 50. It sells at 13s, 12s 35c after the cut.

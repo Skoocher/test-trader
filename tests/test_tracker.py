@@ -806,7 +806,7 @@ class Release121(unittest.TestCase):
         made = w.look(price=dip, transmute=True, crafts_per_batch=1)
         self.assertTrue(made and made[0]["units"] == 1)
         lua = addon.data_lua({**__import__("tests.test_addon", fromlist=["SUMMARY"]).SUMMARY, "workshop": [dict(c, odds=62)], "timed": [dict(days=1, id=13463, buy=1, cost=1, sell=2, units=1, hit=80, odds=71, falling=False, allow=0)]})
-        self.assertIn(",62},", lua); self.assertIn("{1,13463,1,1,2,1,80,0,0,71},", lua)
+        self.assertIn(",62},", lua); self.assertIn('{1,13463,1,1,2,1,80,0,0,71,2,""},', lua)
 
 
 class Release123(unittest.TestCase):
@@ -905,3 +905,49 @@ class SlowDay(unittest.TestCase):
         rows.sort()
         d = a.describe(rows, now)
         self.assertEqual(d["slow"], 2400)                       # 14 days: the slowest is the one 9 in 10 beat
+
+
+class Honest(unittest.TestCase):
+    """153, 154: the practice record judged the way a real trade goes, and only proven trades suggested."""
+    def rows(self, start, prices, sold, listings=10):
+        # T, MIN, LOW, MED, QTY, N, SOLD, ADDED, CANC, EXP
+        return [[start + k * 3600, p, p, p, 100, listings, s, 0, 0, 0] for k, (p, s) in enumerate(zip(prices, sold))]
+
+    def test_pays_the_later_price_and_shares_less_when_crowded(self):
+        from tracker import timed
+        cfg = dict(deposit_percent_of_vendor_price=5, auction_house_cut_percent=5)
+        t0 = 1_000_000
+        call = dict(days=1, id=7, cost=100, sell=130, units=10, ts=t0)
+        h = {7: self.rows(t0 + 3600, [120] + [130] * 30, [0] + [20] * 30)}
+        rec = {"timed": {"done": [], "open": [dict(call)]}}
+        out = timed.honest(rec, [], h, t0 + 2 * 86400, {"sells": {7: 20}}, cfg)
+        done = rec["honest"]["done"][0]
+        self.assertEqual(done["paid"], 120)                                   # the price an hour later
+        self.assertTrue(done["sold"]); self.assertEqual(out[1]["n"], 1)
+        self.assertAlmostEqual(done["ret"], round((130 * .95 / 120 - 1) * 100, 1), places=1)
+        crowded = {7: self.rows(t0 + 3600, [100] + [130] * 23, [0] + [4] * 23, listings=200)}
+        rec2 = {"timed": {"done": [], "open": [dict(call)]}}
+        timed.honest(rec2, [], crowded, t0 + 2 * 86400, {"sells": {7: 20}}, cfg)
+        self.assertFalse(rec2["honest"]["done"][0]["sold"])                   # 200 listings: a 5% share of 4 an hour isn't 10 in a day
+
+    def test_proven_and_paused(self):
+        from tracker import timed
+        now = 10_000_000
+        def d(ret, end): return dict(days=3, id=9, cost=100, paid=100, units=5, ret=ret, end=end, sold=ret > 0, ts=end - 86400)
+        rec = {"honest": {"done": [d(10, now - 9 * 86400), d(12, now - 8 * 86400)], "open": []}}
+        self.assertEqual(timed.proven(rec, now)[(3, 9)][0], 1)
+        rec["honest"]["done"] += [d(-5, now - 3 * 86400), d(-8, now - 2 * 86400)]
+        state, why = timed.proven(rec, now)[(3, 9)]
+        self.assertEqual(state, 0); self.assertIn("paused", why)
+
+
+class History(unittest.TestCase):
+    def test_history_line(self):
+        from tracker import analysis
+        now = 2_000_000_000
+        rows = [[now - k * 3600, 1000 + k, 0, 0, 50, 5, 1, 0, 0, 0] for k in range(24 * 28)]
+        line = analysis.history_line(rows, now)
+        start, p, q, d = line.split("|")
+        self.assertEqual(len(p.split(",")), 84); self.assertEqual(len(d.split(",")), 28)
+        self.assertEqual(int(q.split(",")[-1], 36), 50)
+        self.assertIsNone(analysis.history_line(rows[:5], now))

@@ -453,3 +453,66 @@ function ns.KnownRecipes()
     end)
     return out
 end
+
+
+-- 152. The shopping list: several crafts, each with an amount; their ingredients merged into one list to buy.
+function ns.ShopList()
+    if type(ns.DB.shopList) ~= "table" then ns.DB.shopList = {} end
+    if type(ns.DB.shopSkip) ~= "table" then ns.DB.shopSkip = {} end
+    return ns.DB.shopList
+end
+function ns.ShopAdd(id, n, full)
+    local list = ns.ShopList()
+    n = math.max(1, math.floor(num(n) > 0 and n or 1))
+    for _, e in ipairs(list) do if e.id == id then e.n, e.full = n, full and true or nil; return ("%s on the list: %d now."):format(ns.GoodName(id), n) end end
+    list[#list + 1] = { id = id, n = n, full = full and true or nil }
+    return ("Added %d %s to the shopping list."):format(n, ns.GoodName(id))
+end
+function ns.ShopRemove(id)
+    local list = ns.ShopList()
+    for k, e in ipairs(list) do if e.id == id then table.remove(list, k); return ("Took %s off the shopping list."):format(ns.GoodName(id)) end end
+end
+function ns.ShopAmount(id, n) for _, e in ipairs(ns.ShopList()) do if e.id == id and num(n) >= 1 then e.n = math.floor(n) end end end
+function ns.ShopSkip(id, on) ns.ShopList(); ns.DB.shopSkip[id] = on and true or nil end
+function ns.ShopClear() ns.DB.shopList, ns.DB.shopSkip = {}, {}; return "Cleared the shopping list." end
+
+-- Rows: one heading per craft, then the merged ingredients.
+function ns.ShopListRows()
+    local list, heads, parts, order = ns.ShopList(), {}, {}, {}
+    for _, e in ipairs(list) do
+        local plan = ns.ShopPlan(e.id, e.n, e.full)
+        local h = { head = true, id = e.id, name = ns.GoodName(e.id), n = e.n, plan = plan, cost = 0, left = 0 }
+        if plan then
+            local d = ns.Item(e.id)
+            local sell = d and (d.min > 0 and d.min or d.usual) or 0
+            for _, r in ipairs(plan.rows) do
+                if r.how ~= "craft" and not ns.DB.shopSkip[r.id] then
+                    h.cost = h.cost + num(r.cost)
+                    if num(r.buy) > 0 then h.left = h.left + 1 end
+                    local p = parts[r.id]
+                    if not p then p = { part = true, id = r.id, name = r.name, how = r.how, need = 0, buy = 0, cost = 0, top = 0, short = 0, rough = false, crafts = {} }; parts[r.id] = p; order[#order + 1] = p end
+                    p.need, p.buy, p.cost = p.need + num(r.need), p.buy + num(r.buy), p.cost + num(r.cost)
+                    p.top, p.short, p.rough = math.max(p.top, num(r.top)), p.short + num(r.short), p.rough or r.rough
+                    p.crafts[#p.crafts + 1] = h.name
+                end
+            end
+            h.profit = sell > 0 and sell * plan.makes * (1 - (MarketTrader_Data.cut or 5) / 100) - h.cost or nil
+            h.done = h.left == 0
+        end
+        heads[#heads + 1] = h
+    end
+    local out = {}
+    for _, h in ipairs(heads) do out[#out + 1] = h end
+    if #order > 0 then
+        out[#out + 1] = { heading = true, name = ("Ingredients for %d %s"):format(#heads, #heads == 1 and "craft" or "crafts") }
+        table.sort(order, function(a, b) if (a.buy > 0) ~= (b.buy > 0) then return a.buy > 0 end return a.cost > b.cost end)
+        for _, p in ipairs(order) do
+            if p.buy > 0 and (p.how == "auction" or p.how == "vendor") then
+                local st = ns.BuyStep(p.id, p.buy); st.who = ns.char; p.step = st
+            end
+            out[#out + 1] = p
+        end
+    end
+    local skipped = 0; for _ in pairs(ns.DB.shopSkip) do skipped = skipped + 1 end
+    return out, skipped
+end

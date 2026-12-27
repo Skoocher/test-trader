@@ -542,3 +542,109 @@ function ns.Combat(fighting)
     hidden = fighting
     ns.Tabs(); if not fighting then ns.Refresh() end
 end
+
+---------------------------------------------------------------------------------------------------
+-- 155. Price history in game: the lowest price (bars) and how many were listed (thin bars) every 2 hours for 7 days, or the day's
+-- middle price for 4 weeks; the usual price band, today's price, and your own buys and sales from the Ledger marked on it.
+
+local num = ns.num
+local B36 = {}
+for i = 0, 35 do B36[("0123456789abcdefghijklmnopqrstuvwxyz"):sub(i + 1, i + 1)] = i end
+local function unb36(s) if not s or s == "" then return nil end; local n = 0; for k = 1, #s do n = n * 36 + (B36[s:sub(k, k)] or 0) end; return n end
+local function list(s) local t, k = {}, 0; for v in (s .. ","):gmatch("([^,]*),") do k = k + 1; t[k] = unb36(v) end; return t, k end
+function ns.History(id)
+    local raw = MarketTrader_Data.hist and MarketTrader_Data.hist[id]
+    if not raw then return nil end
+    local start, p, q, d = raw:match("^(%d+)|([^|]*)|([^|]*)|([^|]*)$")
+    if not start then return nil end
+    local price, qty, daily = list(p), list(q), list(d)
+    return { start = tonumber(start), price = price, qty = qty, daily = daily }
+end
+
+local hw
+local function marks(id, from, to)
+    local out = {}
+    local ok, all = pcall(ns.LedgerAll)
+    for _, r in ipairs(ok and all or {}) do
+        if r.id == id and r.at >= from and r.at <= to and (r.kind == "Sale" or r.kind == "Purchase") then out[#out + 1] = r end
+    end
+    return out
+end
+function ns.ShowHistory(id, range)
+    if not id then return end
+    if not hw then
+        hw = CreateFrame("Frame", "MarketTraderHistory", UIParent)
+        hw:SetSize(520, 260); hw:SetPoint("CENTER"); hw:SetFrameStrata("DIALOG"); hw:SetMovable(true); hw:EnableMouse(true); hw:RegisterForDrag("LeftButton"); hw:SetClampedToScreen(true)
+        hw:SetScript("OnDragStart", function() hw:StartMoving() end); hw:SetScript("OnDragStop", function() hw:StopMovingOrSizing() end)
+        hw.back = hw:CreateTexture(nil, "BACKGROUND"); hw.back:SetAllPoints(); hw.back:SetColorTexture(.06, .07, .09, .96)
+        hw.title = hw:CreateFontString(nil, "OVERLAY", "GameFontNormal"); hw.title:SetPoint("TOPLEFT", 10, -8)
+        hw.close = ns.Button(hw, "x", function() hw:Hide() end); hw.close:SetSize(20, 18); hw.close:SetPoint("TOPRIGHT", -6, -6)
+        hw.week = ns.Button(hw, "7 days", function() ns.ShowHistory(hw.id, "week") end); hw.week:SetSize(60, 18); hw.week:SetPoint("TOPRIGHT", -94, -6)
+        hw.month = ns.Button(hw, "4 weeks", function() ns.ShowHistory(hw.id, "month") end); hw.month:SetSize(64, 18); hw.month:SetPoint("TOPRIGHT", -28, -6)
+        hw.plot = CreateFrame("Frame", nil, hw); hw.plot:SetPoint("TOPLEFT", 54, -32); hw.plot:SetPoint("BOTTOMRIGHT", -10, 40)
+        hw.bars, hw.qbars, hw.ticks = {}, {}, {}
+        hw.band = hw.plot:CreateTexture(nil, "BORDER"); hw.band:SetColorTexture(.2, .5, .35, .18)
+        hw.now = hw.plot:CreateTexture(nil, "OVERLAY"); hw.now:SetColorTexture(1, .82, 0, .7)
+        hw.top = hw:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); hw.top:SetPoint("TOPRIGHT", hw.plot, "TOPLEFT", -4, 0)
+        hw.low = hw:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); hw.low:SetPoint("BOTTOMRIGHT", hw.plot, "BOTTOMLEFT", -4, 0)
+        hw.note = hw:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); hw.note:SetPoint("BOTTOMLEFT", 10, 8); hw.note:SetPoint("BOTTOMRIGHT", -10, 8); hw.note:SetJustifyH("LEFT")
+        hw.note:SetWordWrap(true)
+        hw.axis = hw:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); hw.axis:SetPoint("TOPLEFT", hw.plot, "BOTTOMLEFT", 0, -2); hw.axis:SetPoint("TOPRIGHT", hw.plot, "BOTTOMRIGHT", 0, -2)
+    end
+    hw.id, hw.range = id, range or hw.range or "week"
+    local h, d = ns.History(id), ns.Item(id)
+    hw.title:SetText(ns.GoodName(id) .. " |cffaaaaaaprice history|r")
+    hw.week.face:SetColorTexture(unpack(hw.range == "week" and { ns.Face() } or { .24, .25, .27, .95 }))
+    hw.month.face:SetColorTexture(unpack(hw.range == "month" and { ns.Face() } or { .24, .25, .27, .95 }))
+    for _, t in ipairs(hw.bars) do t:Hide() end; for _, t in ipairs(hw.qbars) do t:Hide() end; for _, t in ipairs(hw.ticks) do t:Hide() end
+    hw.band:Hide(); hw.now:Hide()
+    if not h then
+        hw.top:SetText(""); hw.low:SetText(""); hw.axis:SetText("")
+        hw.note:SetText("No history for this item in the price data yet: it's only kept for items that sold in the last day. Run Update prices after the next update.")
+        hw:Show(); return
+    end
+    local week = hw.range == "week"
+    local vals = week and h.price or h.daily
+    local n = week and 84 or 28
+    local step = week and 7200 or 86400
+    local from = week and h.start or (MarketTrader_Data.ts or ns.now()) - 28 * 86400
+    local lo, hi, mostQ = math.huge, 0, 0
+    for k = 1, n do local v = vals[k]; if v then lo, hi = math.min(lo, v), math.max(hi, v) end end
+    if week then for k = 1, n do mostQ = math.max(mostQ, h.qty[k] or 0) end end
+    if hi == 0 then hw.note:SetText("No prices in this range."); hw:Show(); return end
+    if d and d.usual > 0 then hi = math.max(hi, d.usual * 1.1); lo = math.min(lo, d.usual * .9) end
+    lo = math.max(0, lo * .95); hi = hi * 1.02
+    local W, H = hw.plot:GetWidth() or 456, hw.plot:GetHeight() or 188
+    if W <= 0 then W = 456 end; if H <= 0 then H = 188 end
+    local bw = W / n
+    local function y(v) return (v - lo) / math.max(1, hi - lo) * H end
+    for k = 1, n do
+        local v = vals[k]
+        if week and h.qty[k] and mostQ > 0 then
+            local q = hw.qbars[k] or hw.plot:CreateTexture(nil, "BORDER"); hw.qbars[k] = q
+            q:SetColorTexture(.5, .55, .65, .25); q:ClearAllPoints(); q:SetPoint("BOTTOMLEFT", (k - 1) * bw, 0); q:SetSize(math.max(1, bw - 1), math.max(1, h.qty[k] / mostQ * H * .3)); q:Show()
+        end
+        if v then
+            local b = hw.bars[k] or hw.plot:CreateTexture(nil, "ARTWORK"); hw.bars[k] = b
+            b:SetColorTexture(.45, .7, .95, .85); b:ClearAllPoints(); b:SetPoint("BOTTOMLEFT", (k - 1) * bw, math.max(0, y(v) - 2)); b:SetSize(math.max(1, bw - 1), 3); b:Show()
+        end
+    end
+    if d and num(d.usual) > 0 then
+        hw.band:ClearAllPoints(); hw.band:SetPoint("BOTTOMLEFT", 0, y(d.usual * .95)); hw.band:SetSize(W, math.max(1, y(d.usual * 1.05) - y(d.usual * .95))); hw.band:Show()
+    end
+    if d and num(d.min) > 0 then hw.now:ClearAllPoints(); hw.now:SetPoint("BOTTOMLEFT", 0, y(d.min)); hw.now:SetSize(W, 1); hw.now:Show() end
+    local m = marks(id, from, from + n * step)
+    for k, r in ipairs(m) do
+        local t = hw.ticks[k] or hw.plot:CreateTexture(nil, "OVERLAY"); hw.ticks[k] = t
+        local sale = r.kind == "Sale"
+        t:SetColorTexture(sale and 1 or .4, sale and .82 or .9, sale and 0 or .5, .9)
+        local each = r.qty > 0 and num(r.total or 0) / r.qty or 0
+        t:ClearAllPoints(); t:SetPoint("BOTTOMLEFT", (r.at - from) / step * bw - 2, each > 0 and math.max(0, math.min(H - 5, y(each) - 2)) or H - 6); t:SetSize(5, 5); t:Show()
+    end
+    hw.top:SetText(ns.Money(math.floor(hi))); hw.low:SetText(ns.Money(math.floor(lo)))
+    hw.axis:SetText(week and "7 days ago                                                                                              now" or "4 weeks ago                                                                                           now")
+    local buys, sales = 0, 0; for _, r in ipairs(m) do if r.kind == "Sale" then sales = sales + 1 else buys = buys + 1 end end
+    hw.note:SetText(("|cff73b3f2Bars|r: lowest price%s. |cff8fd0aeBand|r: usual price%s. |cffffd100Line|r: today's cheapest. Dots: your |cff66e680buys|r (%d) and |cffffd100sales|r (%d)."):format(
+        week and " every 2 hours; faint bars below: how many were listed" or " each day", d and num(d.usual) > 0 and " (" .. ns.Money(d.usual) .. ")" or "", buys, sales))
+    hw:Show()
+end

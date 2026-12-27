@@ -225,14 +225,18 @@ function ns.SellList(all)
     eachSlot(function(c) have[c.itemID] = (have[c.itemID] or 0) + num(c.stackCount); names[c.itemID] = c.itemName end)
     local function row(id, qty, bank)
         local d = ns.Item(id)
+        -- 151: keep some on this character (bags and bank) before selling any; only what's above it is offered
+        local keepN = not bank and ns.KeepOnHand and ns.KeepOnHand(id)
+        local total = keepN and qty + (ns.InBank and ns.InBank(id) or 0)
+        local spare = keepN and math.max(0, math.min(qty, total - keepN)) or qty
         local listed, mine = ns.Listed(id)
         local plan = d and d.signal ~= "Vendor" and ns.PlanPrice(id)
         local paid, price = ns.PaidEach(id, math.min(qty, ns.DB.batch[id] or DEFAULT_BATCH)) or ns.MadeCost(id), plan and plan.price or d and d.min or 0
         if not ((d and d.signal ~= "Vendor" and price > 0) or paid) then return end
         -- How many: the cautious batch (or one you chose before), less what is already up.
-        local lp, lwhy = ns.ListPlan(id, price, qty, paid)
+        local lp, lwhy = ns.ListPlan(id, price, math.max(1, spare), paid)
         local r = { id = id, name = d and d.name or names[id] or ("Item " .. id), have = qty, listed = listed, paid = paid, price = price, bank = bank, plan = lp, invest = held[id],
-            qty = math.min(qty, math.max(0, (ns.DB.batch[id] or lp and lp.batch or DEFAULT_BATCH) - listed)) }
+            qty = math.min(spare, math.max(0, (ns.DB.batch[id] or lp and lp.batch or DEFAULT_BATCH) - listed)), spare = spare, keep = keepN or nil, keepTotal = total }
         r.each = price > 0 and price * cut() - (paid or 0) or 0
         r.state, r.why = ns.Advice(d, plan and plan.base or price)
         if plan and plan.wait then r.state, r.why = HOLD, plan.why
@@ -265,6 +269,8 @@ function ns.SellList(all)
         end
         r.skipped = ns.sessionSkip[id] and true or nil
         if r.state == NOW and not bank and ns.CraftInstead then local ok, c = pcall(ns.CraftInstead, id, qty); r.craft = ok and c or nil end
+        if keepN and spare <= 0 then r.state, r.qty, r.why = HOLD, 0, ("Keeping all: %d of the %d you keep on this character."):format(total, keepN)
+        elseif keepN then r.why = ("Keeping %d · %d to sell. "):format(keepN, spare) .. (r.why or "") end
         local dest = not bank and ns.Instead(id)                                -- 147: set to go to a character or the bank instead
         if dest then r.instead = dest; r.why = ("Set to go to %s: change it in Instead. "):format(dest == "bank" and "your bank" or dest) .. (r.why or "") end
         r.ticked = r.state == NOW and not r.skipped and not dest and r.qty > 0 or nil
@@ -527,7 +533,7 @@ function ns.Prepare(row, quick)
     if old and old.stage == "checking" and old.id and old.id ~= row.id then ns.CancelSearch(old.id) end
     if not ns.Location(row.id) then ns.sale = { note = row.name .. " isn't a stacking good. List it on the game's own Sell tab" .. (row.price > 0 and " at about " .. ns.Money(math.max(row.price, row.paid and ns.BreakEven(row.paid) or 0)) or "") .. ".", stage = "idle" }; return tell(ns.sale.note) end
     local want = ns.rowQty and ns.rowQty[row.id]                          -- 104: an amount typed on the row
-    ns.sale = { id = row.id, name = row.name, qty = want and want > 0 and math.min(want, row.have) or math.max(1, row.qty > 0 and row.qty or math.min(row.have, ns.Batch(row.id))), have = row.have,
+    ns.sale = { id = row.id, name = row.name, qty = want and want > 0 and math.min(want, row.spare or row.have) or math.max(1, row.qty > 0 and row.qty or math.min(row.spare or row.have, ns.Batch(row.id))), have = row.have, spare = row.spare, keep = row.keep,
         paid = row.paid, price = row.price, guess = row.price, listed = row.listed, duration = 2, stage = "checking", target = row.target, hours = row.hours, craft = row.craft, invest = row.invest }
     ns.sale.asked = not (want and want > 0) and ns.sale.qty or nil
     ns.Trace("prepare", row.name .. " x" .. ns.sale.qty)

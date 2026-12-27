@@ -3,7 +3,7 @@
 For each item it looks back at every hour when the price was about as low as it is now, and counts how often enough of it then sold
 at the asking price in time. Every suggestion is also followed afterwards, so each period shows how its calls really turned out."""
 from statistics import median
-from .analysis import DAY, HOUR, MED, MIN, QTY, SOLD, T
+from .analysis import DAY, HOUR, MED, MIN, N, QTY, SOLD, T
 from .store import KEEP
 from .strategies import net, sells_enough, up_to
 
@@ -177,3 +177,83 @@ def score(record, calls, histories, now, cat, cfg, name="timed"):
 
 
 def ready(histories, now): return {i: Past(rows, now) for i, rows in histories.items()}
+
+
+# 153. Honest practice: the same calls judged the way a real trade goes.
+#  - you pay the price an hour later if it went up (prices are an hour old by the time you act);
+#  - your share of sales shrinks when many listings compete;
+#  - every failed day-long listing loses its deposit (on top of the usual allowance only for the posts that sell).
+HONEST = "honest"
+
+
+def _share(rows, ts, end):
+    """How much of the selling one seller can hope for: a quarter with up to 20 listings, less with more (at least 5%)."""
+    n = [r[N] for r in rows if ts < r[T] <= end and r[QTY]]
+    if not n: return SHARE
+    return max(.05, min(SHARE, 5 / max(1, median(n))))
+
+
+def honest(record, calls, histories, now, cat, cfg):
+    book = record.get(HONEST)
+    if book is None:                                                  # first run: judge everything the practice record still has
+        old = record.get("timed", {})
+        book = record[HONEST] = {"open": [dict(c) for c in old.get("done", []) + old.get("open", [])], "done": []}
+        for c in book["open"]:
+            for k in ("end", "sold", "ret"): c.pop(k, None)
+    dep_rate = cfg["deposit_percent_of_vendor_price"] / 100
+    cut = 1 - cfg["auction_house_cut_percent"] / 100
+    still = []
+    for c in book["open"]:
+        rows = histories.get(c["id"], [])
+        end = c["ts"] + c["days"] * DAY
+        if now < end and not any(r[T] > c["ts"] for r in rows): still.append(c); continue
+        later = next((r for r in rows if r[T] >= c["ts"] + HOUR - 600 and r[QTY]), None)
+        if later is None and now < end: still.append(c); continue
+        cost = max(c["cost"], later[MIN]) if later else c["cost"]
+        share = _share(rows, c["ts"], end)
+        got, over, last = 0, None, None
+        for r in rows:
+            if r[T] <= c["ts"] or r[T] > end + 3 * HOUR: continue
+            if r[QTY]: last = r[MIN]
+            if r[T] <= end and r[QTY] and r[MIN] >= c["sell"]: got += (r[SOLD] or 0) * share
+            if got >= c["units"]: over = r[T]; break
+        if over is None and now < end: still.append(c); continue
+        if over is None and last is None: continue
+        part = min(1, got / c["units"])
+        dep = cat.get("sells", {}).get(c["id"], 0) * dep_rate
+        posts = max(1, -(-((over or end) - c["ts"]) // DAY))          # a day-long listing each day until it sells
+        lost = dep * ((posts - 1) if part >= 1 else posts)
+        back = part * c["sell"] * cut + (1 - part) * min(c["sell"], last or c["sell"]) * cut - lost
+        book["done"].append({**c, "paid": cost, "end": over or end, "sold": part >= 1, "ret": round((back / cost - 1) * 100, 1)})
+    busy = {(c["days"], c["id"]) for c in still} | {(c["days"], c["id"]) for c in book["done"] if c["ts"] + c["days"] * DAY > now}
+    for c in calls:
+        if (c["days"], c["id"]) not in busy: still.append({k: c[k] for k in ("days", "id", "cost", "sell", "units", "model") if k in c} | {"ts": now})
+    book["open"], book["done"] = still, [c for c in book["done"] if c["ts"] > now - KEEP][-5000:]
+    out = {}
+    for days in PERIODS:
+        done = [c for c in book["done"] if c["days"] == days]; spent = sum(c.get("paid", c["cost"]) * c["units"] for c in done)
+        out[days] = dict(n=len(done), open=sum(c["days"] == days for c in still), sold=sum(c["sold"] for c in done), won=sum(c["ret"] > 0 for c in done),
+                         ret=round(sum(c["ret"] * c.get("paid", c["cost"]) * c["units"] for c in done) / spent, 1) if done else None)
+    return out
+
+
+# 154. Proven: an item and length the honest record says has paid. Two losses in a row pause it for a week.
+def proven(record, now):
+    """(days, id) -> (state, why). state: 1 proven, 0 paused or losing, 2 no record yet."""
+    by = {}
+    for c in record.get(HONEST, {}).get("done", []):
+        by.setdefault((c["days"], c["id"]), []).append(c)
+    out = {}
+    for key, done in by.items():
+        done.sort(key=lambda c: c["end"])
+        spent = sum(c.get("paid", c["cost"]) * c["units"] for c in done)
+        ret = sum(c["ret"] * c.get("paid", c["cost"]) * c["units"] for c in done) / spent if spent else 0
+        if len(done) >= 2 and done[-1]["ret"] <= 0 and done[-2]["ret"] <= 0 and now - done[-1]["end"] < 7 * DAY:
+            out[key] = (0, f"lost the last two times; paused until {7 - int((now - done[-1]['end']) // DAY)} more days pass")
+        elif ret <= 0:
+            out[key] = (0, f"{len(done)} practice {'trade' if len(done) == 1 else 'trades'} lost {abs(round(ret))}% on average")
+        elif len(done) < 2:
+            out[key] = (2, "only one practice trade so far")
+        else:
+            out[key] = (1, f"{sum(c['ret'] > 0 for c in done)} of {len(done)} practice trades paid, {round(ret)}% on average")
+    return out

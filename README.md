@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.36.0.
+For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.37.0.
 
 You get two things:
 
@@ -357,6 +357,14 @@ The history doesn't say how many were for sale at each price, so those figures a
 
 **Search by the recipe's name (1.30).** Search (and **Find** on the Recipes page) also matches the recipe's own name, so "Transmute" lists every transmute, not only items with that word in them.
 
+## Shopping list (1.37)
+
+**Shopping > Shopping list** keeps several crafts. Type a craft, set **Make**, and press **Add to list** (**Check prices** looks up live prices for the one you're looking at first). The table has a heading row per craft (amount box, profit, **Make it** to move it to My list, **Remove**, **Watch**) and then every ingredient once, with the combined amount, its price, **Pay up to**, and **Buy** then **Confirm**. **×** takes one ingredient off (you have it elsewhere); **Clear list** empties it.
+
+## Trades: honest practice and proven only (1.37)
+
+The practice record used to count every suggestion as if you bought at the snapshot price and took a quarter of every sale; by that measure trades made 6-12%. It's now also judged the way a real trade goes: you pay the price an hour later if it rose, your share of sales shrinks when many listings compete, and each failed day-long listing loses its deposit. Judged that way, the same trades lost money on average, which matches what you saw. **Trades now only suggests buy-and-hold trades whose item and length have paid in that honest practice** (at least two trades, more made than lost, and not two losses in a row in the last week). Hover a trade for its record. **Settings > Selling and suggestions > Also show trades without a proven record** shows the rest. **Today** shows the honest practice score beside your own last 30 days from the Ledger.
+
 ## Buying from My list (1.33)
 
 Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a **Buy** button: the first click asks the auction house for the price, the second (**Confirm**) buys. Vendor items say "Vendor: 4c each" and buy at an open vendor. Ingredients of a sub-craft get Buy buttons too, unless buying the sub-craft ready-made is cheaper, in which case that line says so and buys the finished item instead.
@@ -665,6 +673,10 @@ Since 1.30 selling happens in the main window. Opening the auction house opens M
 - **Scan** checks the live price of every item ready to post, one after another, and the bar at the bottom says "Scanning 6 / 14". Once that's done, **Post** uses those prices with no new search: one click posts the item, ticks it off and lines up the next one at once. An item is searched again only if its price is more than 5 minutes old. Clicking, sorting and scrolling never search; they only redraw.
 - **Left, the queue:** one line per item, with a dot. Green means ready, red means not this time (holding, below what you paid, better sold to a vendor, already listed), a tick means posted this visit, and grey means skipped. Each line shows the name in its quality colour with any investment tag ("2 days overdue"), then **Bags** (how many you have), **Post** (the suggested batch), **Listed** (already up) and your price. Click a line to look at it. Click a grey one to bring it back. Hover for the advice. Above the queue are **Find** and **Investments first**.
 - **Right, the item you're on:** its name, **Report** and **Edit**. Below that is a summary of price, deposit, duration, quantity ("18 of 212 in bags · 40 listed"), what you paid and the profit. **Edit** turns price, duration and quantity into boxes. **Why it's coloured (1.35):** a line under the item's name says what the colour means and why ("Wait: usually reaches 9s 13c within 3 days..."), and the foot of the panel has the facts: usual and current price, 3-day trend, daily sales, what you paid, the vendor price, disenchant value for gear, and who else holds some. Hover the line, the advice or the facts for the whole text.
+
+**Keep some (1.37):** **Instead > Keep some…** asks how many to keep on this character (bags and bank) before selling any. Only what's above it is offered here, and junk selling, the bank alt and Instead's Send and Deposit leave it alone. It's the same number as **Keep on hand** on the Professions page.
+
+**History (1.37):** the **History** button on the Sell page and the price check panel, or **Ctrl+click** on any item row, shows the item's lowest price every 2 hours for 7 days (with how many were listed) or each day for 4 weeks, the usual price band, today's cheapest, and your own buys and sales.
 
 **Instead (1.35):** the **Instead** menu between Skip and Post sends the selected item elsewhere: one of your characters (bank alt first) or **My bank**. It leaves the posting queue (its price column shows "→ Bank") and is remembered for that item; **Keep** puts it back. Nothing moves at the auction house: a **Send** step waits for your next mailbox and a **Deposit** step for your next bank visit, each one click.
 
