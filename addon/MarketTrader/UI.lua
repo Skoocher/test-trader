@@ -1,6 +1,6 @@
 -- What is inside the windows: the main window (/mkt), which opens on its Sell page beside the auction house.
 local _, ns = ...
-local win, tab, page, filter = nil, "Today", 1, nil
+local win, tab, page, filter = nil, "Board", 1, nil
 local report                                                       -- 92: a report shown in the Export page's box
 local sellPage, drawSell, fitSell, layoutDetail                     -- 118: the Sell page, defined further down
 local INVEST_ROWS = 7
@@ -30,14 +30,14 @@ function ns.TradePlan(x)
     return (KINDTEXT[x.strat] or "") .. " " .. (x.deal or "") .. "."
 end
 local ORDER = { "timed", "cycle", "deal", "craft", "disenchant", "vendor", "route", "timing", "trend", "gap" }
-local PAGES = { "Today", "Trades", "Cycles", "Crafting", "Professions", "Recipes", "Investments", "Auctions", "Bank", "Stock", "Shopping", "Kits", "Results", "Account", "Ledger", "Sell", "Export", "Settings" }
+local PAGES = { "Board", "Today", "Trades", "Cycles", "Crafting", "Professions", "Recipes", "Investments", "Auctions", "Bank", "Stock", "Shopping", "Kits", "Results", "Account", "Ledger", "Sell", "Export", "Settings" }
 -- The buttons along the top, and the smaller ones under them for pages that share a button: { label, page, view }.
 local GROUPS = {
-    { "Today", { { "Today", "Today" } } }, { "Trades", { { "Suggestions", "Trades" }, { "Weekly cycles", "Cycles" } } }, { "Crafting", { { "Crafting", "Crafting" }, { "Professions", "Professions" } } }, { "Recipes", { { "Recipes", "Recipes" } } },
+    { "Action board", { { "Action board", "Board" }, { "Today's steps", "Today" } } }, { "Trades", { { "Suggestions", "Trades" }, { "Weekly cycles", "Cycles" } } },
+    { "Crafting", { { "Crafting", "Crafting" }, { "Professions", "Professions" }, { "Recipes", "Recipes" } } },
     { "Shopping", { { "Shopping list", "Shopping", "list" }, { "Alerts", "Shopping", "alerts" }, { "Kits", "Kits" } } },
-    { "My goods", { { "Stock", "Stock" }, { "Bank", "Bank" }, { "Auctions", "Auctions" } } },
+    { "My goods", { { "Stock", "Stock" }, { "Bank", "Bank" }, { "Auctions", "Auctions" }, { "Account", "Account" }, { "Ledger", "Ledger" } } },
     { "Investments", { { "Holding", "Investments" }, { "Results", "Results" } } },
-    { "Ledger", { { "Account", "Account" }, { "Transactions", "Ledger" } } },
     { "Sell", { { "Sell", "Sell" } } },
     { "Settings", { { "Settings", "Settings" }, { "Export", "Export" } } },
 }
@@ -334,7 +334,10 @@ local function span(p, count, rows)
     local most = math.max(1, count - rows + 1)
     page = math.min(math.max(1, page), most)
     p.scroll.set(page, count, rows)
-    p.pages:SetText(count > rows and ("%d to %d of %d. Scroll for more."):format(page, math.min(count, page + rows - 1), count) or "")
+    -- 168: one colour language, with its key at the foot of every list
+    local key = "|cff59d98cdo it|r · |cffffb840caution|r · |cffff5a4ddon't|r"
+    if p.pane then key = "" end                                                     -- pages with the price check have buttons there
+    p.pages:SetText(count > rows and ("%d to %d of %d%s"):format(page, math.min(count, page + rows - 1), count, key ~= "" and " · " .. key or "") or key)
     return page - 1
 end
 
@@ -1120,9 +1123,10 @@ local function layoutMain(f)
     local top = f.barHeight + 12 + math.ceil(#GROUPS / per) * (bh + 4) + 4
     local sh = 20 * t
     for _, g in ipairs(GROUPS) do                                                       -- the smaller buttons, for pages that share one
+        local sw = math.min(96 * t, (w - 28 - (#(g[2] or {}) - 1) * 4) / math.max(1, #(g[2] or {})))
         for k, s in ipairs(g[2] or {}) do
             local b = f.subs[g[1] .. "/" .. s[1]]
-            if b then at(b, 14 + (k - 1) * (96 * t + 4), -top + 2); b:SetSize(96 * t, sh) end
+            if b then at(b, 14 + (k - 1) * (sw + 4), -top + 2); b:SetSize(sw, sh) end
         end
     end
     local subTop = top + sh + 4
@@ -1138,7 +1142,8 @@ local function layoutMain(f)
     local sw, sh2 = splitPane(f.Shopping, w, high, t)
     local iw, ih = splitPane(f.Investments, w, high, t)
     STOCK_ROWS, SHOP_ROWS, INVEST_ROWS = fitList(f.Stock, w, high, t), fitList(f.Shopping, sw, sh2, t), fitList(f.Investments, iw, ih, t)
-    TODAY_ROWS, RECIPE_ROWS = fitList(f.Today, w, low, t), fitList(f.Recipes, w, low, t)
+    TODAY_ROWS, RECIPE_ROWS = fitList(f.Today, w, high, t), fitList(f.Recipes, w, high, t)
+    f.Board.rowsFit = fitList(f.Board, w, high, t)
     f.Account.rowsFit, f.Ledger.rowsFit = fitList(f.Account, w, high, t), fitList(f.Ledger, w, high, t)
     fitSell(f.Sell, w, low, t)
     if f.Professions then f.Professions.P.layout(12, 0, w - 24, high - 24, t) end
@@ -1160,6 +1165,67 @@ local function dayStart(words)
     if not y or not time then return nil end
     return time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 0 })
 end
+-- 163. The Action board: one table of what to do, when, with the profit after costs and the evidence.
+local function boardPage()
+    local B = listPage("Board", function() end)
+    B.check = button(B, "Check prices", function()
+        local rows = {}
+        for _, x in ipairs((ns.BoardRows())) do if x.act == "Buy" and not x.dropped then rows[#rows + 1] = { id = x.id } end end
+        ns.ShopCheck(rows, say(B))
+    end)
+    function B.head(w, t)
+        B.check:ClearAllPoints(); B.check:SetPoint("TOPRIGHT", -12, 0); B.check:SetSize(100 * t, 20 * t)
+        at(B.note, 14, -2 * t, -120 * t)
+        return 44 * t
+    end
+    local function grey(x, s) return (x.dropped or x.stale) and ("|cff777777" .. tostring(s):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. "|r") or s end
+    B.table = ns.Table(B, {
+        { "when", "When", wide = 82, keep = 7, get = function(x) if x.heading then return "|cffd8c98a" .. x.name .. "|r" end; return grey(x, x.anyTime and (ns.BoardWhen(x.at, ns.now()):match("^%a+") .. " (any time)") or ns.BoardWhen(x.at, ns.now())) end },
+        { "act", "Do", wide = 40, keep = 8, get = function(x) return grey(x, (x.act == "Buy" and "|cff8fd0aeBuy|r" or "|cffffd100Post|r")) end },
+        { "name", "Item", wide = 130, keep = 99, get = function(x) return grey(x, "|cffffffff" .. x.name .. "|r" .. (x.new and " |cff66ccffNew|r" or "") .. (x.moved and " |cffffb060Moved|r" or "")) end },
+        { "n", "Amount", wide = 44, keep = 6, right = true, get = function(x) return x.n and grey(x, tostring(x.n)) or "" end },
+        { "price", "Price", wide = 70, keep = 5, right = true, get = function(x) if x.act == "Buy" then return x.limit and grey(x, "up to " .. ns.Money(x.limit)) or "" end; return x.price and grey(x, ns.Money(x.price)) or "" end },
+        { "profit", "Profit", wide = 64, keep = 9, right = true, val = function(x) return num(x.profit) end, get = function(x) return x.profit and grey(x, ns.Signed(math.floor(x.profit))) or "" end },
+        { "evidence", "Evidence", wide = 80, keep = 4, get = function(x) if x.dropped or x.stale then return "|cff777777–|r" end; if x.held then return "|cffaaaaaaYou hold it|r" end; return ns.EvidenceLabel(x.evidence) end },
+    }, { name = "board", button = 60, nosort = true,
+        heading = function(x) return x.heading end,
+        state = function(x) return (x.dropped or x.stale) and nil or x.act == "Buy" and x.part == 1 and "good" or x.act == "Post" and x.part == 1 and "warn" or nil end,
+        tip = function(x)
+            if x.dropped then return x.name, { x.dropped .. "." } end
+            local t = { ("%s %s %s · %s."):format(x.act, x.n or "", x.name, x.act == "Buy" and ("no more than %s each"):format(ns.Money(x.limit or 0)) or ("at %s each"):format(ns.Money(x.price or 0))) }
+            if x.stale then t[#t + 1] = "|cffff7060" .. x.stale .. ".|r" end
+            if x.moved then t[#t + 1] = "|cffffb060" .. x.moved .. ".|r" end
+            if x.profit then t[#t + 1] = ("Profit after the cut, deposits and usual relists: %s."):format(ns.Signed(math.floor(x.profit))) end
+            if x.note and x.note ~= "" then t[#t + 1] = x.note end
+            if x.evidence then t[#t + 1] = ns.EvidenceLine(x.evidence) end
+            return x.name, t
+        end,
+        item = function(x) return not x.heading and x.id or false end,
+        buttons = {
+            { function(x) local o = ns.Offer(); if x.act == "Buy" then return o and o.id == x.id and o.stage == "offer" and "Confirm" or "Buy" end; return "Post" end,
+              function(x) return not x.heading and not x.dropped and not x.stale and x.part == 1 and (x.act == "Post" and ns.InvestReady(x.hold) or x.act == "Buy" and ns.atAuctionHouse) end,
+              function(x)
+                  if x.act == "Buy" then ns.TradeBuy(x.trade or x.cycle, say(B))
+                  else said = ns.ListInvestment(x.id); ns.Refresh() end
+              end,
+              look = function(x) local o = ns.Offer(); if x.act == "Buy" and o and o.id == x.id and o.stage == "offer" then return o.warn and "warn" or nil end end,
+              tip = function(x) return x.act, { x.act == "Buy" and "First click asks the auction house for the price; Confirm buys." or "Puts it on the Sell page at its planned price." } end },
+            { "Search", function(x) return not x.heading and ns.atAuctionHouse end, function(x) said = ns.ShopSearch(x.name); ns.Refresh() end,
+              tip = function() return "Search", { "Shows it in the auction house window." } end } } })
+end
+
+local function drawBoard()
+    local p = win.Board
+    local list, spend = keep("board", ns.BoardRows)
+    local off = span(p, #list, p.rowsFit or 6)
+    local gold = num(GetMoney and GetMoney() or 0)
+    local nowN = 0; for _, x in ipairs(list) do if not x.heading and x.part == 1 and not x.dropped and not x.stale then nowN = nowN + 1 end end
+    p.check:SetEnabled(ns.atAuctionHouse and true or false)
+    p.note:SetText(said or ("%d to do now · buys here would use %s of your %s · prices %s old\n|cffaaaaaaProfit is after the cut, deposits and usual relists. Greyed: no longer pays, with why on hover.|r"):format(
+        nowN, ns.Money(math.floor(spend)), ns.Money(gold), ns.AgeText and MarketTrader_Data.ts and ns.AgeText(MarketTrader_Data.ts):gsub(" ago", "") or "?"))
+    p.table.fill(list, off)
+end
+
 -- 159. Weekly cycles: buy on the cheap weekday, sell on the dear one; only the ones honest practice says have paid.
 local function cyclesPage()
     local C = listPage("Cycles", function() end)
@@ -2791,6 +2857,7 @@ local function build()
     settingsPage()
     ledgerPages()
     cyclesPage()
+    boardPage()
     sellPage()
     local pp = CreateFrame("Frame", nil, win); win.Professions = pp            -- 123
     pp.P = profPanel(pp, false)
@@ -2864,7 +2931,7 @@ function sellPage()
         { "price", "Your price", wide = 64, keep = 9, right = true, val = function(x) return x.price end, get = function(x) if x.instead then return ("|cffffd100→ %s|r"):format(x.instead == "bank" and "Bank" or x.instead) end; return x.price > 0 and ns.Money(x.price) or "–" end },
     }, { name = "sellqueue",
         selected = function(x) return SP.sel == x.id end,
-        state = function(x) return x.dot == "ready" and "good" or x.dot == "no" and "bad" or nil end,
+        state = function(x) return x.dot == "ready" and "good" or nil end,                       -- 168: not posting is grey, not red
         tip = function(x) return x.name, { x.why or "", x.invest and ns.HeldText and ns.HeldText(x.invest) or x.paid and ("Paid %s each."):format(ns.Money(math.floor(x.paid))) or "" } end,
         click = function(x)
             SP.sel, SP.edit = x.id, nil
@@ -3738,6 +3805,7 @@ function ns.Refresh()
     elseif tab == "Account" then drawAccount()
     elseif tab == "Ledger" then drawLedger()
     elseif tab == "Cycles" then drawCycles()
+    elseif tab == "Board" then drawBoard()
     else
         win.Export.help:SetText(report and ("|cffffd100Report on %s.|r Click in the box, press Ctrl+A then Ctrl+C, and paste it where you need it."):format(report.name)
             or "Click in the box, press Ctrl+A then Ctrl+C, and paste it into My gold on your dashboard.")

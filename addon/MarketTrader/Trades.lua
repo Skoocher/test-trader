@@ -790,3 +790,98 @@ function ns.EvidenceLine(e)
 end
 -- Shown by default: proven, and early ones at half the amount (never first). The rest only with "show unproven".
 function ns.EvidenceShows(e) return not e or e.state == 1 or e.state == 3 or ns.DB.ui.unproven end
+
+---------------------------------------------------------------------------------------------------
+-- 163, 169. The Action board: every action in one table, in three parts: Now, Next 24 hours, This week.
+-- Planned actions stay booked (ns.DB.board); one that stops paying or moves still shows, with why. Holdings stay until sold.
+local DAYNAME = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
+local function whenText(at, now)
+    if at <= now + 900 then return "Now" end
+    local today = date("%Y%m%d", now) == date("%Y%m%d", at)
+    local tomorrow = date("%Y%m%d", now + 86400) == date("%Y%m%d", at)
+    return (today and "Today " or tomorrow and "Tomorrow " or DAYNAME[ns.Weekday(at) + 1] .. " ") .. date("%H:%M", at)
+end
+ns.BoardWhen = whenText
+local function part(at, now) return at <= now + 900 and 1 or at <= now + 86400 and 2 or 3 end
+-- Midnight at the start of the next occurrence of a weekday (Monday 0), today included.
+local function nextDay(wd, now)
+    local t = date("*t", now); t.hour, t.min, t.sec = 0, 0, 0
+    local start = time(t)
+    return start + ((wd - ns.Weekday(now)) % 7) * 86400
+end
+local function cheapestLive(id)
+    local levels = ns.LiveLevels and ns.LiveLevels(id, 1800)
+    return levels and levels[1] and levels[1][1] or nil
+end
+
+function ns.BoardRows()
+    local now, out, cut = ns.now(), {}, 1 - (MarketTrader_Data.cut or 5) / 100
+    if type(ns.DB.board) ~= "table" then ns.DB.board = {} end
+    local seen = {}
+    local function add(r)
+        r.key = r.act .. ":" .. r.id
+        if seen[r.key] then return end
+        seen[r.key] = true
+        local b = ns.DB.board[r.key]
+        if not b then b = { due = r.at, first = now }; ns.DB.board[r.key] = b end
+        if math.abs((b.due or r.at) - r.at) > 3600 and part(r.at, now) < 3 then r.moved = ("Moved from %s"):format(whenText(b.due, now)) end
+        b.due, b.seen, b.limit, b.name, b.act, b.id = r.at, now, r.limit, r.name, r.act, r.id
+        r.new = now - (b.first or now) < 2 * 3600
+        r.part = part(r.at, now)
+        if r.act == "Buy" then
+            local live = cheapestLive(r.id)
+            if live and r.limit and live > r.limit then r.stale = ("Live price %s, over the %s limit: no longer pays"):format(ns.Money(live), ns.Money(r.limit)) end
+        end
+        out[#out + 1] = r
+    end
+    -- What you hold with a plan: sell it when it's due (locked until you've sold it)
+    local ok, inv = pcall(ns.Investments)
+    for _, h in ipairs(ok and inv and inv.rows or {}) do
+        local at = h.status == "On track" and h.by or now
+        if at <= now + 7 * 86400 then
+            add({ act = "Post", id = h.id, name = h.name, n = h.n, price = h.sell, at = at, profit = (num(h.sell) * cut - num(h.each)) * h.n,
+                note = h.say, overdue = h.status == "Overdue", evidence = nil, held = true, hold = h })
+        end
+    end
+    -- Buys from the suggestions (only those with evidence that shows)
+    local okT, trades = pcall(ns.TradeRows, {})
+    for k, r in ipairs(okT and trades or {}) do
+        if k > 20 then break end
+        add({ act = "Buy", id = r.id, name = r.name, n = r.units, limit = r.limit, at = math.max(now, r.buyAt or now), profit = r.profit, evidence = r.evidence,
+            trade = r, note = r.kind and (r.kind .. ". ") or "" })
+    end
+    -- Weekly cycles: buy on the cheap day, from its start
+    for _, c in ipairs(ns.CycleRows and ns.CycleRows() or {}) do
+        local at = c.toBuy == 0 and now or nextDay(c.cheap, now)
+        add({ act = "Buy", id = c.id, name = c.name, n = c.units, limit = c.limit, at = at, profit = (c.high * cut - c.low) * c.units,
+            evidence = { state = c.proven, n = 0, won = 0, ret = 0, why = c.why }, cycle = c, note = ("Weekly cycle: sell %s. "):format(ns.WEEKDAYS[c.dear + 1]), anyTime = c.toBuy ~= 0 })
+    end
+    -- Planned actions that dropped off: still shown, with why, for a day after they were due
+    for key, b in pairs(ns.DB.board) do
+        if not seen[key] then
+            if (b.due or 0) < now - 7 * 86400 then ns.DB.board[key] = nil
+            elseif (b.due or 0) <= now + 86400 and (b.due or 0) >= now - 86400 and b.act then
+                local live = cheapestLive(b.id)
+                local why = live and b.limit and live > b.limit and ("now %s, over the %s limit"):format(ns.Money(live), ns.Money(b.limit))
+                    or b.act == "Post" and "sold, or no longer held" or "no longer suggested at today's prices or its record stopped paying"
+                out[#out + 1] = { act = b.act, id = b.id, name = b.name or ns.GoodName(b.id), at = b.due, part = part(b.due, now), dropped = "Dropped: " .. why, key = key }
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.part ~= b.part then return a.part < b.part end
+        if (a.dropped ~= nil) ~= (b.dropped ~= nil) then return b.dropped ~= nil end
+        if a.at ~= b.at then return a.at < b.at end
+        return num(a.profit) > num(b.profit)
+    end)
+    -- the three parts as headings
+    local rows, last = {}, nil
+    local TITLE = { "Now", "Next 24 hours", "This week" }
+    local spend = 0
+    for _, r in ipairs(out) do
+        if r.part ~= last then rows[#rows + 1] = { heading = true, name = TITLE[r.part], id = 0 }; last = r.part end
+        rows[#rows + 1] = r
+        if r.act == "Buy" and r.part <= 2 and not r.dropped and not r.stale then spend = spend + num(r.limit) * num(r.n) end
+    end
+    return rows, spend
+end

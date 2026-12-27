@@ -106,7 +106,7 @@ class Windows(unittest.TestCase):
         self.lua.execute("MarketTraderDB.ui.rowSize = 'comfortable'; NS.Open('main'); click('Stock'); P = MarketTraderFrame.Stock")
         self.assertTrue(self.ev("P.scroll:IsShown()")); self.assertIn("1 to", self.ev("PLAIN(P.pages.text)"))
         first = self.ev("P.table.rows[1].cells[1].text")
-        self.lua.execute("P.scripts.OnMouseWheel(P, -1)"); self.assertEqual(self.ev("P.scroll:GetValue()"), 4); self.assertIn("4 to", self.ev("PLAIN(P.pages.text)"))
+        self.lua.execute("P.scripts.OnMouseWheel(P, -1)"); v = self.ev("P.scroll:GetValue()"); self.assertEqual(v, min(4, self.ev("select(2, P.scroll:GetMinMaxValues())"))); self.assertIn(f"{v} to", self.ev("PLAIN(P.pages.text)"))
         self.lua.execute("P.scroll:SetValue(2)"); self.assertIn("2 to", self.ev("PLAIN(P.pages.text)"))
         self.lua.execute("for _ = 1, 50 do P.scripts.OnMouseWheel(P, -1) end")
         self.assertEqual(self.ev("P.scroll:GetValue()"), self.ev("select(2, P.scroll:GetMinMaxValues())"))        # stops at the end

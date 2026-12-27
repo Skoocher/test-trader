@@ -406,12 +406,13 @@ class Release125(unittest.TestCase):
     # 68: fewer buttons along the top; pages that share one get smaller buttons under it.
     def test_grouped_pages(self):
         self.x("NS.Open('main'); F = MarketTraderFrame")
-        self.assertTrue(self.e("F.Today:IsShown()"))                                               # Today comes first
-        tops = [self.e(f"F.groups['{g}'] ~= nil") for g in ("Today", "Trades", "Crafting", "Recipes", "Shopping", "My goods", "Investments", "Sell", "Settings")]
+        self.assertTrue(self.e("F.Board:IsShown()"))                                               # the Action board comes first
+        tops = [self.e(f"F.groups['{g}'] ~= nil") for g in ("Action board", "Trades", "Crafting", "Shopping", "My goods", "Investments", "Sell", "Settings")]
+        self.assertFalse(self.e("F.groups['Recipes'] ~= nil")); self.assertFalse(self.e("F.groups['Ledger'] ~= nil"))           # 168: inside Crafting and My goods
         self.assertTrue(all(tops)); self.assertFalse(self.e("(pcall(find, 'Stock'))"))
         self.x("F.groups['My goods'].scripts.OnClick()"); self.assertTrue(self.e("F.Stock:IsShown()")); self.assertTrue(self.e("F.subs['My goods/Bank']:IsShown()"))
         self.x("F.subs['My goods/Bank'].scripts.OnClick()"); self.assertTrue(self.e("F.Bank:IsShown()"))
-        self.x("F.groups['Today'].scripts.OnClick(); F.groups['My goods'].scripts.OnClick()"); self.assertTrue(self.e("F.Bank:IsShown()"))     # back where you were
+        self.x("F.groups['Action board'].scripts.OnClick(); F.groups['My goods'].scripts.OnClick()"); self.assertTrue(self.e("F.Bank:IsShown()"))     # back where you were
         self.x("F.groups['Shopping'].scripts.OnClick(); F.subs['Shopping/Alerts'].scripts.OnClick()"); self.assertTrue(self.e("F.Shopping.watch"))
         self.assertIn("Cheap ingredients", self.e("F.Shopping.watching.text")); self.assertTrue(self.e("F.Shopping.aiming:IsShown()"))
         self.x("F.subs['Shopping/Shopping list'].scripts.OnClick()"); self.assertFalse(self.e("F.Shopping.watch")); self.assertFalse(self.e("F.Shopping.aiming:IsShown()"))
@@ -931,7 +932,7 @@ class Release130(unittest.TestCase):
         self.assertEqual((sum_.sales, sum_.expired, sum_.gold), (1, 1, 3000))
         self.assertEqual(self.e("#NS.LedgerRows({ kinds = { Purchase = true } })"), 2); self.assertEqual(self.e("#NS.LedgerRows({ pl = 'profit' })"), 1)
         self.assertIn("Sale", self.e("NS.LedgerCSV(NS.LedgerRows({}))"))
-        self.x("NS.Open('main'); click('Ledger'); click('Transactions')"); self.assertIn("4 rows", self.e("PLAIN(MarketTraderFrame.Ledger.note.text)"))
+        self.x("NS.Open('main'); click('My goods'); click('Ledger')"); self.assertIn("4 rows", self.e("PLAIN(MarketTraderFrame.Ledger.note.text)"))
         self.x("click('Account')"); self.assertIn("Account:", self.e("PLAIN(MarketTraderFrame.Account.note.text)"))
 
 
@@ -1052,3 +1053,40 @@ class Release131(unittest.TestCase):
         # 141: Search goes through every part still to buy, priced or not, skipping the bound Blood of Heroes
         self.x("NS.atAuctionHouse = true; SEARCHED = {}; NS.ShopSearch = function(n) SEARCHED[#SEARCHED + 1] = n end; local r = NS.TurninRows('rapidity')[1]; for _ = 1, 4 do NS.TurninSearch(r) end")
         self.assertEqual(list(self.e("SEARCHED").values()), ["Libram of Rapidity", "Pristine Black Diamond", "Large Brilliant Shard", "Libram of Rapidity"])
+
+
+class Release141(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # 163: the Action board: Now / Next 24 hours / This week, booked plans keep their place, dropped ones say why.
+    def test_action_board(self):
+        self.x("""local wd = NS.Weekday()
+            MarketTrader_Data.weekly = { [700] = { wd, (wd + 3) % 7, 24.5, 3, 3, 5000, 6200, 1, '3 of 3 paid' },
+                                         [701] = { (wd + 2) % 7, (wd + 5) % 7, 30, 3, 3, 900, 1200, 1, '3 of 3 paid' } }
+            NS.TradeRows = function() return {} end""")
+        rows = list(self.e("(NS.BoardRows())").values())
+        heads = [r.name for r in rows if r.heading]
+        self.assertEqual(heads[0], "Now"); self.assertIn("This week", heads)
+        now = [r for r in rows if not r.heading and r.part == 1]
+        self.assertEqual([r.id for r in now], [700]); self.assertEqual(now[0].act, "Buy"); self.assertTrue(now[0].new)
+        self.assertTrue(self.e("MarketTraderDB.board['Buy:701'] ~= nil"))                          # booked
+        # the cycle stops showing (its record stopped paying): it stays on the board, greyed, with why
+        self.x("MarketTrader_Data.weekly[700] = nil; T = T + 3600")
+        gone = [r for r in self.e("(NS.BoardRows())").values() if not r.heading and r.id == 700]
+        self.assertEqual(len(gone), 1); self.assertIn("Dropped", gone[0].dropped)
+        # the board opens first, with the colour key and the gold it would use
+        self.x("NS.Open('main')"); self.assertTrue(self.e("MarketTraderFrame.Board:IsShown()"))
+        note = self.e("PLAIN(MarketTraderFrame.Board.note.text)")
+        self.assertIn("to do now", note); self.assertIn("do it · caution · don't", self.e("PLAIN(MarketTraderFrame.Board.pages.text)"))
+
+    # 169: one scan at the auction house strikes out buys whose live price is over the limit.
+    def test_board_stale_prices(self):
+        self.x("""local wd = NS.Weekday()
+            MarketTrader_Data.weekly = { [700] = { wd, (wd + 3) % 7, 24.5, 3, 3, 5000, 6200, 1, '3 of 3 paid' } }
+            NS.TradeRows = function() return {} end
+            NS.LiveLevels = function(id) if id == 700 then return { { 9000, 5 } } end end""")
+        r = [r for r in self.e("(NS.BoardRows())").values() if not r.heading and r.id == 700][0]
+        self.assertIn("no longer pays", r.stale)
+        self.x("NS.LiveLevels = function(id) return { { 5000, 5 } } end")
+        r = [r for r in self.e("(NS.BoardRows())").values() if not r.heading and r.id == 700][0]
+        self.assertIsNone(r.stale)
