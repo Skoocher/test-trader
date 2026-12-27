@@ -71,9 +71,12 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=
             if c.get("week"): cheap[i] = {k: v for k, v in c.items() if k not in ("hour", "hbest", "days", "hhits")}
     practice = timed.score(record, [c for c in calls if c["std"]], full, now, cat, cfg)      # practice follows only what the standard settings would suggest
     timed.score(record, calls, full, now, cat, cfg, "checked")                               # every suggestion, to check the chances against later
-    honest = timed.honest(record, [c for c in calls if c["std"]], full, now, cat, cfg)         # 153: the same calls, judged the way a real trade goes
+    weekly = timed.weekly_cycles(full, info, now, cfg["timezone"], since=now - 35 * 86400)   # 159: the same cheap and dear weekday every week
+    timed.seed_cycles(record, weekly, full, cfg["timezone"], now)
+    honest = timed.honest(record, [c for c in calls if c["std"]] + timed.cycle_calls(weekly, info, now, cfg["timezone"]), full, now, cat, cfg)   # 153: judged the way a real trade goes
     good = timed.proven(record, now)                                                          # 154: only what has paid
     for c in calls: c["proven"], c["why_proven"] = good.get((c["days"], c["id"]), (2, "no practice record yet"))
+    for i, c in weekly.items(): c["proven"], c["why"] = good.get(("w", i), (2, "no practice record yet"))
     made = [c for c in workshop.find(cat, info, books, pasts, cfg) if c["id"] not in stop]
     lots = {i: t for i, p in pasts.items() if i in info and (info[i].get("sold24") or 0) >= 5 for t in [listing.table_for(p)] if t}     # batch sizes for the Sell panel
     made_score = timed.score(record, [c for c in made if c["std"]], full, now, cat, cfg, "crafted")
@@ -86,7 +89,7 @@ def summarise(store, cat, cfg, record, other=None, demo=False, rates=None, told=
                             fee=round(analysis.fee(i, cat, cfg), 1), band=timed.band(pasts[i]), hold=d["min"] and timed.better_later(pasts[i], d["min"]) or None, **d) for i, d in info.items()],
                 books={i: ladder(books.get(i, ()), 8) for i in info},
                 ladders={i: ladder(books.get(i, ()), 8) for i in {c["id"] for c in calls + made + chances}},          # for the dashboard's "How many" boxes
-                chances=chances, score=score, timed=calls, practice=practice, honest=honest, hist=hist, workshop=made, made_score=made_score, learnbook=workshop.learnbook(cat, pasts, made, cfg), crafts=crafts, depth=analysis.depth(cat, books, chances, crafts), vendor=cat["vendor"],
+                chances=chances, score=score, timed=calls, practice=practice, honest=honest, hist=hist, weekly=weekly, workshop=made, made_score=made_score, learnbook=workshop.learnbook(cat, pasts, made, cfg), crafts=crafts, depth=analysis.depth(cat, books, chances, crafts), vendor=cat["vendor"],
                 recipes=[[r["product"], r["qty"], r["reagents"]] for r in cat["recipes"]],
                 makes=[[r["product"], r["qty"], r.get("prof", "alchemy"), (r.get("learn") or {}).get("skill") or 0, int(r["transmute"]), r["reagents"]] for r in cat["recipes"]], professions=cfg["professions"], market=market,
                 plain=sorted(i for i in cat["plain"] if i in info), rules=dict(deal=cfg["deal_discount_percent"], margin=cfg["min_trade_margin_percent"], least=cfg["min_chance_profit_copper"], cheap=cfg["cheap_item_copper"], busy=cfg["min_sales_per_day_cheap"], slow=cfg["min_sales_per_day"],

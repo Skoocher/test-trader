@@ -980,6 +980,19 @@ class Release131(unittest.TestCase):
         self.x("IsAltKeyDown = function() return true end; MOUSE = W; NS.TipShift()"); self.assertTrue(self.e("GameTooltip:IsShown()"))
         self.x("IsAltKeyDown = function() return false end; MarketTraderDB.ui.tipAlt = nil")
 
+    # 159: weekly cycles: buy on the cheap day, sell on the dear one; proven ones only unless asked.
+    def test_weekly_cycles(self):
+        self.x("""local wd = NS.Weekday()
+            MarketTrader_Data.weekly = { [700] = { wd, (wd + 3) % 7, 24.5, 3, 3, 5000, 6200, 1, '3 of 3 practice trades paid, 14% on average' },
+                                         [701] = { (wd + 2) % 7, (wd + 5) % 7, 30, 3, 3, 900, 1200, 0, 'lost the last two times' } }""")
+        rows = list(self.e("NS.CycleRows()").values())
+        self.assertEqual([r.id for r in rows], [700]); self.assertIn("Buy today", rows[0].now); self.assertEqual(rows[0].days, 3)
+        self.x("MarketTraderDB.ui.unproven = true"); self.assertEqual(len(self.e("NS.CycleRows()")), 2)
+        self.x("MarketTraderDB.ui.unproven = nil; NS.Open('main'); click('Trades'); click('Weekly cycles')")
+        self.assertIn("1 to buy today", self.e("PLAIN(MarketTraderFrame.Cycles.note.text)"))
+        self.x("NS.atAuctionHouse = true; INTEND = nil; NS.Intend = function(id, kind, sell, days) INTEND = { id, kind, sell, days } end; NS.BuyGoods = function() end; for _, r in ipairs(MarketTraderFrame.Cycles.table.rows) do if r:IsShown() and r.x and r.x.id == 700 then r.buttons[1].scripts.OnClick() end end")
+        self.assertEqual(list(self.e("INTEND").values()), [700, "week", 6200, 3])
+
     # 156: Darkmoon decks: the missing cards against the finished deck; the trinkets can't be bought.
     def test_darkmoon_decks(self):
         self.x("""MarketTrader_Data.dmf = { [19227] = { 50000, 2 }, [19230] = { 40000, 1 }, [19231] = { 30000, 1 }, [19232] = { 30000, 1 }, [19233] = { 30000, 1 }, [19234] = { 30000, 1 },

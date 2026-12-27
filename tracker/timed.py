@@ -225,14 +225,15 @@ def honest(record, calls, histories, now, cat, cfg):
         lost = dep * ((posts - 1) if part >= 1 else posts)
         back = part * c["sell"] * cut + (1 - part) * min(c["sell"], last or c["sell"]) * cut - lost
         book["done"].append({**c, "paid": cost, "end": over or end, "sold": part >= 1, "ret": round((back / cost - 1) * 100, 1)})
-    busy = {(c["days"], c["id"]) for c in still} | {(c["days"], c["id"]) for c in book["done"] if c["ts"] + c["days"] * DAY > now}
+    key = lambda c: ("w" if c.get("model") == "week" else c["days"], c["id"])
+    busy = {key(c) for c in still} | {key(c) for c in book["done"] if c["ts"] + c["days"] * DAY > now}
     for c in calls:
-        if (c["days"], c["id"]) not in busy: still.append({k: c[k] for k in ("days", "id", "cost", "sell", "units", "model") if k in c} | {"ts": now})
+        if key(c) not in busy: still.append({k: c[k] for k in ("days", "id", "cost", "sell", "units", "model") if k in c} | {"ts": now})
     book["open"], book["done"] = still, [c for c in book["done"] if c["ts"] > now - KEEP][-5000:]
     out = {}
-    for days in PERIODS:
-        done = [c for c in book["done"] if c["days"] == days]; spent = sum(c.get("paid", c["cost"]) * c["units"] for c in done)
-        out[days] = dict(n=len(done), open=sum(c["days"] == days for c in still), sold=sum(c["sold"] for c in done), won=sum(c["ret"] > 0 for c in done),
+    for days in list(PERIODS) + ["week"]:
+        done = [c for c in book["done"] if (c.get("model") == "week") == (days == "week") and (days == "week" or c["days"] == days)]; spent = sum(c.get("paid", c["cost"]) * c["units"] for c in done)
+        out[days] = dict(n=len(done), open=sum((c.get("model") == "week") == (days == "week") and (days == "week" or c["days"] == days) for c in still), sold=sum(c["sold"] for c in done), won=sum(c["ret"] > 0 for c in done),
                          ret=round(sum(c["ret"] * c.get("paid", c["cost"]) * c["units"] for c in done) / spent, 1) if done else None)
     return out
 
@@ -242,7 +243,7 @@ def proven(record, now):
     """(days, id) -> (state, why). state: 1 proven, 0 paused or losing, 2 no record yet."""
     by = {}
     for c in record.get(HONEST, {}).get("done", []):
-        by.setdefault((c["days"], c["id"]), []).append(c)
+        by.setdefault(("w" if c.get("model") == "week" else c["days"], c["id"]), []).append(c)
     out = {}
     for key, done in by.items():
         done.sort(key=lambda c: c["end"])
@@ -257,3 +258,80 @@ def proven(record, now):
         else:
             out[key] = (1, f"{sum(c['ret'] > 0 for c in done)} of {len(done)} practice trades paid, {round(ret)}% on average")
     return out
+
+
+# 159. Weekly cycles: cheap on one weekday and dear on another, the same way every week. Judged honestly like the rest.
+def weekly_cycle(rows, now, tz, since=None):
+    """{cheap, dear, swing (% of the week's middle price), weeks, held, low, high} or None.
+    Each day is its middle lowest price against the middle of the 7 days around it, so a general rise or fall isn't a cycle."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    z = ZoneInfo(tz)
+    days = {}
+    for r in rows:
+        if r[QTY] and r[MIN] and (since is None or r[T] >= since):
+            days.setdefault(datetime.fromtimestamp(r[T], z).date(), []).append(r[MIN])
+    days = {d: median(v) for d, v in days.items() if len(v) >= 12}
+    order = sorted(days)
+    if len(order) < 21: return None
+    rel = {}
+    for d in order:
+        around = [days[x] for x in order if abs((x - d).days) <= 3]
+        if len(around) >= 6: rel[d] = days[d] / median(around)
+    by = {}
+    for d, v in rel.items(): by.setdefault(d.weekday(), []).append(v)
+    if len(by) < 7 or min(len(v) for v in by.values()) < 3: return None
+    mid = {k: median(v) for k, v in by.items()}
+    cheap, dear = min(mid, key=mid.get), max(mid, key=mid.get)
+    weeks = held = 0
+    for d, v in rel.items():                                         # every cheap day, against the next dear day after it
+        if d.weekday() != cheap: continue
+        gap = (dear - cheap) % 7 or 7
+        nxt = next((x for x in rel if (x - d).days == gap), None)
+        if nxt is None: continue
+        weeks += 1; held += rel[nxt] > v
+    latest = median([days[x] for x in order[-7:]])
+    return dict(cheap=cheap, dear=dear, swing=round((mid[dear] - mid[cheap]) * 100, 1), weeks=weeks, held=held,
+                low=round(latest * mid[cheap]), high=round(latest * mid[dear]), gap=(dear - cheap) % 7 or 7)
+
+
+def weekly_cycles(full, info, now, tz, since=None):
+    out = {}
+    for i, rows in full.items():
+        d = info.get(i)
+        if not d or (d.get("sold24") or 0) < 300 or not rows: continue
+        c = weekly_cycle(rows, now, tz, since)
+        if c and 15 <= c["swing"] <= 60 and c["weeks"] >= 3 and c["held"] == c["weeks"] and c["low"] >= 300:     # far more is a thin market's spikes, not a cycle
+            c["units"] = max(1, round((d.get("sold24") or 0) * .05)); out[i] = c
+    return out
+
+
+def cycle_calls(cycles, info, now, tz):
+    """Practice calls for today's cheap-day items: buy now, sell by the dear day."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    today = datetime.fromtimestamp(now, ZoneInfo(tz)).weekday()
+    out = []
+    for i, c in cycles.items():
+        if c["cheap"] != today: continue
+        out.append(dict(days=c["gap"], id=i, cost=c["low"], sell=c["high"], units=c.get("units", 1), model="week"))
+    return out
+
+
+def seed_cycles(record, cycles, full, tz, now):
+    """Once: practice calls for the past cheap days of each cycle, so there is a record to judge from the start."""
+    book = record.setdefault(HONEST, {"open": [], "done": []})
+    if record.get("weekly_seeded"): return
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    z = ZoneInfo(tz)
+    for i, c in cycles.items():
+        rows = full.get(i) or []
+        seen = set()
+        for r in rows:
+            if not (r[QTY] and r[MIN]) or now - r[T] > 21 * DAY or now - r[T] < (c["gap"] + 1) * DAY: continue
+            dt = datetime.fromtimestamp(r[T], z)
+            if dt.weekday() != c["cheap"] or dt.hour < 12 or dt.date() in seen: continue
+            seen.add(dt.date())
+            book["open"].append(dict(days=c["gap"], id=i, cost=r[MIN], sell=round(r[MIN] * c["high"] / max(1, c["low"])), units=c.get("units", 1), model="week", ts=r[T]))
+    record["weekly_seeded"] = True

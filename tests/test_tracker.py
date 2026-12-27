@@ -964,3 +964,19 @@ class DarkmoonFollowed(unittest.TestCase):
     def test_cards_followed_and_seeded_first(self):
         from tracker import catalog
         self.assertEqual(len(catalog.DARKMOON), 36); self.assertEqual(catalog.DARKMOON[19228], "Beasts Deck"); self.assertEqual(catalog.DARKMOON[19276], "Ace of Portals")
+
+
+class WeeklyCycle(unittest.TestCase):
+    def test_finds_a_steady_weekly_cycle(self):
+        from tracker import timed
+        from datetime import datetime, timezone
+        start = int(datetime(2026, 11, 30, tzinfo=timezone.utc).timestamp())          # a Monday
+        rows = []
+        for h in range(24 * 28):
+            t = start + h * 3600; wd = datetime.fromtimestamp(t, timezone.utc).weekday()
+            price = 1000 * (0.85 if wd == 5 else 1.15 if wd == 2 else 1.0)
+            rows.append([t, int(price), int(price), int(price), 100, 10, 20, 0, 0, 0])
+        c = timed.weekly_cycle(rows, rows[-1][0], "UTC")
+        self.assertEqual((c["cheap"], c["dear"]), (5, 2)); self.assertGreaterEqual(c["swing"], 25); self.assertEqual(c["held"], c["weeks"])
+        flat = [[r[0], 1000, 1000, 1000, 100, 10, 20, 0, 0, 0] for r in rows]
+        self.assertEqual(timed.weekly_cycles({1: flat}, {1: {"sold24": 500}}, rows[-1][0], "UTC"), {})

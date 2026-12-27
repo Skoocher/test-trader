@@ -1,6 +1,6 @@
 # Command Centre and Market Trader: fresh install guide
 
-For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.38.0.
+For WoW Forever, EU PvP Horde. Guide written 26 December 2026, for addon version 1.39.0.
 
 You get two things:
 
@@ -370,6 +370,10 @@ The practice record used to count every suggestion as if you bought at the snaps
 Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a **Buy** button: the first click asks the auction house for the price, the second (**Confirm**) buys. Vendor items say "Vendor: 4c each" and buy at an open vendor. Ingredients of a sub-craft get Buy buttons too, unless buying the sub-craft ready-made is cheaper, in which case that line says so and buys the finished item instead.
 
 Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons are greyed (they still work; hover says why), as are buys the addon suggests waiting on. If a price at Confirm would push the craft under your least profit, or is more than 10% over what was expected, **Confirm** turns orange and its hover gives the numbers. Nothing comes off the list unless you remove it.
+
+## Weekly cycles (1.39)
+
+**Trades > Weekly cycles** lists the goods whose price is lowest on one weekday and highest on another, the same way every week (for most raid consumables and their herbs: cheapest at the weekend, dearest Monday to Wednesday before the Wednesday raid reset). An item is listed when the swing is 15-60% of the week's middle price, it held in every week seen (at least three), it sells at least 300 a day and costs at least 3s. Each line says what to do now (**Buy today**, **Sell Tuesday**, or when the next buy is), the cheap and dear days with prices, the swing, the weeks it held and how many you have; hover for the plan and its honest practice record, and for herbs, a potion it makes that also cycles. **Buy** (then **Confirm**) shows on the cheap day only and puts the purchase on Investments to sell on the dear day. Only cycles that have paid in honest practice are shown, as for buy-and-hold trades; **Also show unproven ones** shows the rest. The same rule now applies to the weekday buys on the Suggestions page.
 
 ## Darkmoon Faire (1.38)
 

@@ -30,10 +30,10 @@ function ns.TradePlan(x)
     return (KINDTEXT[x.strat] or "") .. " " .. (x.deal or "") .. "."
 end
 local ORDER = { "timed", "cycle", "deal", "craft", "disenchant", "vendor", "route", "timing", "trend", "gap" }
-local PAGES = { "Today", "Trades", "Crafting", "Professions", "Recipes", "Investments", "Auctions", "Bank", "Stock", "Shopping", "Kits", "Results", "Account", "Ledger", "Sell", "Export", "Settings" }
+local PAGES = { "Today", "Trades", "Cycles", "Crafting", "Professions", "Recipes", "Investments", "Auctions", "Bank", "Stock", "Shopping", "Kits", "Results", "Account", "Ledger", "Sell", "Export", "Settings" }
 -- The buttons along the top, and the smaller ones under them for pages that share a button: { label, page, view }.
 local GROUPS = {
-    { "Today", { { "Today", "Today" } } }, { "Trades", { { "Trades", "Trades" } } }, { "Crafting", { { "Crafting", "Crafting" }, { "Professions", "Professions" } } }, { "Recipes", { { "Recipes", "Recipes" } } },
+    { "Today", { { "Today", "Today" } } }, { "Trades", { { "Suggestions", "Trades" }, { "Weekly cycles", "Cycles" } } }, { "Crafting", { { "Crafting", "Crafting" }, { "Professions", "Professions" } } }, { "Recipes", { { "Recipes", "Recipes" } } },
     { "Shopping", { { "Shopping list", "Shopping", "list" }, { "Alerts", "Shopping", "alerts" }, { "Kits", "Kits" } } },
     { "My goods", { { "Stock", "Stock" }, { "Bank", "Bank" }, { "Auctions", "Auctions" } } },
     { "Investments", { { "Holding", "Investments" }, { "Results", "Results" } } },
@@ -110,6 +110,10 @@ ns.TimingText = timingText
 local function tradeRows(F)
     local out, all, ids, kinds = {}, 0, {}, {}
     local function keep(r)
+        if r.strat == "timing" and not ns.DB.ui.unproven then                          -- 159: weekday buys only where honest practice says the cycle has paid
+            local w = MarketTrader_Data.weekly and MarketTrader_Data.weekly[r.id]
+            if not (w and w[8] == 1) then return end
+        end
         if not ids[r.id] then ids[r.id] = true; all = all + 1 end                 -- items, as there's one row for each
         r.perDay = r.profit / math.max(1, r.days)
         if F.kind and not (F.kind == (r.strat or "timed") or F.kind == "prof:" .. (r.prof or "")) then return end
@@ -1122,7 +1126,8 @@ local function layoutMain(f)
         if f[name] then at(f[name], 0, -((g and #g[2] > 1) and subTop or top)); f[name]:SetPoint("BOTTOMRIGHT") end
     end
     local low = h - top                                                               -- pages with a button of their own
-    TRADE_ROWS, BANK_ROWS, CRAFT_ROWS = fitList(f.Trades, w, low, t), fitList(f.Bank, w, high, t), fitList(f.Crafting, w, high, t)
+    TRADE_ROWS, BANK_ROWS, CRAFT_ROWS = fitList(f.Trades, w, high, t), fitList(f.Bank, w, high, t), fitList(f.Crafting, w, high, t)
+    f.Cycles.rowsFit = fitList(f.Cycles, w, high, t)
     AUCTION_ROWS = fitList(f.Auctions, w, high, t)
     local sw, sh2 = splitPane(f.Shopping, w, high, t)
     local iw, ih = splitPane(f.Investments, w, high, t)
@@ -1149,6 +1154,59 @@ local function dayStart(words)
     if not y or not time then return nil end
     return time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 0 })
 end
+-- 159. Weekly cycles: buy on the cheap weekday, sell on the dear one; only the ones honest practice says have paid.
+local function cyclesPage()
+    local C = listPage("Cycles", function() end)
+    C.all = CreateFrame("CheckButton", nil, C, "UICheckButtonTemplate")
+    C.all.label = text(C, "small"); C.all.label:SetText("Also show unproven ones")
+    C.all:SetScript("OnClick", function(b) ns.DB.ui.unproven = b:GetChecked() and true or nil; page = 1; ns.Changed(); ns.Refresh() end)
+    function C.head(w, t)
+        placeTick(C.all, 12, 0, 220 * t, t)
+        at(C.note, 14, -26 * t, -12)
+        return 54 * t
+    end
+    C.table = ns.Table(C, {
+        { "name", "Item", wide = 130, keep = 99, get = function(x) return "|cffffd100" .. x.name .. "|r" .. (x.proven ~= 1 and " |cffffb060(unproven)|r" or "") end },
+        { "now", "Now", wide = 110, keep = 9, val = function(x) return x.rank end, get = function(x) return x.now end },
+        { "buy", "Cheap", wide = 64, keep = 6, val = function(x) return x.toBuy end, get = function(x) return ns.WEEKDAYS[x.cheap + 1]:sub(1, 3) .. " " .. ns.Money(x.low) end },
+        { "sell", "Dear", wide = 64, keep = 6, val = function(x) return x.toSell end, get = function(x) return ns.WEEKDAYS[x.dear + 1]:sub(1, 3) .. " " .. ns.Money(x.high) end },
+        { "swing", "Swing", wide = 44, keep = 8, right = true, val = function(x) return x.swing end, get = function(x) return ("%d%%"):format(math.floor(x.swing + .5)) end },
+        { "held", "Weeks", wide = 40, keep = 3, right = true, get = function(x) return ("%d/%d"):format(x.held, x.weeks) end },
+        { "hold", "You have", wide = 50, keep = 4, right = true, val = function(x) return x.hold end, get = function(x) return x.hold > 0 and tostring(x.hold) or "|cff555555–|r" end },
+    }, { name = "cycles", button = 60,
+        state = function(x) return x.toBuy == 0 and "good" or x.hold > 0 and x.toSell <= 2 and "warn" or nil end,
+        tip = function(x)
+            local t = { ("Usually cheapest on %s (about %s) and dearest on %s (about %s): a %d%% swing, the same way in %d of %d weeks."):format(ns.WEEKDAYS[x.cheap + 1], ns.Money(x.low), ns.WEEKDAYS[x.dear + 1], ns.Money(x.high), math.floor(x.swing + .5), x.held, x.weeks),
+                (x.proven == 1 and "|cff8fd0aeHonest practice: %s.|r" or "|cffffb060Honest practice: %s.|r"):format(x.why ~= "" and x.why or "no record yet"),
+                ("Buy up to %d (a twentieth of a day's sales), no more than %s each; list them the day before %s or on it."):format(x.units, ns.Money(x.limit), ns.WEEKDAYS[x.dear + 1]),
+                "After the 5% cut and undercutting, a 20% swing leaves about 10-12%." }
+            local potion, day = ns.CycleMakes(x.id)
+            if potion then t[#t + 1] = ("Makes %s, which also cycles: dearest on %s."):format(potion, day) end
+            return x.name, t
+        end,
+        item = function(x) return x.id end,
+        buttons = {
+            { function(x) local o = ns.Offer(); return o and o.id == x.id and o.stage == "offer" and "Confirm" or "Buy" end,
+              function(x) return x.toBuy == 0 end, function(x) ns.TradeBuy(x, say(C)) end,
+              look = function(x) local o = ns.Offer(); if o and o.id == x.id and o.stage == "offer" then return o.warn and "warn" or nil end end,
+              tip = function(x) return "Buy", { ("Up to %d at no more than %s each. It goes on Investments to sell on %s."):format(x.units, ns.Money(x.limit), ns.WEEKDAYS[x.dear + 1]), "First click asks the auction house for the price; Confirm buys." } end },
+            { "Search", function() return ns.atAuctionHouse end, function(x) said = ns.ShopSearch(x.name); ns.Refresh() end,
+              tip = function(x) return "Search", { "Shows it in the auction house window." } end } } })
+end
+
+local function drawCycles()
+    local p = win.Cycles
+    local list = keep("cycles", ns.CycleRows)
+    local off = span(p, #list, p.rowsFit or 6)
+    p.all:SetChecked(ns.DB.ui.unproven and true or false)
+    local today, buy, sell = ns.Weekday(), 0, 0
+    for _, x in ipairs(list) do if x.toBuy == 0 then buy = buy + 1 elseif x.hold > 0 and x.toSell <= 2 then sell = sell + 1 end end
+    local h = MarketTrader_Data.honest and MarketTrader_Data.honest.week
+    p.note:SetText(said or not MarketTrader_Data.weekly and "Run \"Update prices\" to load these." or ("%s: %d to buy today, %d to sell soon, of %d weekly cycles.%s"):format(ns.WEEKDAYS[today + 1], buy, sell, #list,
+        h and h[1] > 0 and (" |cffaaaaaaHonest practice: %d trades, %s%d%% on average.|r"):format(h[1], num(h[4]) >= 0 and "+" or "", math.floor(num(h[4]) + .5)) or ""))
+    p.table.fill(list, off)
+end
+
 local function ledgerPages()
     -- Account
     local A = listPage("Account", function() end)
@@ -2726,6 +2784,7 @@ local function build()
     e.box:SetMaxLetters(0); e.box:SetScript("OnEscapePressed", function(b) b:ClearFocus() end); e.scroll:SetScrollChild(e.box)
     settingsPage()
     ledgerPages()
+    cyclesPage()
     sellPage()
     local pp = CreateFrame("Frame", nil, win); win.Professions = pp            -- 123
     pp.P = profPanel(pp, false)
@@ -3672,6 +3731,7 @@ function ns.Refresh()
     elseif tab == "Professions" then win.Professions.P.draw()
     elseif tab == "Account" then drawAccount()
     elseif tab == "Ledger" then drawLedger()
+    elseif tab == "Cycles" then drawCycles()
     else
         win.Export.help:SetText(report and ("|cffffd100Report on %s.|r Click in the box, press Ctrl+A then Ctrl+C, and paste it where you need it."):format(report.name)
             or "Click in the box, press Ctrl+A then Ctrl+C, and paste it into My gold on your dashboard.")

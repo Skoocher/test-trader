@@ -725,3 +725,40 @@ function ns.TradeSteps(x)
     if tonight then out[#out + 1] = "|cff8fd0aeBuy today, sell tomorrow.|r" end
     return out, fits, buyAt, tonight
 end
+
+---------------------------------------------------------------------------------------------------
+-- 159. Weekly cycles: cheap on one weekday and dear on another, the same way every week (Data.weekly, from the collector).
+local WD = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" }
+ns.WEEKDAYS = WD
+function ns.Weekday(ts) return (tonumber(date("%w", ts or ns.now())) + 6) % 7 end       -- Monday 0
+function ns.CycleRows()
+    local out, today = {}, ns.Weekday()
+    for id, c in pairs(MarketTrader_Data.weekly or {}) do
+        local proven = c[8]
+        if proven == 1 or ns.DB.ui.unproven then
+            local cheap, dear = c[1], c[2]
+            local toBuy, toSell = (cheap - today) % 7, (dear - today) % 7
+            local hold = 0
+            for _, h in ipairs(ns.Holders and ns.Holders(id) or {}) do hold = hold + num(h[2]) end
+            local units = math.max(1, math.floor(num(ns.Item(id) and ns.Item(id).rate or 0) * .05 + .5))
+            local r = { id = id, name = ns.GoodName(id), cheap = cheap, dear = dear, swing = num(c[3]), weeks = c[4], held = c[5], low = c[6], high = c[7], proven = proven, why = c[9],
+                hold = hold, toBuy = toBuy, toSell = toSell, units = units, strat = "week", days = (dear - cheap) % 7 == 0 and 7 or (dear - cheap) % 7, sell = c[7], price = c[6], limit = math.floor(c[6] * 1.05) }
+            if toBuy == 0 then r.now, r.rank = "|cff8fd0aeBuy today|r", 0
+            elseif hold > 0 and toSell <= 2 then r.now, r.rank = toSell == 0 and "|cffffd100Sell today|r" or ("|cffffd100Sell %s|r"):format(WD[dear + 1]), 1
+            else r.now, r.rank = ("Next buy: %s%s"):format(WD[cheap + 1], toBuy == 1 and " (tomorrow)" or (" (in %d days)"):format(toBuy)), 2 + toBuy end
+            out[#out + 1] = r
+        end
+    end
+    table.sort(out, function(a, b) if a.rank ~= b.rank then return a.rank < b.rank end; if a.swing ~= b.swing then return a.swing > b.swing end; return a.id < b.id end)
+    return out
+end
+-- Herbs: a potion made from it that also cycles, dear around when the herb is cheap's sell day.
+function ns.CycleMakes(id)
+    local w = MarketTrader_Data.weekly or {}
+    for _, r in ipairs(MarketTrader_Data.recipes or {}) do
+        local p = r[1]
+        if w[p] and type(r[6]) == "table" then
+            for m in pairs(r[6]) do if m == id then return ns.GoodName(p), WD[w[p][2] + 1] end end
+        end
+    end
+end
