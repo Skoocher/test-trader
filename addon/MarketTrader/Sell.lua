@@ -367,6 +367,17 @@ end
 function ns.InvestReady(x) return x.status == "Due" or x.status == "Overdue" or x.status == "Below break-even" or (ns.SellsBestNow and ns.SellsBestNow(x.id)) or false end
 -- The Investments page's List button: open the Sell page with it prepared (or say where it is).
 function ns.ListInvestment(id)
+    local here, away = ns.WhereHeld(id)
+    if here == 0 and away[1] then                                         -- 204: say where they are, and stay put
+        local a = away[1]
+        local name = ns.GoodName(id)
+        if a.who == ns.char and a.where == "mailbox" then return ("%s: %d in your mailbox. Take them out first (the mailbox lists them at the top)."):format(name, a.n) end
+        if a.who == ns.char then return ("%s: %d in your %s. Take them out first."):format(name, a.n, a.where) end
+        local seen = a.seen and (" (seen %s)"):format(ns.AgeText(a.seen)) or ""
+        local to = ns.Trader and ns.Trader() or ""
+        return ("%s: %d %s%s. Log on to %s to post them%s."):format(name, a.n, a.who == "Shared bank" and "in the shared bank" or ("in %s's %s"):format(a.who, a.where), seen,
+            a.who == "Shared bank" and "any character" or a.who, a.who ~= "Shared bank" and (", or mail them to " .. (to ~= "" and to or ns.char)) or "")
+    end
     ns.OpenSide()
     for _, r in ipairs(ns.SellList(true)) do
         if r.id == id and not r.who and not r.bank and r.have > 0 then
@@ -376,6 +387,26 @@ function ns.ListInvestment(id)
     end
     for _, r in ipairs(ns.SellList(true)) do if r.id == id then return ("%s isn't in your bags: %s."):format(r.name, r.tag or r.why or "elsewhere") end end
     return ("%s isn't in your bags."):format(ns.GoodName(id))
+end
+
+-- 204: where your goods are: how many in this character's bags, and everywhere else as last seen ("Miké's bags").
+-- Returns bags here, { { who, where, n, seen }, ... }, and a short phrase for the biggest pile elsewhere.
+function ns.WhereHeld(id)
+    local x = ns.AllStock()[id]
+    local here, away = 0, {}
+    for who, w in pairs(x and x.who or {}) do
+        for k = 1, 3 do
+            local n = num(w[k])
+            if n > 0 then
+                if who == ns.char and k == 1 then here = here + n
+                else away[#away + 1] = { who = who, where = PLACE[k], n = n, seen = who ~= ns.char and seenAt(who) or nil } end
+            end
+        end
+    end
+    table.sort(away, function(a, b) return a.n > b.n end)
+    local a = away[1]
+    local words = a and (a.who == ns.char and ("in your " .. a.where) or a.who == "Shared bank" and "in the shared bank" or ("on %s (%s)"):format(a.who, a.where)) or nil
+    return here, away, words
 end
 
 -- Goods that are good to sell now but sit somewhere you can't post from: this character's mailbox, and every other

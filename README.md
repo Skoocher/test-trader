@@ -371,6 +371,12 @@ Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a 
 
 Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons are greyed (they still work; hover says why), as are buys the addon suggests waiting on. If a price at Confirm would push the craft under your least profit, or is more than 10% over what was expected, **Confirm** turns orange and its hover gives the numbers. Nothing comes off the list unless you remove it.
 
+## Where your goods are (1.48)
+
+- **Holdings elsewhere say where.** On the Action board, a holding that isn't in this character's bags says where it is ("On Miké (bags)", "In your mailbox") and its Post button is grey. Pressing it keeps you on the board and the note says what to do: take them from the mailbox, or log on to that character (or mail them here).
+- **Every lot counts.** An item's lots are added together on the board whether or not each has a plan, so 18 bought by hand and 1 through Buy show as 19.
+- **The mailbox takes out what's due.** Anything you hold whose plan says post now or within a day goes to the top of the mailbox's Take list, whatever the keep-in-the-post setting, as many as fit in your bags (the rest are flagged until you make room).
+
 ## Your goods: one row each, and when to post (1.47)
 
 - **One row an item.** Lots of the same item are added together on the Action board (amount, average paid, profit for them all); hover lists each lot and when the plan ends.

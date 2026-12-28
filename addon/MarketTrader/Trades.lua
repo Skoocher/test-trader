@@ -925,13 +925,13 @@ function ns.BoardRows()
     -- 198: everything you hold with a plan, at the top, by when it sells (locked until you've sold it)
     local ok, inv = pcall(ns.Investments)
     local byItem, order = {}, {}                                         -- 199: one row an item, its lots added together
-    for _, h in ipairs(ok and inv and inv.rows or {}) do
-        if not h.noPlan then
-            local g = byItem[h.id]
-            if not g then g = { lots = {} }; byItem[h.id] = g; order[#order + 1] = h.id end
-            g.lots[#g.lots + 1] = h
-        end
+    for _, h in ipairs(ok and inv and inv.rows or {}) do                  -- 205: every lot of it, planned or not, once one has a plan
+        local g = byItem[h.id]
+        if not g then g = { lots = {} }; byItem[h.id] = g; order[#order + 1] = h.id end
+        g.lots[#g.lots + 1] = h
+        if not h.noPlan then g.planned = true end
     end
+    for k = #order, 1, -1 do if not byItem[order[k]].planned then table.remove(order, k) end end
     local RANK = { Overdue = 1, Due = 2, ["Below break-even"] = 3, ["On track"] = 4, Holding = 5 }
     for _, id in ipairs(order) do
         local lots = byItem[id].lots
@@ -941,12 +941,14 @@ function ns.BoardRows()
             n, paid = n + h.n, paid + num(h.each) * h.n
             profit = profit + (num(h.sell) * cut - num(h.each)) * h.n
             by = math.min(by, num(h.by))
-            if (RANK[h.status] or 9) < (RANK[first.status] or 9) then first = h end
+            if first.noPlan or not h.noPlan and (RANK[h.status] or 9) < (RANK[first.status] or 9) then first = h end
         end
         local h = {}
         for k, v in pairs(first) do h[k] = v end
         h.n, h.each, h.by, h.lots = n, n > 0 and paid / n or 0, by, lots
         local post = ns.PostPlan(h)                                      -- 200-202: when to post, and why now
+        local here, _, words = ns.WhereHeld(id)                           -- 204: where they are
+        post.here, post.away = here, here == 0 and words or nil
         add({ act = "Post", id = id, name = h.name, n = n, price = h.sell, at = post.ready and now or post.at, profit = profit,
             note = h.say, overdue = h.status == "Overdue", evidence = nil, held = true, hold = h, post = post })
     end
@@ -1086,6 +1088,17 @@ function ns.PostPlan(h)
     else out.at = math.max(now, h.by - 86400) end
     if out.ready then out.at = now end
     return out
+end
+
+-- 206: whether something you hold is due to post now or within a day, by its plan: the PostPlan, or nil.
+function ns.DueToPost(id)
+    local ok, inv = pcall(ns.Investments)
+    for _, h in ipairs(ok and inv and inv.rows or {}) do
+        if h.id == id and not h.noPlan then
+            local p = ns.PostPlan(h)
+            if p.ready or num(p.at) <= ns.now() + 86400 then return p end
+        end
+    end
 end
 
 -- 173: test realm notes that name this item, for hovers. A list of lines, or nil.

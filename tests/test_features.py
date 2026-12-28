@@ -1267,3 +1267,16 @@ class Release146(unittest.TestCase):
         cells = [self.e(f"PLAIN(MarketTraderFrame.Board.table.rows[{k}].cells[1].text)") for k in (2, 3)]
         self.assertTrue(any(c.startswith("Post ") and "eve" in c for c in cells))
         self.assertTrue(self.e("MarketTraderFrame.Board.table.rows[2].buttons[1]:IsShown()") and self.e("MarketTraderFrame.Board.table.rows[3].buttons[1]:IsShown()"))
+
+    # 204: a holding that's elsewhere says where, and Post says so instead of switching pages.
+    # 205: every lot of an item counts, planned or not. 206: the mailbox takes out what's due to post.
+    def test_where_and_mail(self):
+        self.x("""NS.TradeRows = function() return {} end; MarketTrader_Data.weekly = {}
+            local function lot(id, n, plan) return { id = id, name = 'G' .. id, n = n, each = 1000, sell = 2000, nowEach = 1800, by = T - 3600, status = 'Overdue', kind = plan and 'Daily' or 'No plan', noPlan = not plan or nil } end
+            NS.Investments = function() return { rows = { lot(700, 18, false), lot(700, 1, true) } } end
+            NS.WhereHeld = function(id) return 0, { { who = 'Miké', where = 'bags', n = 19 } }, "on Miké (bags)" end""")
+        r = [x for x in self.e("(NS.BoardRows())").values() if x.held][0]
+        self.assertEqual(r.n, 19); self.assertEqual(r.post.away, "on Miké (bags)")
+        self.x("INBOX[WHO] = { { subject = 'Auction won', items = { { 700, 19 } } } }; fire('MAIL_SHOW'); fire('MAIL_INBOX_UPDATE')")
+        take = [t for t in self.e("NS.MailPlan().take").values() if t.id == 700]
+        self.assertEqual(len(take), 1); self.assertIn("Due to post now", take[0].why)

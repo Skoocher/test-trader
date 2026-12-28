@@ -1196,10 +1196,11 @@ local function boardPage()
             if x.calendar then return x.at <= ns.now() and "|cff8fd0aeOn now|r" or ns.BoardWhen(x.at, ns.now()) end
             if x.held then                                                       -- 198, 200, 202: when to post it, and why now
                 local p = x.post or {}
-                if p.ready then return "|cff8fd0aePost now|r |cffaaaaaa· " .. p.why .. "|r" end
-                if x.hold and x.hold.status == "Holding" then return "Hold to " .. ns.BoardWhen(x.at, ns.now()) end
-                if p.window and p.window:find("eve") then return "Post " .. p.window end
-                return "Post " .. ns.BoardWhen(p.at or x.at, ns.now()) .. (p.window and (" |cffaaaaaa(best " .. p.window .. ")|r") or "")
+                local away = p.away and ("|cffffb060" .. p.away:gsub("^%l", string.upper) .. "|r · ") or ""
+                if p.ready then return away .. "|cff8fd0aePost now|r |cffaaaaaa· " .. p.why .. "|r" end
+                if x.hold and x.hold.status == "Holding" then return away .. "Hold to " .. ns.BoardWhen(x.at, ns.now()) end
+                if p.window and p.window:find("eve") then return away .. "Post " .. p.window end
+                return away .. "Post " .. ns.BoardWhen(p.at or x.at, ns.now()) .. (p.window and (" |cffaaaaaa(best " .. p.window .. ")|r") or "")
             end
             return grey(x, x.anyTime and (ns.BoardWhen(x.at, ns.now()):match("^%a+") .. " (any time)") or ns.BoardWhen(x.at, ns.now())) end },
         { "act", "Do", wide = 40, keep = 8, get = function(x) if x.heading or x.fold then return "" end; if x.calendar or x.speculative then return "|cff80c8ff" .. x.act .. "|r" end; return grey(x, (x.act == "Buy" and "|cff8fd0aeBuy|r" or x.act == "Make" and "|cffe0a0ffMake|r" or x.act == "Learn" and "|cff80c8ffLearn|r" or "|cffffd100Post|r")) end },
@@ -1261,6 +1262,7 @@ local function boardPage()
                   else said = ns.ListInvestment(x.id); ns.Refresh() end
               end,
               look = function(x) local o = ns.Offer(); if x.act == "Buy" and o and o.id == x.id and o.stage == "offer" then return o.warn and "warn" or nil end
+                  if x.held and x.post and x.post.away then return "dim" end                               -- 204: not in these bags
                   if x.held and not (x.post and x.post.ready) then return "warn" end end,                   -- posting before its time: you can, in orange
               tip = function(x) return x.act, { x.act == "Buy" and "First click asks the auction house for the price; Confirm buys." or x.act == "Make" and "Adds it to your crafting list; the shopping list gets what it needs."
                   or x.post and not x.post.ready and ("Puts it on the Sell page at its planned price. |cffffb060Early: its plan says %s; posting now will likely sell below the target or not at all.|r"):format(x.post.window or ns.BoardWhen(x.post.at, ns.now()))

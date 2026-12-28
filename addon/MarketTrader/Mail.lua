@@ -88,10 +88,34 @@ function ns.MailPlan()
     out.gold, out.goldTotal = goldLetters()
     local invest = {}
     if ns.Investments then for _, r in ipairs(ns.Investments().rows) do invest[r.id] = true end end
+    -- 206: what you hold whose plan says post now or within a day: first out, whatever the keep-in-the-post setting.
+    -- Only as many as fit in your bags (whole stacks), the most urgent first.
+    do
+        local free = 0
+        for bag = 0, 4 do local f, family = C_Container.GetContainerNumFreeSlots(bag); if num(family) == 0 then free = free + num(f) end end
+        local due = {}
+        for id, n in pairs(mail) do
+            local why = ns.DueToPost and ns.DueToPost(id)
+            if why then due[#due + 1] = { id = id, n = n, why = why } end
+        end
+        table.sort(due, function(a, b) return (a.why.ready and 1 or 0) > (b.why.ready and 1 or 0) end)
+        for _, g in ipairs(due) do
+            local stack = math.max(1, num((select(8, C_Item.GetItemInfo(g.id)))))
+            local fits = math.min(g.n, free * stack)
+            if fits > 0 then
+                out.take[#out.take + 1] = { id = g.id, n = fits, why = (g.why.ready and "Due to post now (%s)." or "Due to post within a day (%s).")
+                    :format(g.why.ready and g.why.why or ns.BoardWhen(g.why.at, ns.now())) .. (fits < g.n and (" Only %d fit in your bags."):format(fits) or "") }
+                taken[g.id] = fits; free = free - math.ceil(fits / stack)
+            elseif free <= 0 then
+                out.keep[#out.keep + 1] = { id = g.id, n = g.n, warn = true, why = "Due to post, but your bags are full: make room, then take them out." }
+                taken[g.id] = g.n
+            end
+        end
+    end
     -- Cancelled at the auction house a moment ago: first out, to relist.
     for id, c in pairs(ns.DB.cancelled or {}) do
         if ns.now() - num(c.at) > 86400 then ns.DB.cancelled[id] = nil
-        elseif (mail[id] or 0) > 0 then
+        elseif (mail[id] or 0) > 0 and not taken[id] then
             out.take[#out.take + 1] = { id = id, n = mail[id], why = "Cancelled at the auction house: take them to relist" .. (num(c.price) > 0 and " at about " .. ns.Money(c.price) or "") .. "." }
             taken[id] = mail[id]
         end
