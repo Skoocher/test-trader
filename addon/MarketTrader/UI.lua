@@ -1321,7 +1321,12 @@ end
 
 local function drawBoard()
     local p = win.Board
-    local list, spend = keep("board", ns.BoardRows)
+    -- A fault in working out the board must never leave it blank: say so, and show what can be shown.
+    local okB, list, spend = pcall(keep, "board", ns.BoardRows)
+    if not okB then
+        p.note:SetText("|cffff7060The board couldn't be worked out:|r " .. tostring(list):sub(1, 160) .. "\nTrades > Suggestions still lists the buys.")
+        p.table.fill({}, 0); return
+    end
     local off = span(p, #list, p.rowsFit or 6)
     local gold = num(GetMoney and GetMoney() or 0)
     local nowN = 0; for _, x in ipairs(list) do if not x.heading and x.part == 1 and not x.dropped and not x.stale then nowN = nowN + 1 end end

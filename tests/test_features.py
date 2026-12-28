@@ -1280,3 +1280,21 @@ class Release146(unittest.TestCase):
         self.x("INBOX[WHO] = { { subject = 'Auction won', items = { { 700, 19 } } } }; fire('MAIL_SHOW'); fire('MAIL_INBOX_UPDATE')")
         take = [t for t in self.e("NS.MailPlan().take").values() if t.id == 700]
         self.assertEqual(len(take), 1); self.assertIn("Due to post now", take[0].why)
+
+
+class Release149(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # The real location helper, with goods on another character, in the mailbox and in the bags: the board still draws.
+    def test_board_with_goods_elsewhere(self):
+        self.x("""NS.TradeRows = function() return {} end; MarketTrader_Data.weekly = {}
+            give('Bankalt', 0, 700, 4); NS.Hold(); switch('Alch'); give('Alch', 0, 701, 6); NS.Hold(); switch('Bankalt')
+            local function lot(id, n) return { id = id, name = 'G' .. id, n = n, each = 1000, sell = 2000, nowEach = 1800, by = T + 86400, status = 'On track', kind = 'Daily' } end
+            NS.Investments = function() return { rows = { lot(700, 4), lot(701, 6), lot(702, 3) } } end""")
+        here, away, words = self.e("NS.WhereHeld(701)")
+        self.assertEqual(here, 0); self.assertIn("Alch", words)
+        self.x("NS.Open('main')")
+        self.assertEqual(self.e("PLAIN(MarketTraderFrame.Board.table.rows[1].cells[1].text)"), "Your goods")
+        cells = " ".join(self.e(f"PLAIN(MarketTraderFrame.Board.table.rows[{k}].cells[1].text)") for k in (2, 3, 4))
+        self.assertIn("On Alch (bags)", cells)
+        self.assertNotIn("couldn't be worked out", self.e("PLAIN(MarketTraderFrame.Board.note.text)"))

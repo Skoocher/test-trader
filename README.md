@@ -373,6 +373,8 @@ Each craft is also rechecked against your **Worth making** thresholds at today's
 
 ## Where your goods are (1.48)
 
+**1.48.1:** the Action board was blank in 1.48 when you held goods away from your bags (the new location check ran before what it needed was set up). Fixed; a fault working out the board now says so on the board instead of leaving it empty.
+
 - **Holdings elsewhere say where.** On the Action board, a holding that isn't in this character's bags says where it is ("On Miké (bags)", "In your mailbox") and its Post button is grey. Pressing it keeps you on the board and the note says what to do: take them from the mailbox, or log on to that character (or mail them here).
 - **Every lot counts.** An item's lots are added together on the board whether or not each has a plan, so 18 bought by hand and 1 through Buy show as 19.
 - **The mailbox takes out what's due.** Anything you hold whose plan says post now or within a day goes to the top of the mailbox's Take list, whatever the keep-in-the-post setting, as many as fit in your bags (the rest are flagged until you make room).

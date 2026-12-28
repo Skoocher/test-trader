@@ -389,6 +389,8 @@ function ns.ListInvestment(id)
     return ("%s isn't in your bags."):format(ns.GoodName(id))
 end
 
+local PLACE = { "bags", "bank", "mailbox" }
+local function seenAt(who) local line = ns.DB.hold[who]; return line and tonumber(line:match("^H|(%d+)|")) or nil end
 -- 204: where your goods are: how many in this character's bags, and everywhere else as last seen ("Miké's bags").
 -- Returns bags here, { { who, where, n, seen }, ... }, and a short phrase for the biggest pile elsewhere.
 function ns.WhereHeld(id)
@@ -411,8 +413,6 @@ end
 
 -- Goods that are good to sell now but sit somewhere you can't post from: this character's mailbox, and every other
 -- character's bags, bank and mailbox as they were when last seen. Only advice: posting is from this character's bags.
-local PLACE = { "bags", "bank", "mailbox" }
-local function seenAt(who) local line = ns.DB.hold[who]; return line and tonumber(line:match("^H|(%d+)|")) or nil end
 function ns.AwayList()
     local out, trader = {}, ns.Trader and ns.Trader()
     local to = trader and trader ~= "" and trader or ns.char
