@@ -1243,7 +1243,7 @@ local function boardPage()
                 or " |cffaaaaaa(" .. x.who .. ")|r") or ""                                                                  -- 188: who makes it
             local de = x.trade and (x.trade.strat == "disenchant" or x.trade.strat == "buyde") and " |cffc8a0ff→ disenchant at the Salvager|r" or ""  -- 191, 214
             return grey(x, "|cffffffff" .. x.name .. "|r" .. who .. de .. (x.new and " |cff66ccffNew|r" or "") .. (x.moved and " |cffffb060Moved|r" or "")) end },
-        { "n", "Amount", wide = 44, keep = 6, right = true, get = function(x) return x.n and grey(x, tostring(x.n)) or "" end },
+        { "n", "Amount", wide = 48, keep = 6, right = true, box = true, plain = function(x) return x.n and grey(x, tostring(x.n)) or "" end },   -- 216: buys have a box
         { "price", "Price", wide = 70, keep = 5, right = true, get = function(x) if x.act == "Learn" then return x.price and "recipe " .. ns.Money(x.price) or "" end; if x.act == "Make" then return x.cost and grey(x, "costs " .. ns.Money(x.cost)) or "" end; if x.act == "Buy" then return x.limit and grey(x, "up to " .. ns.Money(x.limit)) or "" end; return x.price and grey(x, ns.Money(x.price)) or "" end },
         { "profit", "Profit", wide = 64, keep = 9, right = true, val = function(x) return num(x.profit) end, get = function(x) return x.profit and grey(x, ns.Signed(math.floor(x.profit))) or "" end },
         { "evidence", "Evidence", wide = 80, keep = 4, get = function(x) if x.heading or x.calendar or x.fold then return "" end; if x.speculative then return "|cff999999Speculative|r" end
@@ -1251,6 +1251,15 @@ local function boardPage()
     }, { name = "board", button = 60, nosort = true,
         heading = function(x) return x.heading and ("|cffd8c98a" .. tostring(x.name or "") .. "|r") or nil end,       -- 197: words, never true
         click = function(x) if x.fold then ns.DB.ui.showDropped = not ns.DB.ui.showDropped or nil; ns.Refresh() end end,      -- 185
+        -- 216: a buy's amount: the recommendation, lowered by you if you like (never above it), shared with the Trades page
+        box = function(x) return x.act == "Buy" and not x.dropped and not x.stale and not x.heading and (x.trade or x.cycle) and x.n or nil end,
+        typed = function(x, n)
+            local key = x.trade and x.trade.key or x.cycle and x.cycle.key
+            if not key then return end
+            local most = x.cycle and num(x.cycle.suggested) or num(x.trade and (x.trade.cap or x.trade.units))
+            if x.trade and ns.DB.amount[key] then most = math.max(most, num(x.trade.cap)) end
+            ns.SetAmount(key, n and math.min(n, most > 0 and most or n) or nil); said = nil; ns.Refresh()
+        end,
         state = function(x) return (x.dropped or x.stale) and nil or x.act == "Buy" and x.part == 1 and "good" or x.held and x.post and x.post.ready and "warn" or nil end,
         tip = function(x)
             if x.fold then return "Dropped actions", { "Planned actions that stopped paying for a real reason: over the limit, the record stopped paying, or the new prices no longer make it pay. Click to show or hide them." } end

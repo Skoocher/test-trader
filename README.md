@@ -371,6 +371,10 @@ Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a 
 
 Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons are greyed (they still work; hover says why), as are buys the addon suggests waiting on. If a price at Confirm would push the craft under your least profit, or is more than 10% over what was expected, **Confirm** turns orange and its hover gives the numbers. Nothing comes off the list unless you remove it.
 
+## Your amount on the Action board (1.51)
+
+Every Buy row on the Action board has an amount box, filled in with the recommendation. Lower it before you press Buy (it never goes above the recommendation); Buy and Confirm use your number and the row's profit follows it. It's the same amount as on the Trades and Weekly cycles pages, and it goes back to the recommendation once that buy is done or drops off the board.
+
 ## BoE prices, buy to disenchant and scarce buy-outs (1.50)
 
 - **BoE gear, for gearing only.** The collector now keeps a month of daily prices for gear on the auction house, learns what each piece is (quality, item level, whether it binds) a few hundred a run, and counts dear listings that go before they run out as sales. For BoE pieces usually worth 5g or more, the Price check panel, the item's tooltip and the price history (Ctrl-click, History) show the usual price, the month's lowest and highest, today's cheapest against usual ("a good time to buy" or "wait if you can"), the usually cheapest weekday once at least 3 weeks show it, and roughly how many sold this week. BoEs are never traded: they stay out of Trades, the Action board, practice judging and Investments. Random endings ("of the Monkey") are counted together under the item for now.

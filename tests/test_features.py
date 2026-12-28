@@ -1341,3 +1341,24 @@ class Release151(unittest.TestCase):
     def test_reset_risky(self):
         self.x("MarketTrader_Data.evidence = { ['reset:700'] = { 3, 1, 1, 30, 0, 0, 'ok' } }")
         self.assertIn("Risky", self.e("PLAIN(NS.EvidenceLabel(NS.Evidence('reset', 700)))"))
+
+
+class Release152(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # 216: a buy on the board has an amount box: the recommendation, which you can lower but not raise.
+    def test_board_amount_box(self):
+        self.x("""local wd = NS.Weekday(); NS.TradeRows = function() return {} end; NS.TodayPrice = function() return 4500 end; NS.DepositEach = function() return 0 end
+            MarketTrader_Data.items[700][4] = 6000
+            MarketTrader_Data.weekly = { [700] = { wd, (wd + 3) % 7, 24.5, 3, 3, 5000, 6200, 1, 'ok', 40, 20 } }""")
+        buy = [r for r in self.e("(NS.BoardRows())").values() if not r.heading and r.act == "Buy"][0]
+        self.assertEqual(buy.n, 20)
+        self.x("NS.Open('main')")
+        self.assertTrue(self.e("MarketTraderFrame.Board.table.rows[2].box:IsShown()"))
+        self.x("local o = MarketTraderFrame.Board.table; for _, r in ipairs(o.rows) do if r.x and r.x.act == 'Buy' then BOX = r end end")
+        self.x("BOX.box.text = '50'; BOX.box.scripts.OnTextChanged(BOX.box, true)"); self.assertEqual(self.e("MarketTraderDB.amount['w:700']"), 20)   # never above
+        self.x("BOX.box.text = '7'; BOX.box.scripts.OnTextChanged(BOX.box, true)"); self.assertEqual(self.e("MarketTraderDB.amount['w:700']"), 7)
+        self.x("NS.SetAmount('w:700', nil)")
+        rows = lambda: [r for r in self.e("(NS.BoardRows())").values() if not r.heading and r.act == "Buy"][0]
+        self.x("NS.SetAmount('w:700', 5)"); self.assertEqual(rows().n, 5)
+        self.assertLess(rows().profit, buy.profit)

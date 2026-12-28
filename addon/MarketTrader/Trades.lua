@@ -914,6 +914,7 @@ function ns.BoardRows()
         if math.abs((b.due or r.at) - r.at) > 3600 and part(r.at, now) < 3 then r.moved = ("Moved from %s"):format(whenText(b.due, now)) end
         b.due, b.seen, b.limit, b.name, b.act, b.id = r.at, now, r.limit, r.name, r.act, r.id
         b.n, b.price, b.profit, b.cost, b.ek = r.n, r.price, r.profit, r.cost, r.ek            -- 184: kept, to show if it's dropped
+        b.akey = r.trade and r.trade.key or r.cycle and r.cycle.key                          -- 216: its amount box
         r.new = not r.held and now - (b.first or now) < 2 * 3600                     -- 203: not on your own goods
         r.part = r.held and 0 or part(r.at, now)                       -- 198: what you hold comes first, whenever it sells
         if r.act == "Buy" then
@@ -997,6 +998,7 @@ function ns.BoardRows()
         if not seen[key] then
             if (b.due or 0) < now - 7 * 86400 or b.act == "Post" then ns.DB.board[key] = nil
             elseif (b.due or 0) <= now + 86400 and (b.due or 0) >= now - 86400 and b.act then
+                if b.akey and ns.DB.amount then ns.DB.amount[b.akey] = nil end          -- 216: dropped: back to the recommendation
                 local live = b.act == "Buy" and ns.TodayPrice(b.id)
                 local e = b.ek and ns.Evidence(b.ek, b.id)
                 local short, why

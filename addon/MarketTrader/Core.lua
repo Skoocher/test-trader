@@ -793,6 +793,9 @@ function on.COMMODITY_PRICE_UPDATED(_, total) if buying then buying.paid = num(t
 function on.COMMODITY_PURCHASE_FAILED() buying = nil; ns.DealDone(false) end
 function on.COMMODITY_PRICE_UNAVAILABLE() buying = nil; ns.DealDone(false) end
 function on.COMMODITY_PURCHASE_SUCCEEDED()
+    if buying and type(DB.amount) == "table" then                               -- 216: a buy that's done goes back to the recommendation
+        for k in pairs(DB.amount) do if tostring(k):match(":" .. buying.id .. "$") then DB.amount[k] = nil end end
+    end
     if buying and ns.pendingIntent and ns.pendingIntent[buying.id] then         -- 180: the plan counts once the purchase has gone through
         DB.intent[buying.id] = ns.pendingIntent[buying.id]; DB.intent[buying.id].at = now(); ns.pendingIntent[buying.id] = nil
     end
