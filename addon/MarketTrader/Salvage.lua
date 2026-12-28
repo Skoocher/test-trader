@@ -89,7 +89,12 @@ function ns.DEValue(id, salvager)
     end
     return total
 end
-function ns.HasSalvager() return ns.DB.ui.salvager and true or false end
+function ns.HasSalvager() return true end          -- 191: disenchanting is always valued beside the Salvager
+-- "+50% (community figure)" or "+34% (your 212 disenchants)": the bonus a value was worked out with.
+function ns.SalvagerShort()
+    local b, uses, learned = ns.SalvagerBonus("dust")
+    return learned and ("Salvager +%d%% (your %d disenchants)"):format(math.floor(b * 100 + .5), uses) or ("Salvager +%d%% (community figure)"):format(math.floor(b * 100 + .5))
+end
 
 -- 126. Is the Salvager's buff on you? ("Boosted Disenchanting" while you stand near one.)
 local BUFF = "Boosted Disenchanting"
@@ -122,4 +127,18 @@ function ns.LearnDisenchant(item, got, salvager)
             end
         end
     end
+end
+
+-- 188: the enchanting skill Classic asks for to disenchant gear of this item level, and whether one of your characters has it.
+local DE_SKILL = { { 20, 1 }, { 25, 25 }, { 30, 50 }, { 35, 75 }, { 40, 100 }, { 45, 125 }, { 50, 150 }, { 55, 175 }, { 60, 200 }, { 999, 225 } }
+function ns.DESkill(level)
+    for _, b in ipairs(DE_SKILL) do if num(level) <= b[1] then return b[2] end end
+    return 225
+end
+function ns.CanDisenchant(id)
+    local level = C_Item and C_Item.GetItemInfo and select(4, C_Item.GetItemInfo(id))
+    local need, best, read = ns.DESkill(level or 0), 0, false
+    for _, t in pairs(ns.DB.prof or {}) do read = true; best = math.max(best, num(t.enchanting)) end
+    if not read then return true end                                        -- professions not read yet: don't hide it
+    return best >= need, need, best
 end

@@ -67,8 +67,9 @@ local function chanceRow(x)
         elseif pays then why = "Vendor price confirmed."
         else why = "Vendor price not confirmed yet. Reopen this window in a moment." end
     end
+    local state, who, has
     if x[11] then
-        local state, who, has = ns.RecipeState(x[11], x[2], x[12])
+        state, who, has = ns.RecipeState(x[11], x[2], x[12])
         local from = ns.SourceOf(x[2]) or x[13] or ""
         local start = state == "known" and who .. " knows this. " or state == "learn" and who .. " can learn it" .. (from ~= "" and ": " .. from .. ". " or ". ")
             or state == "skill" and ("Needs skill %d, %s has %d. "):format(x[12], who, has) or state == "unread" and ("Open %s's %s window to check the recipe. "):format(who, profession(x[11])) or ""
@@ -78,7 +79,7 @@ local function chanceRow(x)
     local can = x[1] ~= "craft" and x[1] ~= "disenchant" and x[1] ~= "route"
     local rough = can and ns.Rough(x[2])
     local row = { c = x, strat = x[1], id = x[2], name = d and d.name or ns.GoodName(x[2]), kind = LABEL[x[1]] or x[1], limit = limit, price = limit, sell = x[4], cap = x[5], units = x[5], profit = x[6], risk = x[8], can = can, vendor = x[1] == "vendor",
-        key = "c:" .. x[1] .. ":" .. x[2], days = ns.HOLD_DAYS[x[1]] or 3, prof = x[11],
+        key = "c:" .. x[1] .. ":" .. x[2], days = ns.HOLD_DAYS[x[1]] or 3, prof = x[11], recipe = state, who = who,
         held = x[1] == "cycle" and (select(2, ns.NextDayCycle(x[2])) or ns.CycleOf(x[2]) and { held = ns.CycleOf(x[2])[3] } or {}).held or nil,
         evkind = x[1] == "cycle" and "cycle-" .. (x[14] or "wk") or nil,                 -- 164: proof for each kind of day
         deal = (x[1] == "craft" and "Craft %d, cost %s, sell %s" or x[1] == "disenchant" and "Craft %d, cost %s, dust etc. %s" or x[1] == "vendor" and "Buy %d up to %s, vendor %s" or "Buy %d up to %s, sell %s"):format(x[5], ns.Money(x[3]), ns.Money(x[4])),
@@ -86,6 +87,12 @@ local function chanceRow(x)
     if can then
         local n, over = ns.Amount(row.key, row)
         if n ~= row.units or ns.DB.amount[row.key] then local e = ns.Expect(row, n); row.units, row.profit, row.over = n, e.profit, over end
+    end
+    if x[1] == "disenchant" then                                     -- 191: valued beside the Salvager, with your own figure once it's learned
+        local _, _, learned = ns.SalvagerBonus("dust")
+        local v = learned and ns.DEValue(x[2], true)
+        if v then row.sell, row.profit = v, (v - num(x[3])) * num(row.units) end
+        row.why = row.why .. " Disenchant at the Arcane Salvager: " .. ns.SalvagerShort() .. "."
     end
     row.each = row.units > 0 and row.profit / row.units or 0
     row.hit = row.hit or row.held
@@ -111,6 +118,9 @@ ns.TimingText = timingText
 local function tradeRows(F)
     local out, all, ids, kinds = {}, 0, {}, {}
     local function keep(r)
+        -- 188: crafts only when one of your characters knows the recipe (or hasn't had that window read yet); the rest are on
+        -- Crafting > Recipes. Make-and-disenchant also needs an enchanter with the skill to disenchant it.
+        if r.strat == "disenchant" and not ns.CanDisenchant(r.id) then return end
         -- 160-162: every kind is judged honestly; only proven ones show (early ones at half the amount, after the proven)
         local e = ns.Evidence(r.evkind or (r.strat == "timed" and tostring(r.days) or r.strat), r.id)
         if not ns.EvidenceShows(e) then return end
@@ -692,7 +702,6 @@ local CHECKS = {
     { "Put every table's columns and sorting back to normal", function(v) if v == nil then return false end; if v then ns.ResetColumns(); C_Timer.After(.1, function() ns.Refresh() end) end end },
     { "Show the sell-junk button at vendors", function(v) if v == nil then return ns.DB.ui.junk ~= false end; ns.DB.ui.junk = v end },
     { "Also show trades without a proven record", "unproven" },
-    { "I have an Arcane Salvager", "salvager" },
     { "Comfortable table rows (taller, fewer to a page)", function(v) if v == nil then return ns.DB.ui.rowSize == "comfortable" end; ns.DB.ui.rowSize = v and "comfortable" or nil; ns.ApplyUI() end },
 }
 -- 117: Settings in boxed sections, each with a heading and what it's for. Items are named by their label above.
@@ -707,7 +716,7 @@ local GENERAL = {
     { "Tooltips and hover", "Where Market Trader's tooltips open, and extra lines on the game's own tooltips.", {},
         { "Add prices to item tooltips", "Always show full tooltips (otherwise hold Shift)", "Only show Market Trader tooltips while Alt is held", "On hover, show what herbs are worth", "On hover, show what ore veins are worth", "On hover, show what beasts are worth to skin" }, "tips" },
     { "This character and account", "Bonuses that change prices, your bank alt and the Arcane Salvager.", { "Master Chef rank on this character" },
-        { "This character has Bartering (5% off vendors)", "I have a Greenhouse", "I have an Arcane Salvager" }, "account" },
+        { "This character has Bartering (5% off vendors)", "I have a Greenhouse" }, "account" },
     { "My playtimes", "When you're usually on, like 19-23 or 18:30-01:00, or off. Leave them all empty to plan as if you're always on.", {}, {}, "play" },
     { "Clean up", "Start again, or clear what the Investments page holds.", {}, {}, "clean" },
 }
@@ -1182,23 +1191,32 @@ local function boardPage()
     local function grey(x, s) return (x.dropped or x.stale) and ("|cff777777" .. tostring(s):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. "|r") or s end
     B.table = ns.Table(B, {
         { "when", "When", wide = 82, keep = 7, get = function(x) if x.heading then return "|cffd8c98a" .. x.name .. "|r" end
+            if x.fold then return "" end
             if x.speculative then return "|cff999999No date|r" end
             if x.calendar then return x.at <= ns.now() and "|cff8fd0aeOn now|r" or ns.BoardWhen(x.at, ns.now()) end
             return grey(x, x.anyTime and (ns.BoardWhen(x.at, ns.now()):match("^%a+") .. " (any time)") or ns.BoardWhen(x.at, ns.now())) end },
-        { "act", "Do", wide = 40, keep = 8, get = function(x) if x.heading then return "" end; if x.calendar or x.speculative then return "|cff80c8ff" .. x.act .. "|r" end; return grey(x, (x.act == "Buy" and "|cff8fd0aeBuy|r" or x.act == "Make" and "|cffe0a0ffMake|r" or "|cffffd100Post|r")) end },
+        { "act", "Do", wide = 40, keep = 8, get = function(x) if x.heading or x.fold then return "" end; if x.calendar or x.speculative then return "|cff80c8ff" .. x.act .. "|r" end; return grey(x, (x.act == "Buy" and "|cff8fd0aeBuy|r" or x.act == "Make" and "|cffe0a0ffMake|r" or x.act == "Learn" and "|cff80c8ffLearn|r" or "|cffffd100Post|r")) end },
         { "name", "Item", wide = 130, keep = 99, get = function(x)
             if x.heading then return "" end
+            if x.fold then return "|cff999999" .. x.name .. "|r" end
             if x.calendar then return "|cffffffff" .. x.name .. "|r" .. (x.confirmed == true and " |cff8fd0ae(in game calendar)|r" or x.confirmed == false and " |cffffb060(not in game calendar)|r" or "") end
             if x.speculative then return "|cffaaaaaa" .. x.name .. "|r" end
-            return grey(x, "|cffffffff" .. x.name .. "|r" .. (x.new and " |cff66ccffNew|r" or "") .. (x.moved and " |cffffb060Moved|r" or "")) end },
+            local unread = x.trade and x.trade.recipe == "unread"
+            local who = x.act == "Make" and x.who and (unread and (" |cffffb060(open %s's %s window to check)|r"):format(x.who, x.trade.prof or "profession")
+                or " |cffaaaaaa(" .. x.who .. ")|r") or ""                                                                  -- 188: who makes it
+            local de = x.trade and x.trade.strat == "disenchant" and " |cffc8a0ff→ disenchant at the Salvager|r" or ""  -- 191
+            return grey(x, "|cffffffff" .. x.name .. "|r" .. who .. de .. (x.new and " |cff66ccffNew|r" or "") .. (x.moved and " |cffffb060Moved|r" or "")) end },
         { "n", "Amount", wide = 44, keep = 6, right = true, get = function(x) return x.n and grey(x, tostring(x.n)) or "" end },
-        { "price", "Price", wide = 70, keep = 5, right = true, get = function(x) if x.act == "Make" then return x.cost and grey(x, "costs " .. ns.Money(x.cost)) or "" end; if x.act == "Buy" then return x.limit and grey(x, "up to " .. ns.Money(x.limit)) or "" end; return x.price and grey(x, ns.Money(x.price)) or "" end },
+        { "price", "Price", wide = 70, keep = 5, right = true, get = function(x) if x.act == "Learn" then return x.price and "recipe " .. ns.Money(x.price) or "" end; if x.act == "Make" then return x.cost and grey(x, "costs " .. ns.Money(x.cost)) or "" end; if x.act == "Buy" then return x.limit and grey(x, "up to " .. ns.Money(x.limit)) or "" end; return x.price and grey(x, ns.Money(x.price)) or "" end },
         { "profit", "Profit", wide = 64, keep = 9, right = true, val = function(x) return num(x.profit) end, get = function(x) return x.profit and grey(x, ns.Signed(math.floor(x.profit))) or "" end },
-        { "evidence", "Evidence", wide = 80, keep = 4, get = function(x) if x.heading or x.calendar then return "" end; if x.speculative then return "|cff999999Speculative|r" end; if x.dropped or x.stale then return "|cff777777–|r" end; if x.held then return "|cffaaaaaaYou hold it|r" end; return ns.EvidenceLabel(x.evidence) end },
+        { "evidence", "Evidence", wide = 80, keep = 4, get = function(x) if x.heading or x.calendar or x.fold then return "" end; if x.speculative then return "|cff999999Speculative|r" end
+            if x.dropped then return "|cff999999" .. (x.short or "Dropped") .. "|r" end; if x.stale then return "|cff999999Over limit|r" end; if x.held then return "|cffaaaaaaYou hold it|r" end; return ns.EvidenceLabel(x.evidence) end },
     }, { name = "board", button = 60, nosort = true,
         heading = function(x) return x.heading end,
+        click = function(x) if x.fold then ns.DB.ui.showDropped = not ns.DB.ui.showDropped or nil; ns.Refresh() end end,      -- 185
         state = function(x) return (x.dropped or x.stale) and nil or x.act == "Buy" and x.part == 1 and "good" or x.act == "Post" and x.part == 1 and "warn" or nil end,
         tip = function(x)
+            if x.fold then return "Dropped actions", { "Planned actions that stopped paying for a real reason: over the limit, the record stopped paying, or the new prices no longer make it pay. Click to show or hide them." } end
             if x.dropped then return x.name, { x.dropped .. "." } end
             if x.calendar then
                 return x.name, { ("%s to %s."):format(date("%A %d %b %H:%M", x.at), date("%A %d %b %H:%M", x.ends)),
@@ -1222,7 +1240,7 @@ local function boardPage()
             for _, l in ipairs(ns.SpeculativeFor(x.id) or {}) do t[#t + 1] = l end
             return x.name, t
         end,
-        item = function(x) return not x.heading and num(x.id) > 0 and not x.speculative and x.id or false end,
+        item = function(x) return not x.heading and not x.fold and num(x.id) > 0 and not x.speculative and x.id or false end,
         buttons = {
             { function(x) local o = ns.Offer(); if x.act == "Buy" then return o and o.id == x.id and o.stage == "offer" and "Confirm" or "Buy" end; return x.act == "Make" and "Make" or "Post" end,
               function(x) return not x.heading and not x.dropped and not x.stale and x.part == 1 and (x.act == "Post" and ns.InvestReady(x.hold) or x.act == "Make" or x.act == "Buy" and ns.atAuctionHouse) end,
@@ -1233,7 +1251,7 @@ local function boardPage()
               end,
               look = function(x) local o = ns.Offer(); if x.act == "Buy" and o and o.id == x.id and o.stage == "offer" then return o.warn and "warn" or nil end end,
               tip = function(x) return x.act, { x.act == "Buy" and "First click asks the auction house for the price; Confirm buys." or x.act == "Make" and "Adds it to your crafting list; the shopping list gets what it needs." or "Puts it on the Sell page at its planned price." } end },
-            { "Search", function(x) return not x.heading and not x.calendar and not x.speculative and ns.atAuctionHouse end, function(x) said = ns.ShopSearch(x.name); ns.Refresh() end,
+            { "Search", function(x) return not x.heading and not x.fold and not x.calendar and not x.speculative and ns.atAuctionHouse end, function(x) said = ns.ShopSearch(x.act == "Learn" and x.recipe and x.recipe.item or x.name); ns.Refresh() end,
               tip = function() return "Search", { "Shows it in the auction house window." } end } } })
 end
 
@@ -1296,6 +1314,11 @@ local function drawBoard()
     for _, ev in ipairs(MarketTrader_Data.calendar or {}) do            -- 173: the next event
         if ev[1] > ns.now() then coming = ("Next event: %s, %s."):format(ev[3], date("%a %d %b", ev[1])) .. " Profit is after all costs."; break end
     end
+    local unread = {}                                                    -- 188: crafts shown only because a recipe list hasn't been read
+    for _, x in ipairs(list) do if x.trade and x.trade.recipe == "unread" and x.who then unread[x.who .. "'s " .. (x.trade.prof or "")] = true end end
+    local names = {}; for k in pairs(unread) do names[#names + 1] = k end
+    table.sort(names)
+    if #names > 0 then coming = "|cffffb060Open " .. table.concat(names, " and ") .. " window once, so crafts you don't know drop off.|r" end
     p.note:SetText(said or ("%d to do now · buys here would use %s of your %s · prices %s old\n|cffaaaaaa%s|r"):format(
         nowN, ns.Money(math.floor(spend)), ns.Money(gold), ns.AgeText and MarketTrader_Data.ts and (ns.AgeText(MarketTrader_Data.ts):gsub(" ago", "")) or "?", coming))
     p.table.fill(list, off)
@@ -1571,8 +1594,8 @@ local function profPanel(parent, embedded)
         { "item", "Recipe", wide = 120, keep = 99, get = function(x) return "|cff" .. nameColour(x.id) .. x.name .. "|r" end },
         { "craft", "/craft", wide = 56, keep = 9, right = true, val = function(x) return x.perCraft end, get = function(x) return x.perCraft and ns.Signed(x.perCraft) or "–" end },
         { "hour", "/hour", wide = 60, keep = 6, right = true, val = function(x) return x.perHour end, get = function(x) return x.perHour and (x.realCast and "" or "|cffaaaaaa~|r") .. ns.Signed(x.perHour) or "–" end },
-        { "de", "DE", wide = 52, keep = 5, right = true, val = function(x) return x.deProfit end, get = function(x) return x.deProfit and ns.Signed(x.deProfit) or "" end },
-        { "des", "DE+Salv", wide = 56, keep = 4.5, right = true, val = function(x) return x.deSalvProfit end, get = function(x) return x.deSalvProfit and ns.Signed(x.deSalvProfit) or "" end },
+        -- 191: disenchanting is always valued beside the Arcane Salvager; the figure without it is in the detail line
+        { "des", "DE+Salv", wide = 56, keep = 5, right = true, val = function(x) return x.deSalvProfit end, get = function(x) return x.deSalvProfit and ns.Signed(x.deSalvProfit) or "" end },
         { "pay", "Pays back", wide = 64, keep = 3, right = true, val = function(x) return x.payback end, get = function(x) return x.payback and ("%d crafts"):format(x.payback) or "" end },
     }, { name = embedded and "profwin" or "professions", nosort = true,
         heading = function(x) return x.head and ("|cffffd100%s %s|r |cffaaaaaa(%d)|r"):format(x.folded and "+" or "-", x.head, x.n) or nil end,
@@ -1733,8 +1756,8 @@ local function profPanel(parent, embedded)
         local makes = x.makes > 1 and (" (%d a craft)"):format(x.makes) or ""
         d.money:SetText(("Cost %s · sells %s%s · |cffd8c98a/craft|r %s · |cffd8c98a/hour|r %s"):format(x.cost > 0 and ns.Money(math.floor(x.cost)) or "–", x.sell > 0 and ns.Money(x.sell) or "–", makes,
             x.perCraft and ns.Signed(x.perCraft) or "–", x.perHour and ns.Signed(x.perHour) or "–") .. (x.missing and "\n|cffffb060No price for: " .. table.concat(x.missing, ", ") .. "|r" or ""))
-        d.deLine:SetText(x.de and ("Disenchant: %s (%s), with the Salvager %s (%s)%s"):format(ns.Money(math.floor(x.de)), ns.Signed(x.deProfit), ns.Money(math.floor(x.deSalv)), ns.Signed(x.deSalvProfit),
-            ns.HasSalvager() and "" or " |cffaaaaaa· tick \"I have an Arcane Salvager\" in Settings to count it|r") or "")
+        d.deLine:SetText(x.de and ("Disenchant at the Arcane Salvager: %s (%s), %s. Without it: %s (%s)."):format(ns.Money(math.floor(x.deSalv)), ns.Signed(x.deSalvProfit),
+            ns.SalvagerShort(), ns.Money(math.floor(x.de)), ns.Signed(x.deProfit)) or "")
         local learn = {}
         if x.recipeCost then
             learn[#learn + 1] = ("Recipe: %s from the %s%s"):format(ns.Money(x.recipeCost), x.recipeFrom, x.payback and (" · pays back in %d craft%s"):format(x.payback, x.payback == 1 and "" or "s") or " · doesn't pay at today's prices")
@@ -2938,6 +2961,7 @@ local function build()
         { "per", "Profit a craft", wide = 62, keep = 8, right = true, get = function(x) return (x.group == "sometimes" and "|cffaaaaaa~|r" or "") .. ns.Money(math.floor(x.per)) end },
         { "where", "Where to get it", wide = 120, keep = 9, get = function(x) return ns.RecipeWhere(x) end },
         { "pays", "Pays back in", wide = 110, keep = 7, get = function(x) return ns.RecipePayback(x) end },
+        { "evidence", "Evidence", wide = 70, keep = 7.5, get = function(x) return ns.EvidenceLabel(x.evidence) end },     -- 189
     }, { name = "recipebook",
         tip = function(x)
             local t = {
@@ -2947,6 +2971,7 @@ local function build()
                 x.state == "learn" and x.who .. " can learn it." or x.state == "skill" and ("Needs %s %d. %s has %d."):format(profession(x.prof), x.skill, x.who, num(x.has)) or ("Open %s's %s window to check whether they know it."):format(x.who, profession(x.prof)),
                 x.source and "In game: " .. x.source or (x.from ~= "Unknown" and x.info ~= "" and x.from .. ": " .. x.info or ""),
                 x.auction and ("The auction house price is the cheapest copy at the last price update (%s old)."):format(ns.PriceAge()) or "",
+                x.evidence and ns.EvidenceLine(x.evidence) or "No practice record for this craft yet: Strong ones are the ones worth buying a recipe for.",
             }
             for _, l in ipairs(ns.SourceLines(x.id)) do t[#t + 1] = l end
             return x.name, t

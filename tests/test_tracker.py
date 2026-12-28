@@ -291,8 +291,9 @@ class Leatherworking(unittest.TestCase):
 
     def test_disenchant_value_by_hand(self):
         c = self.run_(None)                              # nobody sells the gloves, but the dust sells
-        # 75% x 1.5 dust x 28s50 + 20% x 1.5 essence x 95s = 3206.25 + 2850. The 5% shard is luck, so it isn't counted.
-        self.assertEqual((c["verdict"], c["cost"], c["sell"], c["profit"]), ("Disenchant", 2500, 6056, 3556))
+        # 191: beside the Arcane Salvager, +0.5 dust or essence: 75% x 2 dust x 28s50 + 20% x 2 essence x 95s = 4275 + 3800.
+        # The 5% shard is luck, so it isn't counted.
+        self.assertEqual((c["verdict"], c["cost"], c["sell"], c["profit"]), ("Disenchant", 2500, 8075, 5575))
 
     def test_sells_whole_when_that_pays_more(self):
         c = self.run_(30000, sold7=14); self.assertEqual((c["verdict"], c["profit"]), ("Craft", 26000)); self.assertIn("14 sell a week", c["why"])
@@ -316,10 +317,10 @@ class Leatherworking(unittest.TestCase):
     def test_becomes_a_chance_sized_to_the_dust_market(self):
         c = self.run_(None)
         x = strategies.find(self.cat, self.info, self.books, __import__("collections").defaultdict(list), [c], None, 1797379200, CFG)[0]
-        self.assertEqual((x["strat"], x["units"], x["profit"]), ("disenchant", 18, 3556 * 18))            # a fifth of 100 dust / 1.125 each
+        self.assertEqual((x["strat"], x["units"], x["profit"]), ("disenchant", 18, 5575 * 18))            # a fifth of 100 dust / 1.125 each
 
     def test_recipes_for_the_same_dust_share_one_limit(self):
-        c = self.run_(None); self.assertEqual((c["main"], c["vs_raw"]), (16204, 6056 - 1900 - 500))
+        c = self.run_(None); self.assertEqual((c["main"], c["vs_raw"]), (16204, 8075 - 1900 - 500))
         two = {**c, "product": 4, "profit": 1}; self.cat["items"][4] = dict(name="4", cat=""); self.cat["gear_facts"][4] = [2, 58, 4, 0]
         self.cat["recipes"].append({**self.cat["recipes"][0], "product": 4})
         x = [v for v in strategies.find(self.cat, self.info, self.books, __import__("collections").defaultdict(list), [c, two], None, 1797379200, CFG) if v["strat"] == "disenchant"]
@@ -1083,3 +1084,50 @@ class Release143(unittest.TestCase):
         r2 = {}; timed.missed_cycles(r2, {1: c}, {1: cheap}, {1: {"typical": 1200}}, sunday + 86400 + 3600, "UTC"); self.assertNotIn("verdicts", r2)
         self.assertEqual(timed.cycle_calls({1: c}, {1: {"low": 1500, "typical": 1200}}, sunday + 3600, "UTC"), [])
         self.assertEqual(len(timed.cycle_calls({1: c}, {1: {"low": 900, "typical": 1200}}, sunday + 3600, "UTC")), 1)
+
+
+class Release144(unittest.TestCase):
+    find, setup = Strategies.find, Strategies.setup
+
+    # 193: crowded markets: over 3 days of sales listed means one at most; over a week, nothing.
+    def test_crowded(self):
+        c = self.find(*self.setup(qty=400), [(800, 10), (850, 50), (900, 50)])["deal"]
+        self.assertEqual(c["units"], 1); self.assertIn("Crowded: 400 listed for 100 sales a day", c["why"])
+        self.assertNotIn("deal", self.find(*self.setup(qty=800), [(800, 10), (850, 50), (900, 50)]))
+
+    # 194: volatile items are counted at the lower of today's and the usual price.
+    def test_volatile(self):
+        plain = self.find(*self.setup(), [(800, 10), (850, 50), (900, 50)])["deal"]
+        cat, info = self.setup(volatile=80, typical=950)
+        c = self.find(cat, info, [(800, 10), (850, 50), (900, 50)])
+        self.assertTrue("deal" not in c or c["deal"]["profit"] < plain["profit"])
+        if "deal" in c: self.assertIn("Volatile", c["deal"]["why"])
+        rows = [[1797379200 - k * 3600, 1000 if k > 72 else 1700, 1000 if k > 72 else 1700, 1000, 50, 5, 2, 0, 0, 0] for k in range(10 * 24, -1, -1)]
+        self.assertEqual(analysis.describe(rows, 1797379200)["volatile"], 70)
+        self.assertNotIn("volatile", analysis.describe([[r[0], 1000, 1000, 1000, 50, 5, 2, 0, 0, 0] for r in rows], 1797379200))
+
+    # 192: an item's own failed-listing rate is no longer capped at 3.
+    def test_relist_not_capped(self):
+        mk = lambda exp: [[1797379200 - k * 3600, 1000, 1000, 1000, 50, 5, 2, 0, 0, exp] for k in range(48)]
+        rates = analysis.relist_rates({1: mk(2), 2: mk(2), 3: mk(30)}, 1797379200, .6)
+        self.assertEqual(rates[1], .6); self.assertGreater(rates[3], 3)
+
+    # 191: disenchant values carry the Salvager; 190: make-and-disenchant is judged on what the materials fetch.
+    def test_disenchant_practice(self):
+        from tracker import timed
+        now = 1797379200
+        record = {"honest": {"open": [dict(kind="disenchant", days=1, id=5, cost=1000, sell=1500, units=4, ts=now - 2 * 86400, mats=[[16204, 2.0]])], "done": []}}
+        hist = {16204: [[now - 86400 + k * 600, 600, 600, 600, 100, 5, 1, 0, 0, 0] for k in range(-6, 7)], 5: []}
+        timed.honest(record, [], hist, now, {"sells": {}}, CFG)
+        v = record["verdicts"]["disenchant:5"][0]
+        self.assertEqual(v[1], 1); self.assertAlmostEqual(v[2], round((2 * 600 * .95 / 1030 - 1) * 100, 1))
+
+    # 194: a win that only came from a spike counts for Early, never for Strong.
+    def test_spike_win_is_not_proof(self):
+        from tracker import timed
+        now = 1797379200; ts = now - 4 * 86400
+        rows = [[t, 1000 if t <= ts + 86400 else 1700, 1000 if t <= ts + 86400 else 1700, 1000, 50, 5, 20, 0, 0, 0] for t in range(ts - 8 * 86400, now, 3600)]
+        record = {"honest": {"open": [dict(kind="deal", days=3, id=1, cost=1000, sell=1500, units=2, ts=ts)], "done": []}}
+        timed.honest(record, [], {1: rows}, now, {"sells": {}}, CFG)
+        v = record["verdicts"]["deal:1"][0]
+        self.assertEqual((v[1], v[3]), (1, 1))

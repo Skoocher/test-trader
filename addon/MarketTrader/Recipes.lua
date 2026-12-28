@@ -196,6 +196,8 @@ function ns.RecipeRows(F)
             source = ns.SourceOf(id), byVendor = payback(vendor, per), byAuction = payback(auction, per), item = b[11] }
         local r = out[#out]
         r.fastest = math.min(r.byVendor or math.huge, r.byAuction or math.huge)
+        r.evidence = ns.Evidence("craft", id) or ns.Evidence("disenchant", id)     -- 189: consistently profitable?
+        r.strong = r.evidence and r.evidence.state == 1
         if F.char then local s2, other = ns.RecipeState(prof, id, skill); if s2 == "known" then r.otherKnows = other end end      -- for a second crafter
         seen[id] = true
     end
@@ -208,6 +210,7 @@ function ns.RecipeRows(F)
     local by = F.sort or "payback"
     table.sort(out, function(a, b)
         if by == "name" then return a.name < b.name end
+        if (a.strong or false) ~= (b.strong or false) then return a.strong == true end       -- 189: proven ones first
         if by == "profit" and a.per ~= b.per then return a.per > b.per end
         if by == "payback" and a.fastest ~= b.fastest then return a.fastest < b.fastest end
         if a.group ~= b.group then return a.group == "now" end
@@ -320,4 +323,21 @@ function ns.RecipeFilter(prof, product, skill, want)
     -- character's professions have been seen yet.
     if state == "none" and (ns.DB.ui.mine == false or not next(ns.DB.prof or {})) then return true, state, who, has end
     return state == "known" or state == "unread", state, who, has
+end
+
+-- 189: recipes worth buying now: Strong crafts you can learn whose recipe pays back within about a week of the craft's usual
+-- sales (a fifth of a day's sales a day). Best payback first, at most two.
+function ns.LearnRows()
+    local out = {}
+    local ok, rows = pcall(ns.RecipeRows, {})
+    for _, r in ipairs(ok and rows or {}) do
+        if r.strong and r.state == "learn" and r.fastest < math.huge then
+            local d = ns.Item(r.id)
+            local week = math.max(1, math.floor(num(d and d.rate) * .2 * 7))
+            if r.fastest <= week then out[#out + 1] = r end
+        end
+    end
+    table.sort(out, function(a, b) return a.fastest < b.fastest end)
+    while #out > 2 do table.remove(out) end
+    return out
 end

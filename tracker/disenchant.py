@@ -30,6 +30,13 @@ BLUE = [(25, 10978), (30, 11084), (35, 11138), (40, 11139), (45, 11177), (50, 11
 PURPLE = [(45, 11177, 2, 4), (50, 11178, 2, 4), (55, 14343, 2, 4), (60, 20725, 1, 1), (999, 20725, 1, 2)]
 
 
+DUSTS = {10940, 11083, 11137, 11176, 16204}
+ESSENCES = {10938, 10939, 10998, 11082, 11134, 11135, 11174, 11175, 16202, 16203}
+# 191: the Arcane Salvager, a Forever camp station: the community's figure is a 50% chance of one extra dust or essence (never a
+# shard). Every disenchant value is worked out beside it; the addon swaps in your own measured figure once it has 100 disenchants.
+SALVAGER = .5
+
+
 def results(quality, level, kind):
     """[(material, chance, from, to)], or [] if it can't be disenchanted or isn't covered by the table."""
     if kind not in (WEAPON, ARMOR) or not level or level < 1: return []

@@ -232,6 +232,16 @@ def honest(record, calls, histories, now, cat, cfg):
         if now < end and not any(r[T] > c["ts"] for r in rows): still.append(c); continue
         later = next((r for r in rows if r[T] >= c["ts"] + HOUR - 600 and r[QTY]), None)
         if later is None and now < end: still.append(c); continue
+        if c.get("kind") == "disenchant":                                 # 190: ingredients +3%, and the materials at their price when it's done
+            if now < end: still.append(c); continue
+            got = 0
+            for mat, n in c.get("mats") or []:
+                at = [r[LOW] for r in histories.get(mat, []) if end - 3 * HOUR <= r[T] <= end + 3 * HOUR and r[QTY] and r[LOW]]
+                if at: got += n * median(at) * cut
+            if not got: continue
+            ret = round((got / (c["cost"] * 1.03) - 1) * 100, 1)
+            book["done"].append({**c, "paid": round(c["cost"] * 1.03), "end": end, "sold": True, "ret": ret})
+            _verdict(record, c, ret, end); continue
         cost = round(c["cost"] * 1.03) if c.get("kind") == "craft" else max(c["cost"], later[MIN]) if later else c["cost"]   # ingredients: 3% for prices moving
         share = _share(rows, c["ts"], end)
         got, over, last = 0, None, None
@@ -249,12 +259,16 @@ def honest(record, calls, histories, now, cat, cfg):
         lost = dep * max((posts - 1) if part >= 1 else posts, relist.get(c["id"], 0))
         back = part * c["sell"] * cut + (1 - part) * min(c["sell"], last or c["sell"]) * cut - lost
         ret = round((back / cost - 1) * 100, 1)
-        book["done"].append({**c, "paid": cost, "end": over or end, "sold": part >= 1, "ret": ret})
-        _verdict(record, c, ret, over or end)
+        # 194: a win that came from a spike (the price over half above the week before) counts for Early, never for Strong
+        before = [r[LOW] for r in rows if c["ts"] - 7 * DAY <= r[T] < c["ts"] and r[QTY] and r[LOW]]
+        during = [r[LOW] for r in rows if c["ts"] < r[T] <= (over or end) and r[QTY] and r[LOW]]
+        spike = bool(before and during and ret > 0 and max(during) > 1.5 * median(before))
+        book["done"].append({**c, "paid": cost, "end": over or end, "sold": part >= 1, "ret": ret, "spike": spike})
+        _verdict(record, {**c, "seed": c.get("seed") or spike}, ret, over or end)
     busy = {(kind_of(c), c["id"]) for c in still} | {(kind_of(c), c["id"]) for c in book["done"] if c["ts"] + c["days"] * DAY > now}
     for c in calls:
         if (kind_of(c), c["id"]) not in busy:
-            still.append({"ts": now} | {k: c[k] for k in ("days", "id", "cost", "sell", "units", "model", "kind", "ts") if k in c}); busy.add((kind_of(c), c["id"]))
+            still.append({"ts": now} | {k: c[k] for k in ("days", "id", "cost", "sell", "units", "model", "kind", "ts", "mats") if k in c}); busy.add((kind_of(c), c["id"]))
     book["open"], book["done"] = still, [c for c in book["done"] if c["ts"] > now - KEEP][-8000:]
     prune_verdicts(record, now)
     out = {}
@@ -291,12 +305,15 @@ def chance_calls(chances, now=None, tz="UTC"):
     """Practice calls for the suggestions. A weekday buy is judged until its dear day; an hourly cycle starts at its cheap hour."""
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
-    hold = dict(deal=3, trend=3, gap=2, timing=7, craft=2, cycle=1)
+    hold = dict(deal=3, trend=3, gap=2, timing=7, craft=2, cycle=1, disenchant=1)
     out = []
     for c in chances:
         if c["strat"] not in hold: continue
         call = dict(kind=c["strat"], days=hold[c["strat"]], id=c["id"], cost=c["cost"], sell=c["sell"], units=c["units"])
         if c["strat"] == "timing": call["days"] = c.get("gap", 7)
+        if c["strat"] == "disenchant":                                    # 190: judged on what the dust and essence fetch a day later
+            if not c.get("mats"): continue
+            call["mats"] = c["mats"]
         if c["strat"] == "cycle": call["kind"] = "cycle-" + c.get("group", "wk")          # 164: proof for each kind of day
         if c["strat"] == "cycle" and c.get("hours") and now:
             t = datetime.fromtimestamp(now, ZoneInfo(tz)).replace(minute=0, second=0, microsecond=0)

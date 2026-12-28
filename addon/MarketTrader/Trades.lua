@@ -850,7 +850,7 @@ end
 -- 160-162, 172. Evidence: how a kind of trade has done on this item in honest practice (verdicts kept a year, no prices).
 -- MarketTrader_Data.evidence["kind:id"] = { state, trades, paid, average %, tight, risky, why }
 -- state: 1 proven, 0 losing / paused / under the margin, 2 no record, 3 early (paying, too few trades yet)
-local NOKIND = { vendor = true, disenchant = true, route = true }          -- not judged: a vendor price is fixed, the others aren't a single sale
+local NOKIND = { vendor = true, route = true }          -- not judged: a vendor price is fixed; 190: disenchants are judged now
 function ns.Evidence(kind, id)
     if NOKIND[kind] then return nil end
     local paused = ns.RealPause and ns.RealPause(kind, id)                -- 166: real losses on plan count first
@@ -858,12 +858,13 @@ function ns.Evidence(kind, id)
     if not MarketTrader_Data.evidence or next(MarketTrader_Data.evidence) == nil then return nil end   -- no judging in this price data
     local e = MarketTrader_Data.evidence[kind .. ":" .. id]
     if not e then return { state = 2, n = 0, won = 0, ret = 0, why = "no practice record yet" } end
-    return { state = e[1], n = e[2], won = e[3], ret = e[4], tight = e[5] == 1, risky = e[6] == 1, why = e[7] }
+    local weekly = kind == "w" or kind == "7" or kind == "timing"
+    return { state = e[1], n = e[2], won = e[3], ret = e[4], tight = e[5] == 1, risky = e[6] == 1, why = e[7], need = weekly and 2 or 5 }
 end
 function ns.EvidenceLabel(e)
     if not e then return "|cffaaaaaaNot judged|r" end
     if e.state == 1 then return ("|cff8fd0aeStrong (%d)|r"):format(e.n) .. (e.tight and " |cffffb060Tight|r" or "") .. (e.risky and " |cffffb060Risky|r" or "")
-    elseif e.state == 3 then return ("|cffffb060Early (%d)|r"):format(e.n)
+    elseif e.state == 3 then return e.n == 0 and "|cffffb060Early: untested|r" or ("|cffffb060Early (%d of %d)|r"):format(e.n, e.need or 5)
     elseif e.state == 0 then return "|cffff7060Not paying|r"
     else return "|cffaaaaaaUnproven|r" end
 end
@@ -912,6 +913,7 @@ function ns.BoardRows()
         if not b then b = { due = r.at, first = now }; ns.DB.board[r.key] = b end
         if math.abs((b.due or r.at) - r.at) > 3600 and part(r.at, now) < 3 then r.moved = ("Moved from %s"):format(whenText(b.due, now)) end
         b.due, b.seen, b.limit, b.name, b.act, b.id = r.at, now, r.limit, r.name, r.act, r.id
+        b.n, b.price, b.profit, b.cost, b.ek = r.n, r.price, r.profit, r.cost, r.ek            -- 184: kept, to show if it's dropped
         r.new = now - (b.first or now) < 2 * 3600
         r.part = part(r.at, now)
         if r.act == "Buy" then
@@ -931,11 +933,11 @@ function ns.BoardRows()
     end
     -- Buys from the suggestions (only those with evidence that shows)
     local okT, trades = pcall(ns.TradeRows, {})
-    for k, r in ipairs(okT and trades or {}) do
-        if k > 20 then break end
+    for _, r in ipairs(okT and trades or {}) do                              -- 187: every suggestion that passes the evidence check
         local make = r.strat == "craft" or r.strat == "disenchant"
         add({ act = make and "Make" or "Buy", id = r.id, name = r.name, n = r.units, limit = not make and r.limit or nil, at = math.max(now, r.buyAt or now), profit = r.profit, evidence = r.evidence,
-            trade = r, note = r.kind and (r.kind .. ". ") or "", cost = make and r.limit or nil })
+            trade = r, note = r.kind and (r.kind .. ". ") or "", cost = make and r.limit or nil, who = r.who,
+            ek = r.evkind or (r.strat == "timed" and tostring(r.days) or r.strat) })
     end
     -- Weekly cycles: buy on the cheap day, from its start
     for _, c in ipairs(ns.CycleRows and ns.CycleRows() or {}) do
@@ -944,6 +946,12 @@ function ns.BoardRows()
         add({ act = "Buy", id = c.id, name = c.name, n = c.units, limit = c.limit, at = at, profit = (c.high * cut - math.min(c.limit, c.today or c.low)) * c.units,
             evidence = { state = c.proven, n = 0, won = 0, ret = 0, why = c.why }, cycle = c, note = ("Weekly cycle: sell %s. "):format(ns.WEEKDAYS[c.dear + 1]) .. (c.early and "|cffffb060Early: not yet proven on a live week.|r " or ""), anyTime = c.toBuy ~= 0 })
         end
+    end
+    -- 189: a recipe worth buying (Strong, and it pays back within about a week of the craft's sales)
+    for _, l in ipairs(ns.LearnRows and ns.LearnRows() or {}) do
+        local price = math.min(l.vendor or math.huge, l.auction or math.huge)
+        add({ act = "Learn", id = l.id, name = l.name, n = 1, price = price < math.huge and price or nil, at = now + 86400 + 3600, profit = l.per * 7,
+            evidence = l.evidence, who = l.who, recipe = l, note = ("Recipe for %s: %s. %s can learn it. Pays back in %s."):format(l.name, ns.RecipeWhere(l), l.who or "?", ns.RecipePayback(l)) })
     end
     -- 173: events coming up. What paid at past events of the same kind: buy in the 3 days before, sell in its first days.
     for _, ev in ipairs(MarketTrader_Data.calendar or {}) do
@@ -962,15 +970,21 @@ function ns.BoardRows()
             end
         end
     end
-    -- Planned actions that dropped off: still shown, with why, for a day after they were due
+    -- 183, 184: planned actions that dropped off, for a day after they were due, with the figures they were booked with and
+    -- the real reason. A sale that's done just leaves the board.
     for key, b in pairs(ns.DB.board) do
         if not seen[key] then
-            if (b.due or 0) < now - 7 * 86400 then ns.DB.board[key] = nil
+            if (b.due or 0) < now - 7 * 86400 or b.act == "Post" then ns.DB.board[key] = nil
             elseif (b.due or 0) <= now + 86400 and (b.due or 0) >= now - 86400 and b.act then
-                local live = ns.TodayPrice(b.id)
-                local why = live and b.limit and live > b.limit and ("now %s, over the %s limit"):format(ns.Money(live), ns.Money(b.limit))
-                    or b.act == "Post" and "sold, or no longer held" or "no longer suggested at today's prices or its record stopped paying"
-                out[#out + 1] = { act = b.act, id = b.id, name = b.name or ns.GoodName(b.id), at = b.due, part = part(b.due, now), dropped = "Dropped: " .. why, key = key }
+                local live = b.act == "Buy" and ns.TodayPrice(b.id)
+                local e = b.ek and ns.Evidence(b.ek, b.id)
+                local short, why
+                if live and b.limit and live > b.limit then short, why = "Over limit", ("now %s, over the %s limit"):format(ns.Money(live), ns.Money(b.limit))
+                elseif e and e.state == 0 then short, why = "Stopped paying", e.why
+                elseif b.bought then short, why = "Bought", "you bought it"
+                else short, why = "Not suggested", "the new prices no longer make it pay after costs" end
+                out[#out + 1] = { act = b.act, id = b.id, name = b.name or ns.GoodName(b.id), at = b.due, part = part(b.due, now), dropped = "Dropped: " .. why, short = short, key = key,
+                    n = b.n, limit = b.limit, price = b.price, profit = b.profit, cost = b.cost }
             end
         end
     end
@@ -984,11 +998,23 @@ function ns.BoardRows()
     local rows, last = {}, nil
     local TITLE = { "Now", "Next 24 hours", "This week", "Coming up" }
     local spend = 0
+    local open = ns.DB.ui and ns.DB.ui.showDropped
+    local function fold(p, dropped)                                         -- 185: "15 dropped (show)", at the end of its part
+        if #dropped == 0 then return end
+        rows[#rows + 1] = { fold = true, part = p, id = 0, name = ("%d dropped (%s)"):format(#dropped, open and "hide" or "show") }
+        if open then for _, d in ipairs(dropped) do rows[#rows + 1] = d end end
+    end
+    local dropped = {}
     for _, r in ipairs(out) do
-        if r.part ~= last then rows[#rows + 1] = { heading = true, name = TITLE[r.part], id = 0 }; last = r.part end
-        rows[#rows + 1] = r
+        if r.part ~= last then
+            if last then fold(last, dropped) end
+            dropped = {}
+            rows[#rows + 1] = { heading = true, name = TITLE[r.part], id = 0 }; last = r.part
+        end
+        if r.dropped then dropped[#dropped + 1] = r else rows[#rows + 1] = r end
         if r.act == "Buy" and r.part <= 2 and not r.dropped and not r.stale then spend = spend + num(r.limit) * num(r.n) end
     end
+    if last then fold(last, dropped) end
     -- 173: the calendar, then announced content and test realm notes (Speculative: notes only, never a buy)
     local coming = {}
     for _, ev in ipairs(MarketTrader_Data.calendar or {}) do

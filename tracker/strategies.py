@@ -10,6 +10,12 @@ HOLD = dict(deal=72, trend=72, gap=48, timing=168, craft=48, route=48, cycle=24)
 RISK = dict(vendor="None", deal="Low", craft="Medium", route="Medium", disenchant="Medium", timing="Medium", trend="High", gap="High", cycle="Medium")
 
 
+def money(c):
+    """1g 2s 3c"""
+    c = int(round(c)); g, s, k = c // 10000, c // 100 % 100, c % 100
+    return " ".join(f"{v}{u}" for v, u in ((g, "g"), (s, "s"), (k, "c")) if v) or "0c"
+
+
 def net(price, i, cat, cfg):
     return price * (1 - cfg["auction_house_cut_percent"] / 100) - fee(i, cat, cfg)
 
@@ -56,6 +62,21 @@ def find(cat, info, books, histories, crafts, other, now, cfg, hours=None):
 
     def add(strat, i, limit, units, cost, sell, why, **extra):
         each = cost / units
+        d = info.get(i) or {}
+        if strat not in ("vendor", "disenchant", "route"):
+            # 194: a volatile item is counted at the lower of today's price and its two-week usual price
+            if d.get("volatile"):
+                lower = min(x for x in (sell, d.get("typical"), d.get("low")) if x)
+                if lower < sell: sell = lower
+                why += f" Volatile: its price moved {d['volatile']}% this week, so it's counted at {money(sell)}."
+            # 193: crowded: more than 3 days of sales already listed means one at most; more than a week, none
+            per, listed = d.get("sold24") or 0, d.get("qty") or 0
+            stock = listed / per if per else (99 if listed else 0)
+            if stock > 7: return
+            if stock > 3:
+                units, cost = 1, each
+                why += f" Crowded: {listed} listed for {per} sales a day, so one at most."
+            extra.setdefault("crowded", round(stock, 1))
         gain = (sell if strat in ("vendor", "disenchant") else net(sell, i, cat, cfg)) - each
         if units < 1 or gain <= 0 or gain * units < cfg["min_chance_profit_copper"]: return
         out.append(dict(strat=strat, id=i, buy=round(limit), cost=max(1, round(each)), sell=round(sell), units=int(units),
@@ -143,7 +164,7 @@ def find(cat, info, books, histories, crafts, other, now, cfg, hours=None):
             n = n * 2 // 3 if n > 1 else 0
         if n and apart:
             dust[c["main"]] += n * c["qty"] / c["daily"]
-            add("disenchant", i, cost / n / c["qty"], n * c["qty"], cost, c["sell"], f"{label(c['prof'])}: {c['why']} An average, so it evens out over several.", prof=c["prof"])
+            add("disenchant", i, cost / n / c["qty"], n * c["qty"], cost, c["sell"], f"{label(c['prof'])}: {c['why']} Disenchanted beside the Arcane Salvager (+50% chance of an extra dust or essence). An average, so it evens out over several.", prof=c["prof"], mats=c.get("mats"))
         elif n: add("craft", i, cost / n / c["qty"], n * c["qty"], cost, c["sell"], f"{label(c['prof'])}: the ingredients cost less than the finished item sells for.", prof=c["prof"])
     return sorted(out, key=lambda x: -x["profit"])
 

@@ -37,7 +37,7 @@ def describe(rows, now, daily=(), about=None):
     day = [r for r in recent(rows, now, DAY) if r[SOLD] is not None]
     hours = len(day)
     sold, added = sum(r[SOLD] for r in day), sum(r[ADDED] for r in day)
-    week = [r[LOW] for r in recent(rows, now, 7 * DAY) if r[QTY]]
+    week = [r[LOW] for r in recent(rows, now, 14 * DAY) if r[QTY]]       # 194: two weeks, so one spike doesn't become the usual price
     before = [r for r in rows if abs(r[T] - (now - DAY)) <= 2 * HOUR and r[QTY]]
     d = dict(min=live[MIN] if live else None, low=live[LOW] if live else None, med=live[MED] if live else None,
              qty=live[QTY] if live else 0, n=live[N] if live else 0, sold24=sold, added24=added, hours=hours,
@@ -53,6 +53,13 @@ def describe(rows, now, daily=(), about=None):
     if d["typical"] and len(one) >= 12 and len(prev) >= 12 and max(median(one), median(prev)) <= d["typical"] * .75:
         d["dropped"] = round((1 - median(two) / d["typical"]) * 100)
         d["typical"] = round(median(two))
+    # 194: volatile: the day's middle price moved by more than half within the last week
+    mids = defaultdict(list)
+    for r in recent(rows, now, 7 * DAY):
+        if r[QTY] and r[LOW]: mids[int(r[T] // DAY)].append(r[LOW])
+    mids = [median(v) for v in mids.values() if len(v) >= 6]
+    if len(mids) >= 3 and min(mids) > 0 and max(mids) / min(mids) >= 1.5:
+        d["volatile"] = round((max(mids) / min(mids) - 1) * 100)
     long = [r[SOLD] for r in recent(rows, now, 7 * DAY) if r[SOLD] is not None]
     if len(long) >= 48: d["sold7"] = round(sum(long) / len(long) * 168, 1)
     old = [r[LOW] for r in rows if now - 84 * HOUR <= r[T] <= now - 60 * HOUR and r[QTY]]
@@ -286,7 +293,7 @@ def relist_rates(full, now, usual):
     raw = {i: r for i, rows in full.items() if rows for r in [relist_rate(rows, now)] if r is not None}
     if not raw: return {}
     mid = median(raw.values()) or 1
-    return {i: round(min(3.0, max(0.2, usual * r / mid)), 2) for i, r in raw.items()}
+    return {i: round(min(20.0, max(0.2, usual * r / mid)), 2) for i, r in raw.items()}          # 192: no cap at 3
 
 
 SELLING = ("Moving", "High demand")
@@ -300,6 +307,7 @@ def break_down(item, cat, info, cfg):
     main = max(out, key=lambda x: x[1])
     if main[0] == disenchant.NEXUS: return None
     worth = []                                         # (chance, value) of every dependable result, to judge the luck involved
+    plain = 0
     for mat, chance, lo, hi in out:
         if chance < disenchant.DEPENDABLE: continue
         d = info.get(mat) or {}
@@ -308,10 +316,12 @@ def break_down(item, cat, info, cfg):
             continue                                   # a missing rare result counts as nothing
         price = min(d["min"], d["typical"] or d["min"])
         each = max(0, price * cut - fee(mat, cat, cfg))
-        value += chance * (lo + hi) / 2 * each
-        worth += [(chance / (hi - lo + 1), n * each) for n in range(lo, hi + 1)]
+        extra = disenchant.SALVAGER if mat in disenchant.DUSTS or mat in disenchant.ESSENCES else 0     # 191: beside the Arcane Salvager
+        plain += chance * (lo + hi) / 2 * each
+        value += chance * ((lo + hi) / 2 + extra) * each
+        worth += [(chance / (hi - lo + 1), (n + extra) * each) for n in range(lo, hi + 1)]
     spread = max(0, sum(c * v * v for c, v in worth) - value ** 2) ** .5
-    return dict(value=value, spread=spread, main=main[0], per=main[1] * (main[2] + main[3]) / 2, parts=[list(x) for x in out])
+    return dict(value=value, plain=plain, spread=spread, main=main[0], per=main[1] * (main[2] + main[3]) / 2, parts=[list(x) for x in out])
 
 
 def depth(cat, books, chances, crafts, levels=60):
@@ -373,7 +383,9 @@ def crafting(cat, books, info, cfg):
                 name = cat["items"][apart["main"]]["name"]
                 row.update(verdict="Disenchant", sell=round(apart["value"]), income=round(de_income), profit=round(de_income - cost), cost=round(cost),
                            margin=round((de_income / cost - 1) * 100, 1) if cost else None, vs_raw=round(de_income - raw - bought), main=apart["main"], daily=info[apart["main"]]["sold24"] / apart["per"],
-                           why=f"Worth more as {name} than " + ("sold whole." if sells or profit is not None and profit < de_income - cost else "you can rely on selling it for."))
+                           why=f"Worth more as {name} than " + ("sold whole." if sells or profit is not None and profit < de_income - cost else "you can rely on selling it for."),
+                           mats=[[m, round(ch * ((lo + hi) / 2 + (disenchant.SALVAGER if m in disenchant.DUSTS or m in disenchant.ESSENCES else 0)), 3)]
+                                 for m, ch, lo, hi in apart["parts"] if ch >= disenchant.DEPENDABLE])           # 190: what one gives, for judging it later
                 out.append(row); continue
         if profit is None:
             row.update(cost=round(cost), verdict="Skip", why="Nobody is selling this right now, and disenchanting it doesn't pay."); out.append(row); continue

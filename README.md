@@ -371,6 +371,21 @@ Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a 
 
 Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons are greyed (they still work; hover says why), as are buys the addon suggests waiting on. If a price at Confirm would push the craft under your least profit, or is more than 10% over what was expected, **Confirm** turns orange and its hover gives the numbers. Nothing comes off the list unless you remove it.
 
+## Honest amounts, known recipes and the Salvager everywhere (1.44)
+
+**Action board.** Every suggestion that passes the evidence check is on the board (no cap); you choose which fit. A booked action is dropped only for a real reason (over its limit today, its record stopped paying, or the new prices no longer make it pay), keeps the amount and price it was booked with, and says why in the Evidence column. Dropped rows sit folded at the end of each section ("15 dropped (show)"; click to open). Sold holdings just leave the board. Early now reads **Early: untested** until a live practice trade is judged, then **Early (2 of 5)**. Crafts name who makes them; when a character's recipe list hasn't been read, the row and the note say whose window to open.
+
+**Recipes worth buying.** Crafting > Recipes shows each craft's evidence, Strong ones first. A Strong craft one of your characters can learn, whose recipe pays back within about a week of the craft's usual sales, goes on the board as **Learn** (at most two), with where to get the recipe.
+
+**Make, then disenchant.** Disenchant suggestions need an enchanter with the skill for that item level. Make-and-disenchant is now practice-judged too: ingredients +3%, and the dust and essence at their price a day later.
+
+**The Arcane Salvager, always.** Every disenchant value (the collector's suggestions, the Crafting page's DE+Salv column, practice judging, recipe payback) is worked out beside the Salvager: the community's 50% chance of an extra dust or essence (never a shard), or your own measured figure once you have 100 disenchants beside it. Each says which ("Salvager +50% (community figure)"), with the value without it in the detail line. The Settings tick is gone.
+
+**Honest amounts.**
+- **Failed listings:** each item's own rate, no longer capped at 3 a sale (up to 20).
+- **Crowded:** with more than 3 days of sales already listed, a suggestion is for one at most, and says so; with more than a week, none.
+- **Volatile:** the usual price is now the two-week middle. An item whose daily price moved by half or more within a week is marked Volatile and counted at the lower of today's and the usual price. A practice win that came from a spike (the price over half above the week before) counts for Early, never for Strong.
+
 ## Weekly cycles you can trust on the day (1.43)
 
 - **Today's price first.** On a weekly cycle's cheap day, **Buy today** and the Buy button show only when today's cheapest (the live auction house answer when there is one, else the last price update) is within the limit. Otherwise the row says **Not cheap today**, with the price and the limit, and the Action board leaves it out. A cheap day on which it never came within the limit counts as a failed week for that cycle.

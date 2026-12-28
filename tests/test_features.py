@@ -1073,8 +1073,13 @@ class Release141(unittest.TestCase):
         self.assertTrue(self.e("MarketTraderDB.board['Buy:701'] ~= nil"))                          # booked
         # the cycle stops showing (its record stopped paying): it stays on the board, greyed, with why
         self.x("MarketTrader_Data.weekly[700] = nil; T = T + 3600")
+        rows = list(self.e("(NS.BoardRows())").values())
+        self.assertTrue(any(r.fold and "1 dropped (show)" in r.name for r in rows))                 # 185: folded away
+        self.x("MarketTraderDB.ui.showDropped = true")
         gone = [r for r in self.e("(NS.BoardRows())").values() if not r.heading and r.id == 700]
-        self.assertEqual(len(gone), 1); self.assertIn("Dropped", gone[0].dropped)
+        self.assertEqual(len(gone), 1); self.assertIn("Dropped", gone[0].dropped); self.assertEqual(gone[0].n, now[0].n)   # 184: its figures
+        self.assertIn(gone[0].short, ("Over limit", "Stopped paying", "Not suggested"))
+        self.x("MarketTraderDB.ui.showDropped = nil")
         # the board opens first, with the colour key and the gold it would use
         self.x("NS.Open('main')"); self.assertTrue(self.e("MarketTraderFrame.Board:IsShown()"))
         note = self.e("PLAIN(MarketTraderFrame.Board.note.text)")
@@ -1186,3 +1191,27 @@ class Release143(unittest.TestCase):
         self.x(f"NS.AttachPlan('{r.key}', NS.PlanChoices(700)[1][2])")
         r = [x for x in self.e("NS.Investments().rows").values() if x.id == 700][0]
         self.assertEqual(r.kind, "Weekly cycle"); self.assertTrue(r.attached); self.assertTrue(r.offPlan)
+
+
+class Release144(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # 186: Early says untested until a live trade is judged, then how far along it is.
+    def test_early_label(self):
+        self.assertIn("Early: untested", self.e("PLAIN(NS.EvidenceLabel({ state = 3, n = 0, won = 0, ret = 0, why = '' }))"))
+        self.assertIn("Early (2 of 5)", self.e("PLAIN(NS.EvidenceLabel({ state = 3, n = 2, won = 2, ret = 9, need = 5, why = '' }))"))
+
+    # 188: disenchanting needs an enchanter with the skill for that item level.
+    def test_can_disenchant(self):
+        self.assertEqual(self.e("NS.DESkill(52)"), 175)
+        self.x("MarketTraderDB.prof = { Alch = { alchemy = 300 } }"); self.assertFalse(self.e("(NS.CanDisenchant(700))"))
+        self.x("MarketTraderDB.prof = { Alch = { alchemy = 300, enchanting = 300 } }"); self.assertTrue(self.e("(NS.CanDisenchant(700))"))
+
+    # 189: a Strong craft you can learn, whose recipe pays back within a week of its sales, goes on the board as Learn.
+    def test_learn_row(self):
+        self.x("""NS.RecipeRows = function() return { { id = 700, name = 'Flask', state = 'learn', who = 'Alch', strong = true, fastest = 3, byVendor = 3, per = 2000, vendor = 5000,
+                evidence = { state = 1, n = 5, won = 5, ret = 20, why = 'ok' }, from = 'Vendor', info = '' } } end
+            NS.TradeRows = function() return {} end; MarketTrader_Data.weekly = {}""")
+        self.assertEqual(self.e("#NS.LearnRows()"), 1)
+        learn = [r for r in self.e("(NS.BoardRows())").values() if not r.heading and not r.fold and r.act == "Learn"]
+        self.assertEqual(len(learn), 1); self.assertEqual(learn[0].price, 5000)
