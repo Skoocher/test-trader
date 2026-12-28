@@ -248,7 +248,7 @@ class Crafting(unittest.TestCase):
         self.assertEqual(self.e("NS.WatchInfo(700).n"), 0)                                         # what's on My list counts as held
         self.x("W[1].buttons[1].scripts.OnClick()"); self.assertEqual(self.e("NS.WatchInfo(700).purpose"), "profit")
         # Its shopping list says when each ingredient is usually cheapest; Stop watching takes it off.
-        self.x("P.shop.scripts.OnClick(); NS.DB.shop.id = 700; NS.Refresh()"); self.assertIn("Usually cheapest Friday around 06:00", self.e("(function() for _, r in ipairs(P.rows) do if r:IsShown() and PLAIN(r.title.text):find('Herb') then return PLAIN(r.why.text) end end end)()"))
+        self.x("P.shop.scripts.OnClick(); NS.DB.shop.id = 700; NS.Refresh()"); self.assertIn("Cheapest on Friday, in 2 days", self.e("(function() for _, r in ipairs(P.rows) do if r:IsShown() and PLAIN(r.title.text):find('Herb') then return PLAIN(r.why.text) end end end)()"))
         self.x("SlashCmdList.MARKETTRADER('watch')"); self.assertTrue(self.e("P.watch")); self.x("SlashCmdList.MARKETTRADER('shop')"); self.assertFalse(self.e("P.watch"))
         self.assertEqual(self.e("PLAIN(P.watchOne.text)"), "Stop watching"); self.x("P.watchOne.scripts.OnClick()"); self.assertIsNone(self.e("MarketTraderDB.watch[700]")); self.assertEqual(self.e("PLAIN(P.watchOne.text)"), "Watch")
 

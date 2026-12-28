@@ -593,7 +593,7 @@ class Addon(unittest.TestCase):
         self.assertEqual(self.lua.eval("shown()").split("\n")[0], "Big Flask / Alchemy 300 / Tester knows this."); self.assertIn("Hidden Helm / Blacksmithing 290 / None of your characters", self.lua.eval("shown()"))
         self.lua.execute("typed(P.find, 'flask')"); self.assertEqual(len(self.lua.eval("shown()").split("\n")), 1)
         self.lua.execute("click('Pick'); typed(P.make, '5')"); out = self.lua.eval("shown()")
-        self.assertIn("Lotus  x9 / Auction house: 90s / Pay up to 10s each. Uses 6 you hold (Alt 6).", out); self.assertIn("Odd Oil  x5 / Make it yourself / Cheaper by 4g 20s. Its parts are on this list.", out)
+        self.assertIn("Lotus  x9 / Auction house: 90s / Pay up to 10s each. Uses 6 you hold (Alt 6).", out); self.lua.execute("for i = 1, 3 do P.scripts.OnMouseWheel(P, -1) end"); self.assertIn("Odd Oil  x5 / Make it yourself / Cheaper by 4g 20s. Its parts are on this list.", out + self.lua.eval("shown()")); self.lua.execute("for i = 1, 3 do P.scripts.OnMouseWheel(P, 1) end")
         self.assertIn("Weed  x30 / Auction house: 30s / For the Odd Oil. Pay up to 1s each.", out); self.assertIn("Vial  x5 / Buy from a vendor: 25s / 5s each, from the price list", out)
         self.assertEqual(self.lua.eval("P.note.text"), "1g 45s to buy (1g 20s auction house, 25s vendor). 5 sell for about 42g 75s after the cut.")
         self.lua.execute("click_tick('Buy the full amount', true)"); self.assertIn("Lotus  x15 / Auction house: 2g / Pay up to 20s each.", self.lua.eval("shown()")); self.assertNotIn("you hold", self.lua.eval("shown()"))

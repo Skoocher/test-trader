@@ -244,3 +244,56 @@ function ns.WatchReady(id)
     if not x or x.n <= 0 then return x and x.purpose == "me" and ("You already hold %d, and keep %d."):format(x.have, x.keep) or "Type how many first." end
     return ns.AddJob(id, x.n, "Cheap ingredients")
 end
+
+---------------------------------------------------------------------------------------------------
+-- 209. When to buy one thing on the shopping list, in a sentence, with what it saves for the amount: the cheapest weekday
+-- (only when it held in at least 3 of the weeks seen, 3 weeks at least), the cheapest hour (held on most days), and today's
+-- price against usual. Savings under 3% aren't mentioned. nil if there's nothing worth saying.
+function ns.WhenToBuy(id, qty, each)
+    qty = math.max(1, num(qty))
+    local now, usual, vendor = price(id)
+    if vendor then return nil end
+    local live = ns.TodayPrice and ns.TodayPrice(id)
+    now = live or now
+    if not now or now <= 0 then return nil end
+    each = num(each) > 0 and num(each) or now
+    local p = pattern(id)
+    local out = {}
+    local function save(f) return ns.Money(math.floor(each * qty * f + .5)) end
+    local h, wd = clock()
+    local weekly = p and p.week and num(p.weeks) >= 3 and num(p.wheld) >= .75
+    if weekly then
+        local week = p.week
+        local bw = 1
+        for k = 2, 7 do if week[k] < week[bw] then bw = k end end
+        local sorted = {}; for k = 1, 7 do sorted[k] = week[k] end; table.sort(sorted)
+        local mid = sorted[4]
+        local today = wd + 1
+        local ahead = (bw - today) % 7
+        local vsToday = 1 - week[bw] / week[today]
+        local below = 1 - week[bw] / mid
+        if ahead == 0 or vsToday < .03 then
+            if below >= .03 then out[#out + 1] = ("Buy today: %s is usually its cheapest day, about %d%% below the rest of the week (saves ~%s on %d)."):format(DAY[bw], math.floor(below * 100 + .5), save(below), qty)
+            else out[#out + 1] = "Today is about as cheap as its week gets." end
+        elseif ahead <= 2 then
+            out[#out + 1] = ("Cheapest on %s, %s: about %d%% under today, saving ~%s on %d. Wait if the craft can wait."):format(DAY[bw], ahead == 1 and "tomorrow" or "in 2 days", math.floor(vsToday * 100 + .5), save(vsToday), qty)
+        elseif vsToday >= .10 then
+            out[#out + 1] = ("Cheapest on %s, in %d days: about %d%% under today (~%s on %d), worth waiting for if you can."):format(DAY[bw], ahead, math.floor(vsToday * 100 + .5), save(vsToday), qty)
+        else
+            out[#out + 1] = ("Cheapest was %s; waiting %d days for the next one saves only about %d%%, so buy now."):format(DAY[bw], ahead, math.floor(vsToday * 100 + .5))
+        end
+    end
+    if p and p.hour and not p.market and num(p.hheld) >= .6 then
+        local hour = p.hour
+        local bh = h
+        for k = h, 23 do if hour[k + 1] < hour[bh + 1] then bh = k end end                  -- later today only
+        local gain = 1 - hour[bh + 1] / hour[h + 1]
+        if bh ~= h and gain >= .03 then out[#out + 1] = ("Usually cheapest around %02d:00, about %d%% less than now (~%s on %d)."):format(bh, math.floor(gain * 100 + .5), save(gain), qty) end
+    end
+    if usual and usual > 0 then
+        local off = now / usual - 1
+        if math.abs(off) >= .03 then out[#out + 1] = ("Now %s for %d, %d%% %s its usual%s."):format(ns.Money(now * qty), qty, math.floor(math.abs(off) * 100 + .5), off < 0 and "under" or "over", live and " (live)" or "") end
+    end
+    if #out == 0 and not weekly then return "No reliable weekly pattern: buy when you need it." end
+    return table.concat(out, " ")
+end

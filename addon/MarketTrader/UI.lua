@@ -121,6 +121,18 @@ local function tradeRows(F)
         -- 188: crafts only when one of your characters knows the recipe (or hasn't had that window read yet); the rest are on
         -- Crafting > Recipes. Make-and-disenchant also needs an enchanter with the skill to disenchant it.
         if r.strat == "disenchant" and not ns.CanDisenchant(r.id) then return end
+        -- 210: a craft on a cooldown: one use at a time, only when it's ready, and its profit less what the cooldown could earn instead
+        if (r.strat == "craft" or r.strat == "disenchant") and ns.CooldownFor then
+            local c = ns.CooldownFor(r.id)
+            if c then
+                if c.ready > ns.now() + 3600 then return end
+                local each = num(r.units) > 0 and num(r.profit) / num(r.units) or 0
+                r.units = math.min(math.max(1, num(r.units)), c.per)
+                r.profit = each * r.units - math.max(0, num(c.alt))
+                if r.profit <= 0 then return end
+                r.cooldown = c
+            end
+        end
         -- 160-162: every kind is judged honestly; only proven ones show (early ones at half the amount, after the proven)
         local e = ns.Evidence(r.evkind or (r.strat == "timed" and tostring(r.days) or r.strat), r.id)
         if not ns.EvidenceShows(e) then return end
@@ -653,7 +665,7 @@ function fitList(p, width, height, t)
         p.pages:ClearAllPoints(); p.pages:SetPoint("BOTTOMLEFT", 22, 12)
         return n
     elseif p.table then p.table.hide() end
-    local high = (wide and 48 or p.tall or 62) * t
+    local high = (p.rowHigh or (wide and 48 or p.tall or 62)) * t
     local n = math.max(1, math.floor((height - top - foot) / high))
     for i = 1, n do
         local r = p.row(i)
@@ -663,7 +675,7 @@ function fitList(p, width, height, t)
         r.title:SetWidth(wide and room / 2 or room); r.deal:SetWidth(wide and room / 2 - 8 or room); r.why:SetWidth(room)
         r.check:ClearAllPoints(); r.check:SetPoint("TOPRIGHT", 0, -2); r.check:SetSize(56 * t, 20 * t)
         r.more:ClearAllPoints(); r.more:SetPoint("TOPRIGHT", 0, -2 - 22 * t); r.more:SetSize(56 * t, 20 * t)
-        r.why:SetMaxLines(not wide and p.tall and 4 or 2)
+        r.why:SetMaxLines(p.whyLines or (not wide and p.tall and 4 or 2))
         if r.box then r.box:ClearAllPoints(); r.box:SetPoint("TOPRIGHT", -2, -3 - 22 * t); r.box:SetSize(50 * t, 18 * t) end
     end
     for i = n + 1, #p.rows do p.rows[i]:Hide() end
@@ -2101,6 +2113,8 @@ local function build()
             if x.halved then table.insert(lines, 2, "|cffffb060Early: half the usual amount until it has more proof.|r") end
             local warn = x.units and num(x.units) > 0 and ns.RelistWarn(x.id, num(x.profit) / num(x.units)) or nil      -- 170
             if warn then lines[#lines + 1] = warn end
+            if x.cooldown then lines[#lines + 1] = ("|cffd8c98a%s makes it on a cooldown (%s): one use now. Profit is after what the same cooldown could earn instead%s.|r"):format(
+                x.cooldown.who, x.cooldown.name, x.cooldown.altName and (" (%s, %s)"):format(x.cooldown.altName, ns.Signed(math.floor(num(x.cooldown.alt)))) or "") end
             if x.strat == "cycle" and ns.BusyDays(x.id) then lines[#lines + 1] = "|cffaaaaaa" .. ns.BusyDays(x.id) .. "|r" end     -- 164
             if not x.measured then lines[#lines + 1] = "|cffaaaaaaThe chance is a rough guess for this kind of trade: not enough practice trades to measure it yet.|r" end
             if x.strat == "timed" then
@@ -2696,6 +2710,7 @@ local function build()
         elseif r.name then say(p)(ns.ShopSearch(r.name)) end
     end)
     ns.DB.shop = type(ns.DB.shop) == "table" and ns.DB.shop or {}
+    o.rowHigh, o.whyLines = 84, 4                                                   -- 209, 210: room for when to buy and the cooldown
     o.note:SetMaxLines(3)
     o.find = editBox(o, function(words) o.typed, page, said = words, 1, nil; ns.Refresh() end)
     o.make = editBox(o, function(words)
@@ -3680,7 +3695,13 @@ local function drawShop()
                 if way > 0 then who[#who + 1] = way .. " in the post" end
                 why[#why + 1] = ("Uses %d you hold (%s)."):format(x.take, table.concat(who, ", "))
             end
-            if x.how == "auction" and ns.Watched(S.id) then why[#why + 1] = ns.CheapText(x.id) end
+            if x.how == "auction" and ns.Watched(S.id) and not ns.WhenToBuy then why[#why + 1] = ns.CheapText(x.id) end
+            if x.how == "auction" and x.buy > 0 then                             -- 209: when to buy, and what that saves on the amount
+                local w = ns.WhenToBuy(x.id, x.buy, x.cost > 0 and x.cost / x.buy or nil)
+                if w then why[#why + 1] = "|cffd8c98a" .. w .. "|r" end
+            end
+            local cd = ns.CooldownVerdict and ns.CooldownVerdict(x.id, x.buy > 0 and x.buy or x.need, x.cost > 0 and x.buy > 0 and x.cost / x.buy or (ns.Item(x.id) and ns.Item(x.id).min))
+            if cd then why[#why + 1] = cd end                                     -- 210: making it on a cooldown, counted
             r.why:SetText(table.concat(why, " "))
             r.check:SetText("Search"); r.check:SetShown(x.how == "auction" or x.how == "none")
         elseif x then

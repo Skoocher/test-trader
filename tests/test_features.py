@@ -377,13 +377,13 @@ class Release125(unittest.TestCase):
 
     # 78: Back sends a window behind the game's own; a click on it brings it forward. Or keep them all behind.
     def test_send_to_the_back(self):
-        self.x("NS.Open('main'); F = MarketTraderFrame"); self.assertEqual(self.e("NS.LayerOf('main')"), "HIGH")
+        self.x("NS.Open('main'); F = MarketTraderFrame"); self.assertEqual(self.e("NS.LayerOf('main')"), "MEDIUM")
         self.x("F.backBtn.scripts.OnClick()"); self.assertEqual(self.e("NS.LayerOf('main')"), "LOW")
-        self.x("F.scripts.OnMouseDown()"); self.assertEqual(self.e("NS.LayerOf('main')"), "HIGH")
+        self.x("F.scripts.OnMouseDown()"); self.assertEqual(self.e("NS.LayerOf('main')"), "MEDIUM")
         self.x("MarketTraderDB.ui.behind = true; NS.ApplyLayers()"); self.assertEqual(self.e("NS.LayerOf('main')"), "LOW")
-        self.x("NS.Close('main'); NS.Open('main')"); self.assertEqual(self.e("NS.LayerOf('main')"), "HIGH")        # just opened: in front
+        self.x("NS.Close('main'); NS.Open('main')"); self.assertEqual(self.e("NS.LayerOf('main')"), "MEDIUM")        # just opened: in front
         self.x("MOUSE = nil; fire('GLOBAL_MOUSE_DOWN')"); self.assertEqual(self.e("NS.LayerOf('main')"), "LOW")
-        self.x("MOUSE = F; fire('GLOBAL_MOUSE_DOWN')"); self.assertEqual(self.e("NS.LayerOf('main')"), "HIGH")       # using it
+        self.x("MOUSE = F; fire('GLOBAL_MOUSE_DOWN')"); self.assertEqual(self.e("NS.LayerOf('main')"), "MEDIUM")       # using it
         self.x("MOUSE = nil; fire('GLOBAL_MOUSE_DOWN')"); self.assertEqual(self.e("NS.LayerOf('main')"), "LOW")      # clicked elsewhere
 
     # 74: records over 90 days old become monthly totals; purchases still held stay as they are.
@@ -1298,3 +1298,29 @@ class Release149(unittest.TestCase):
         cells = " ".join(self.e(f"PLAIN(MarketTraderFrame.Board.table.rows[{k}].cells[1].text)") for k in (2, 3, 4))
         self.assertIn("On Alch (bags)", cells)
         self.assertNotIn("couldn't be worked out", self.e("PLAIN(MarketTraderFrame.Board.note.text)"))
+
+
+class Release150(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # 209: when to buy, from the weekday and hour pattern, with what it saves on the amount.
+    def test_when_to_buy(self):
+        self.x("""local wd = select(2, (function() local t = NS.now() + (MarketTrader_Data.utc or 0); return math.floor(t / 3600) % 24, (math.floor(t / 86400) + 3) % 7 end)())
+            local week = { 1000, 1000, 1000, 1000, 1000, 1000, 1000 }; week[wd + 1] = 900
+            local hours = {}; for k = 1, 24 do hours[k] = 1000 end
+            MarketTrader_Data.cheap = { [701] = { wd, 4, 4, week, 0, 20, 2, hours } }
+            NS.TodayPrice = function() return nil end""")
+        w = self.e("NS.WhenToBuy(701, 80, 1000)")
+        self.assertIn("Buy today", w); self.assertIn("on 80", w)
+        self.x("MarketTrader_Data.cheap[701][3] = 2"); self.assertNotIn("Buy today", self.e("NS.WhenToBuy(701, 80, 1000)") or "")   # held 2 of 4: not reliable
+
+    # 210: a cooldown craft weighed against what the cooldown could earn instead.
+    def test_cooldown_verdict(self):
+        self.x("""MarketTraderDB.cool = { ['Miké'] = { [11] = { name = 'Transmute: Arcanite', ready = T - 60, product = 700 }, [12] = { name = 'Transmute: Earth to Water', ready = T - 60, product = 701 } } }
+            MarketTraderDB.coolSpells = { [11] = 172800 }
+            NS.CooldownWorth = function(id) if id == 701 then return 18000, 1 end return 5000, 1 end
+            NS.ShopPlan = function(id) return { makes = 1, total = 100000 } end""")
+        words, verdict = self.e("NS.CooldownVerdict(700, 11, 180000)")
+        self.assertIn("Miké can make it", words); self.assertIn("2 days cooldown", words); self.assertIn("11 takes 11 uses", words)
+        self.assertIn("Earth to Water", words); self.assertEqual(verdict, "some")
+        words, verdict = self.e("NS.CooldownVerdict(700, 1, 110000)"); self.assertEqual(verdict, "buy")          # saves 1g, the cooldown is worth 1g 80s

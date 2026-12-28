@@ -142,3 +142,59 @@ function ns.TellCooldowns()
     if #me > 0 then ns.Say("ready to craft: " .. table.concat(me, ", ") .. ". Type /mkt craft.") end
     if #others > 0 then ns.Say("also ready on your other characters: " .. table.concat(others, ", ") .. ".") end
 end
+
+---------------------------------------------------------------------------------------------------
+-- 210. Making something on a cooldown has a cost: the cooldown could make something else. Which of your characters can make
+-- this on a cooldown, when it's ready and how long it is; and what that character's best other use of the same cooldown
+-- would earn. { who, spell, name, ready, long, per (makes a use), alt, altName } or nil.
+function ns.CooldownFor(id)
+    local best
+    for who, list in pairs(ns.DB.cool or {}) do
+        for spell, c in pairs(list) do
+            if c.product == id and not c.salt then
+                local long = num(ns.DB.coolSpells and ns.DB.coolSpells[spell])
+                local r = { who = who, spell = spell, name = c.name, ready = num(c.ready), long = long > 0 and long or 86400 }
+                local _, per = ns.CooldownWorth(id)
+                r.per = math.max(1, num(per))
+                local g = ns.DB.coolGroup and ns.DB.coolGroup[spell]
+                for s2, c2 in pairs(list) do                                   -- the same timer: a shared group, or the other transmutes
+                    local same = g and ns.DB.coolGroup[s2] == g or not g and tostring(c.name):find("^Transmute") and tostring(c2.name):find("^Transmute")
+                    if s2 ~= spell and same and not c2.salt then
+                        local w = ns.CooldownWorth(c2.product)
+                        if w and (not r.alt or w > r.alt) then r.alt, r.altName = w, c2.name end
+                    end
+                end
+                if not best or r.ready < best.ready then best = r end
+            end
+        end
+    end
+    return best
+end
+local function span(s)
+    if s >= 86400 then local d = s / 86400; return d == math.floor(d) and ("%d day%s"):format(d, d == 1 and "" or "s") or ("%.1f days"):format(d) end
+    return ("%d hours"):format(math.max(1, math.floor(s / 3600 + .5)))
+end
+-- The sentence for the shopping list, and a verdict: "make", "buy" or "some".
+function ns.CooldownVerdict(id, qty, buyEach)
+    local c = ns.CooldownFor(id)
+    if not c then return nil end
+    qty = math.max(1, num(qty))
+    local plan = ns.ShopPlan and ns.ShopPlan(id, 1, true)
+    local makeEach = plan and plan.makes > 0 and plan.total / plan.makes or nil
+    local uses = math.ceil(qty / c.per)
+    local readyIn = c.ready - ns.now()
+    local t = { ("%s can make it (%s, %s; %s cooldown)."):format(c.who, c.name, readyIn <= 0 and "ready now" or "ready in " .. span(readyIn), span(c.long)) }
+    if uses > 1 then t[#t + 1] = ("%d takes %d uses, about %s on one cooldown."):format(qty, uses, span(c.long * (uses - (readyIn <= 0 and 1 or 0)) + math.max(0, readyIn))) end
+    if not makeEach or num(buyEach) <= 0 then return table.concat(t, " "), nil end
+    local saves = (num(buyEach) - makeEach) * c.per                         -- a use
+    local alt = num(c.alt)
+    if c.altName then t[#t + 1] = ("Each use could instead make %s for about %s."):format(c.altName:gsub("^Transmute: ", "Transmute: "), ns.Signed(math.floor(alt))) end
+    local verdict
+    if saves <= 0 then verdict = "buy"; t[#t + 1] = "|cffffb060Buy it: making it costs more than buying.|r"
+    elseif saves > alt then
+        verdict = uses > 1 and readyIn <= 0 and "some" or "make"
+        t[#t + 1] = verdict == "some" and ("|cff8fd0aeMake what the cooldown allows (saves %s a use, more than the %s it could earn otherwise), buy the rest.|r"):format(ns.Money(math.floor(saves)), ns.Money(math.max(0, math.floor(alt))))
+            or ("|cff8fd0aeMake it: saves %s a use, more than the %s the cooldown could earn otherwise.|r"):format(ns.Money(math.floor(saves)), ns.Money(math.max(0, math.floor(alt))))
+    else verdict = "buy"; t[#t + 1] = ("|cffffb060Buy it: making saves %s a use, but the cooldown is worth %s elsewhere.|r"):format(ns.Money(math.floor(saves)), ns.Money(math.floor(alt))) end
+    return table.concat(t, " "), verdict
+end

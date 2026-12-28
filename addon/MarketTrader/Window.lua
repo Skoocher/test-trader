@@ -230,7 +230,14 @@ local function place(w)
     f:SetResizeBounds(minW, minH, math.max(minW, wide / k), math.max(minH, high / k))
     f:SetSize(within(s.w or d.w, minW, wide / k), within(s.h or d.h, minH, high / k))
     f:ClearAllPoints()
-    local y = s.y and within(s.y, math.min(high, f:GetHeight() * k), high) / k
+    -- 207: a free window can go mostly off the screen; a strip of its title bar always stays on it to pull it back
+    local KEEP = 80
+    local free = not onAH and not ah and not s.dock
+    local y = s.y and (free and within(s.y, 30, high) or within(s.y, math.min(high, f:GetHeight() * k), high)) / k
+    local fw, fh = f:GetWidth(), f:GetHeight()
+    if f.SetClampRectInsets then
+        if free then f:SetClampRectInsets(math.max(0, fw - KEEP), -math.max(0, fw - KEEP), 0, math.max(0, fh - 30)) else f:SetClampRectInsets(0, 0, 0, 0) end
+    end
     if onAH and ah.GetHeight and ah:GetHeight() then                          -- the auction house's full height, and room for the queue and the item
         local hh = ah:GetHeight() * (ah:GetEffectiveScale() / f:GetEffectiveScale())
         if hh and hh > 0 then f:SetHeight(math.max(minH, hh)) end
@@ -241,7 +248,7 @@ local function place(w)
     elseif ah then f:SetPoint("TOPLEFT", ah, "TOPRIGHT", 4, 0)
     elseif s.dock == "LEFT" and y then f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 0, y)
     elseif s.dock == "RIGHT" and y then f:SetPoint("TOPRIGHT", UIParent, "BOTTOMRIGHT", 0, y)
-    elseif s.x and y then f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", within(s.x, 0, wide - f:GetWidth() * k) / k, y)
+    elseif s.x and y then f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", within(s.x, -(f:GetWidth() * k - KEEP), wide - KEEP) / k, y)
     elseif w.key ~= "main" and ns.IsOpen("main") then f:SetPoint("TOPLEFT", W.main.frame, "TOPRIGHT", 4, 0)
     else f:SetPoint("CENTER", UIParent, "CENTER", d.x / k, 0) end
     -- The grip sits on the free side, so a window on the right grows to the left.
@@ -291,7 +298,7 @@ function ns.Window(key, name, layout)
     local w, f = W[key], CreateFrame("Frame", name, UIParent)
     w.frame, w.layout = f, layout
     f:Hide()
-    f:SetFrameStrata("HIGH"); w.layer = "HIGH"; f:SetToplevel(true); f:SetClampedToScreen(true); f:SetMovable(true); f:SetResizable(true); f:SetDontSavePosition(true)
+    f:SetFrameStrata("MEDIUM"); w.layer = "MEDIUM"; f:SetToplevel(true); f:SetClampedToScreen(true); f:SetMovable(true); f:SetResizable(true); f:SetDontSavePosition(true)
     f:EnableMouse(true); f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", function() if not ns.DB.ui.lock then w.moving = true; f:StartMoving() end end)
     f:SetScript("OnDragStop", function() dropped(w) end)
@@ -486,13 +493,20 @@ end
 
 -- In front of or behind the game's windows. Behind: sent back with its Back button, or always with "Keep Market Trader
 -- behind game windows" ticked, coming forward while you use it (a click on it) until you click somewhere else.
-local function layerOf(w) return (w.sentBack or ns.DB.ui.behind and not w.raised) and "LOW" or "HIGH" end
+-- 211: normally in the game windows' own layer (MEDIUM), so whichever was clicked or opened last is in front; panels beside
+-- the auction house or mailbox stay in front of them.
+local function layerOf(w)
+    if w.sentBack or ns.DB.ui.behind and not w.raised then return "LOW" end
+    local s = set(w)
+    if docked(s) or w.key == "main" and ns.mainOnAH then return "HIGH" end
+    return "MEDIUM"
+end
 function ns.Layer(key)
     local w = W[key]
     if not w.frame then return end
     local want = layerOf(w)
     if want ~= w.layer then w.layer = want; w.frame:SetFrameStrata(want) end
-    if want == "HIGH" and w.frame.Raise then w.frame:Raise() end
+    if want ~= "LOW" and w.frame.Raise then w.frame:Raise() end
 end
 function ns.Raise(key)
     local w = W[key]

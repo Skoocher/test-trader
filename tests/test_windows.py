@@ -204,7 +204,9 @@ class Windows(unittest.TestCase):
 
     def test_lost_window_comes_back(self):
         self.lua.execute("MarketTraderDB.ui.main.x, MarketTraderDB.ui.main.y = 5000, -900; NS.Open('main')"); l, r, b, t = self.pos("MarketTraderFrame")
-        self.assertTrue(l >= 0 and r <= 1366 and b >= -1 and t <= 768); self.lua.execute("SlashCmdList.MARKETTRADER('reset')"); self.assertIsNone(self.ev("MarketTraderDB.ui.main.x"))
+        self.assertTrue(l <= 1366 - 80 + 1 and r >= 80 - 1 and t >= 29 and t <= 768)        # 207: off the screen, but a strip of its title is always there
+        self.lua.execute("MarketTraderDB.ui.main.x, MarketTraderDB.ui.main.y = -3000, 5000; NS.Open('main')"); l, r, b, t = self.pos("MarketTraderFrame")
+        self.assertTrue(r >= 79 and t <= 768); self.lua.execute("SlashCmdList.MARKETTRADER('reset')"); self.assertIsNone(self.ev("MarketTraderDB.ui.main.x"))
 
 
 if __name__ == "__main__": unittest.main()

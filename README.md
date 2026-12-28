@@ -371,6 +371,13 @@ Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a 
 
 Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons are greyed (they still work; hover says why), as are buys the addon suggests waiting on. If a price at Confirm would push the craft under your least profit, or is more than 10% over what was expected, **Confirm** turns orange and its hover gives the numbers. Nothing comes off the list unless you remove it.
 
+## When to buy, cooldowns and window layers (1.49)
+
+- **When to buy (Shopping list).** Under each ingredient: whether today is its cheap day, the cheap day is a day or two away (and what waiting saves on the amount), or it has just passed (buy now unless waiting saves 10% or more); a cheaper hour later today; and today's price against usual. A weekday pattern only counts when it held in at least 3 of the weeks seen; savings under 3% aren't mentioned.
+- **Making it on a cooldown.** When one of your characters can make an ingredient on a cooldown (transmutes, Mooncloth and the like), its line says who, when it's ready, how long the amount would take, what that cooldown could earn making something else instead, and whether to make it, buy it, or make what the cooldown allows and buy the rest. Craft suggestions on a cooldown show only when it's ready, for one use, with that other use taken off the profit.
+- **Off the screen.** The window can be dragged mostly off the screen; a strip of its title bar always stays to pull it back.
+- **Behind game windows.** Market Trader now sits in the game windows' own layer: open or click a profession window, your bags or the like and it comes in front; click Market Trader to bring it back. Its hovers and menus still show above everything; panels beside the auction house and mailbox stay in front.
+
 ## Where your goods are (1.48)
 
 **1.48.1:** the Action board was blank in 1.48 when you held goods away from your bags (the new location check ran before what it needed was set up). Fixed; a fault working out the board now says so on the board instead of leaving it empty.
