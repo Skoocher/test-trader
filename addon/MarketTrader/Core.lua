@@ -542,6 +542,13 @@ function on.ADDON_LOADED(name)
             if #who > 0 then tip:AddDoubleLine("Held by", table.concat(who, ", "), .56, .82, .68, 1, 1, 1) end
             local aim = ns.TargetLine(id)
             if aim then tip:AddDoubleLine("Your price target", aim, 1, .38, .38, 1, 1, 1) end
+            local boe = (not d or d.min == 0) and ns.Boe and ns.Boe(id)          -- 212: gear worth 5g or more: price and when it's cheaper
+            if boe then
+                tip:AddLine(" ")
+                tip:AddDoubleLine("|cffd8c98aMarket Trader|r", boe.low and ("cheapest %s"):format(ns.Money(boe.low)) or "none listed", 1, 1, 1, 1, 1, 1)
+                tip:AddLine(ns.BoeAdvice(id), .8, .8, .8, true)
+                return
+            end
             if not d or d.min == 0 then return end
             tip:AddDoubleLine("Market Trader", d.signal, .56, .82, .68, 1, 1, 1)
             tip:AddDoubleLine("Cheapest / usual", ns.Money(d.min) .. " / " .. (d.usual > 0 and ns.Money(d.usual) or "?"), .7, .7, .7, 1, 1, 1)
@@ -812,6 +819,13 @@ function on.AUCTION_HOUSE_BROWSE_RESULTS_ADDED() ns.BrowseAnswer() end
 function on.AUCTION_HOUSE_BROWSE_FAILURE() ns.BrowseFailed() end
 
 local f = CreateFrame("Frame")
+-- 213: an item the game has just loaded: redraw, so its name shows (once a second at most)
+local nameWait
+function on.GET_ITEM_INFO_RECEIVED()
+    if nameWait then return end
+    nameWait = true
+    C_Timer.After(1, function() nameWait = nil; if ns.Refresh then pcall(ns.Refresh) end end)
+end
 -- 173: the in-game calendar confirms the event list (the game loads it after you ask once)
 function on.CALENDAR_UPDATE_EVENT_LIST() if ns.ReadCalendar then ns.ReadCalendar() end end
 for e in pairs(on) do pcall(f.RegisterEvent, f, e) end              -- an event this client lacks is skipped, not an error

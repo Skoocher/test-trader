@@ -63,6 +63,11 @@ class Blizzard:
                 return None, {}
             raise
 
+    def item(self, item_id):
+        """An item's game data (quality, level, class, binding), or None."""
+        data, _ = self.get(f"/data/wow/item/{int(item_id)}", allow_404=True, kind="static")
+        return data
+
     def item_name(self, item_id):
         """An item's name from the game data, or None if Blizzard doesn't know it."""
         data, _ = self.get(f"/data/wow/item/{int(item_id)}", allow_404=True, kind="static")

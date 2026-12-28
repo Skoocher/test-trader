@@ -263,7 +263,8 @@ class Gear(unittest.TestCase):
                          dict(product=1, qty=1, reagents=[[99, 1]], name="Lionheart Helm", prof="blacksmithing")])
         a = lambda i, **k: dict(item={"id": i, **k.pop("more", {})}, quantity=k.pop("q", 1), **k)
         raw = [a(1, buyout=900), a(1, buyout=800, more={"bonus_lists": [7]}), a(1, bid=5), a(3, unit_price=10, q=100), a(4, unit_price=90, q=9), a(2, unit_price=300)]
-        past = {"1": [[day - 20, 1], [day - 3, 500], [day - 2, 600], [day - 1, 700]]}
+        past = {"1": [[day - 40, 1], [day - 3, 500], [day - 2, 600], [day - 1, 700]]}          # 212: a month is kept, so day - 40 goes
+        gear.remember(past, gear.scan(raw), day, raw)
         g = gear.build(cat, raw, past, day * 86400)
         self.assertEqual(g["items"], [[1, "Lionheart Helm", 800, 2, 2, 600]])
         robe, bolt, helm = g["crafts"]
@@ -1131,3 +1132,56 @@ class Release144(unittest.TestCase):
         timed.honest(record, [], {1: rows}, now, {"sells": {}}, CFG)
         v = record["verdicts"]["deal:1"][0]
         self.assertEqual((v[1], v[3]), (1, 1))
+
+
+class Release151(unittest.TestCase):
+    find, setup = Strategies.find, Strategies.setup
+
+    # 215: only 1 or 2 listed, well under usual, and it sells at least every other day: buy them out, relist at usual. Risky.
+    def test_scarce_buy_out(self):
+        c = self.find(*self.setup(qty=2, min=600, low=600, sold24=1, sold7=5), [(600, 2)])
+        self.assertIn("reset", c); r = c["reset"]
+        self.assertEqual((r["units"], r["sell"], r["risk"]), (2, 1000, "High")); self.assertIn("Risky", r["why"])
+        self.assertNotIn("reset", self.find(*self.setup(qty=2, min=600, low=600, sold24=0, sold7=1), [(600, 2)]))      # hardly sells
+        self.assertNotIn("reset", self.find(*self.setup(qty=5, min=600, low=600, sold24=1, sold7=5), [(600, 5)]))      # more than 2 listed
+        self.assertNotIn("reset", self.find(*self.setup(qty=2, min=950, low=950, sold24=1, sold7=5), [(950, 2)]))      # not cheap enough
+
+    # 214: a green listed under what disenchanting it gives (with the Salvager) is a buy, held to the dust market.
+    def test_buy_to_disenchant(self):
+        from tracker import disenchant as de
+        cat, info = self.setup()
+        dust, ess = 16204, 16203
+        out = de.results(2, 55, de.ARMOR)
+        info.update({m: dict(min=5000, typical=5000, sold24=500, qty=300, signal="Moving") for m, *_ in out})
+        cat.update(gearfound={900: [2000, 3, 1]}, item_facts={"900": [2, 55, 4, 500, 0, "Green Gloves"]}, gearbooks={900: [(2000, 1), (2100, 1), (90000, 1)]})
+        got = [c for c in strategies.find(cat, info, {1: [(800, 10)]}, {1: []}, [], None, 1797379200, CFG) if c["strat"] == "buyde"]
+        self.assertEqual(len(got), 1); self.assertEqual(got[0]["units"], 2); self.assertTrue(got[0]["mats"])
+        cat["item_facts"]["900"][4] = 1                                                             # binds on pickup: never
+        self.assertFalse([c for c in strategies.find(cat, info, {1: [(800, 10)]}, {1: []}, [], None, 1797379200, CFG) if c["strat"] == "buyde"])
+
+    # 212: BoE history: a month kept, early sales counted, the usual cheapest weekday only when it held.
+    def test_boe_summary(self):
+        from tracker import gear, iteminfo
+        self.assertEqual(iteminfo.parse({"quality": {"type": "RARE"}, "level": 58, "item_class": {"id": 4}, "sell_price": 9000, "preview_item": {"binding": {"type": "ON_EQUIP"}}, "name": "Helm"}),
+                         [3, 58, 4, 9000, 0, "Helm"])
+        start = 1795996800 // 86400                                                   # a Monday
+        hist = {"900": [[start + k, 60000 if (start + k + 3) % 7 == 6 else 80000, 2, 0] for k in range(28)]}   # Sundays cheaper
+        b = gear.boe(hist, {"900": [3, 58, 4, 9000, 0, "Helm"]}, start + 27)[900]
+        self.assertEqual(b["cheap"], 6); self.assertGreaterEqual(b["held"], 3); self.assertEqual(b["usual"], 80000)
+        self.assertNotIn(900, gear.boe({"900": [[start, 3000, 1, 0]]}, {"900": [3, 58, 4, 9000, 0, "Helm"]}, start))    # under 5g
+        raw = [dict(id=1, item={"id": 900}, buyout=70000, time_left="LONG")]
+        h = {}; gear.remember(h, gear.scan(raw), start, raw); gear.remember(h, gear.scan([]), start, [])
+        self.assertEqual(h["900"][-1][3], 1)                                                       # gone while it had hours left: sold
+
+    # The collector's gear step end to end: history, item facts read once, and what the suggestions need.
+    def test_gear_step(self):
+        import collect, tempfile
+        d = tempfile.mkdtemp()
+        raw = [dict(id=1, item={"id": 900}, buyout=70000, time_left="LONG"), dict(id=2, item={"id": 901}, buyout=900, time_left="LONG"), dict(id=3, item={"id": 5}, unit_price=10, quantity=4)]
+        asked = []
+        item = lambda i: asked.append(i) or {"quality": {"type": "UNCOMMON"}, "level": 40, "item_class": {"id": 4}, "preview_item": {"binding": {"type": "ON_EQUIP"}}, "name": f"G{i}"}
+        cat = {}
+        past, found, facts = collect.gear_step(d, raw, 1797379200, True, item, cat)
+        self.assertEqual(set(found), {900, 901}); self.assertEqual(sorted(asked), [900, 901]); self.assertIn(900, cat["gearbooks"])
+        collect.write(os.path.join(d, "gear-history.json"), past)
+        collect.gear_step(d, raw, 1797379200 + 3600, True, item, cat); self.assertEqual(len(asked), 2)            # asked once

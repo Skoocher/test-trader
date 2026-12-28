@@ -232,15 +232,16 @@ def honest(record, calls, histories, now, cat, cfg):
         if now < end and not any(r[T] > c["ts"] for r in rows): still.append(c); continue
         later = next((r for r in rows if r[T] >= c["ts"] + HOUR - 600 and r[QTY]), None)
         if later is None and now < end: still.append(c); continue
-        if c.get("kind") == "disenchant":                                 # 190: ingredients +3%, and the materials at their price when it's done
+        if c.get("kind") in ("disenchant", "buyde"):                      # 190: ingredients +3% (214: gear at its listed price), the materials when it's done
             if now < end: still.append(c); continue
             got = 0
             for mat, n in c.get("mats") or []:
                 at = [r[LOW] for r in histories.get(mat, []) if end - 3 * HOUR <= r[T] <= end + 3 * HOUR and r[QTY] and r[LOW]]
                 if at: got += n * median(at) * cut
             if not got: continue
-            ret = round((got / (c["cost"] * 1.03) - 1) * 100, 1)
-            book["done"].append({**c, "paid": round(c["cost"] * 1.03), "end": end, "sold": True, "ret": ret})
+            paid = c["cost"] * (1.03 if c.get("kind") == "disenchant" else 1)
+            ret = round((got / paid - 1) * 100, 1)
+            book["done"].append({**c, "paid": round(paid), "end": end, "sold": True, "ret": ret})
             _verdict(record, c, ret, end); continue
         cost = round(c["cost"] * 1.03) if c.get("kind") == "craft" else max(c["cost"], later[MIN]) if later else c["cost"]   # ingredients: 3% for prices moving
         share = _share(rows, c["ts"], end)
@@ -305,13 +306,13 @@ def chance_calls(chances, now=None, tz="UTC"):
     """Practice calls for the suggestions. A weekday buy is judged until its dear day; an hourly cycle starts at its cheap hour."""
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
-    hold = dict(deal=3, trend=3, gap=2, timing=7, craft=2, cycle=1, disenchant=1)
+    hold = dict(deal=3, trend=3, gap=2, timing=7, craft=2, cycle=1, disenchant=1, reset=3, buyde=1)
     out = []
     for c in chances:
         if c["strat"] not in hold: continue
         call = dict(kind=c["strat"], days=hold[c["strat"]], id=c["id"], cost=c["cost"], sell=c["sell"], units=c["units"])
         if c["strat"] == "timing": call["days"] = c.get("gap", 7)
-        if c["strat"] == "disenchant":                                    # 190: judged on what the dust and essence fetch a day later
+        if c["strat"] in ("disenchant", "buyde"):                         # 190, 214: judged on what the dust and essence fetch a day later
             if not c.get("mats"): continue
             call["mats"] = c["mats"]
         if c["strat"] == "cycle": call["kind"] = "cycle-" + c.get("group", "wk")          # 164: proof for each kind of day

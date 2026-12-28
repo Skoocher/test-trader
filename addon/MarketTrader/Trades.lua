@@ -483,7 +483,7 @@ end
 ---------------------------------------------------------------------------------------------------
 -- When to buy, list and sell: plain steps for a trade's tooltip, from the item's usual daily cycle and your playtimes.
 
-ns.HOLD_DAYS = { vendor = 1, disenchant = 1, deal = 3, craft = 2, route = 2, timing = 7, trend = 3, gap = 2, cycle = 1 }
+ns.HOLD_DAYS = { reset = 3, buyde = 1, vendor = 1, disenchant = 1, deal = 3, craft = 2, route = 2, timing = 7, trend = 3, gap = 2, cycle = 1 }
 local function when(ts)
     local today, d = dayKey(ns.now()), dayKey(ts)
     local word = d == today and "today" or d == dayKey(ns.now() + 86400) and "tomorrow" or date("%A", ts)
@@ -859,12 +859,12 @@ function ns.Evidence(kind, id)
     local e = MarketTrader_Data.evidence[kind .. ":" .. id]
     if not e then return { state = 2, n = 0, won = 0, ret = 0, why = "no practice record yet" } end
     local weekly = kind == "w" or kind == "7" or kind == "timing"
-    return { state = e[1], n = e[2], won = e[3], ret = e[4], tight = e[5] == 1, risky = e[6] == 1, why = e[7], need = weekly and 2 or 5 }
+    return { state = e[1], n = e[2], won = e[3], ret = e[4], tight = e[5] == 1, risky = e[6] == 1 or kind == "reset", why = e[7], need = weekly and 2 or 5, kind = kind }   -- 215: buy-outs are always Risky
 end
 function ns.EvidenceLabel(e)
     if not e then return "|cffaaaaaaNot judged|r" end
     if e.state == 1 then return ("|cff8fd0aeStrong (%d)|r"):format(e.n) .. (e.tight and " |cffffb060Tight|r" or "") .. (e.risky and " |cffffb060Risky|r" or "")
-    elseif e.state == 3 then return e.n == 0 and "|cffffb060Early: untested|r" or ("|cffffb060Early (%d of %d)|r"):format(e.n, e.need or 5)
+    elseif e.state == 3 then return (e.n == 0 and "|cffffb060Early: untested|r" or ("|cffffb060Early (%d of %d)|r"):format(e.n, e.need or 5)) .. (e.risky and " |cffff7060Risky|r" or "")
     elseif e.state == 0 then return "|cffff7060Not paying|r"
     else return "|cffaaaaaaUnproven|r" end
 end
@@ -872,7 +872,7 @@ function ns.EvidenceLine(e)
     if not e then return nil end
     local t = ("%s: %s."):format(ns.EvidenceLabel(e), e.why)
     if e.tight then t = t .. " |cffffb060Tight: less than 5% over the margin after costs.|r" end
-    if e.risky then t = t .. " |cffffb060Risky: it lost money in at least one week.|r" end
+    if e.risky then t = t .. (e.kind == "reset" and " |cffffb060Risky: a buy-out fails if someone lists below you.|r" or " |cffffb060Risky: it lost money in at least one week.|r") end
     return t
 end
 -- Shown by default: proven, and early ones at half the amount (never first). The rest only with "show unproven".

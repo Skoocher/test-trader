@@ -1,13 +1,13 @@
 """Looks for trading chances, one strategy at a time, and keeps score of how each strategy's calls turn out."""
 from collections import defaultdict
 from statistics import mean, median
-from . import analysis
+from . import analysis, disenchant
 from .catalog import label
 from .analysis import DAY, HOUR, LOW, MIN, QTY, SELLING, SOLD, T, fee
 from .store import KEEP
 
 HOLD = dict(deal=72, trend=72, gap=48, timing=168, craft=48, route=48, cycle=24)      # hours a call gets to work out
-RISK = dict(vendor="None", deal="Low", craft="Medium", route="Medium", disenchant="Medium", timing="Medium", trend="High", gap="High", cycle="Medium")
+RISK = dict(reset="High", buyde="Medium", vendor="None", deal="Low", craft="Medium", route="Medium", disenchant="Medium", timing="Medium", trend="High", gap="High", cycle="Medium")
 
 
 def money(c):
@@ -63,7 +63,7 @@ def find(cat, info, books, histories, crafts, other, now, cfg, hours=None):
     def add(strat, i, limit, units, cost, sell, why, **extra):
         each = cost / units
         d = info.get(i) or {}
-        if strat not in ("vendor", "disenchant", "route"):
+        if strat not in ("vendor", "disenchant", "route", "reset", "buyde"):
             # 194: a volatile item is counted at the lower of today's price and its two-week usual price
             if d.get("volatile"):
                 lower = min(x for x in (sell, d.get("typical"), d.get("low")) if x)
@@ -77,7 +77,7 @@ def find(cat, info, books, histories, crafts, other, now, cfg, hours=None):
                 units, cost = 1, each
                 why += f" Crowded: {listed} listed for {per} sales a day, so one at most."
             extra.setdefault("crowded", round(stock, 1))
-        gain = (sell if strat in ("vendor", "disenchant") else net(sell, i, cat, cfg)) - each
+        gain = (sell if strat in ("vendor", "disenchant", "buyde") else net(sell, i, cat, cfg)) - each
         if units < 1 or gain <= 0 or gain * units < cfg["min_chance_profit_copper"]: return
         out.append(dict(strat=strat, id=i, buy=round(limit), cost=max(1, round(each)), sell=round(sell), units=int(units),
                         profit=round(gain * units), margin=round(gain / each * 100, 1), risk=RISK[strat], why=why, **extra))
@@ -89,6 +89,15 @@ def find(cat, info, books, histories, crafts, other, now, cfg, hours=None):
         n, cost = up_to(levels, pays - 1, 10 ** 9)
         # If most of them are listed under the vendor price, that price (from Classic) must be out of date: nobody sells at a loss.
         if n and n <= max(20, d["qty"] * .5) and not (d["typical"] and d["typical"] < pays * .9): add("vendor", i, pays - 1, n, cost, pays, f"{n:,} listed for less than a vendor pays.")
+        # 215: scarce: only 1 or 2 listed, well under the two-week usual price, and it usually sells at least every other day.
+        # Buy them out and relist at the usual price. Risky: it fails if someone lists below you.
+        rate = d["sold24"] if d.get("rate") is None else d["rate"]
+        if 0 < d["qty"] <= 2 and d.get("typical") and (d.get("sold7") or rate * 7) >= 3.5 and not d.get("volatile") and d["signal"] != "Vendor":
+            whole = sum(p * q for p, q in levels)
+            each = whole / max(1, d["qty"])
+            if each <= d["typical"] * .8 and net(d["typical"], i, cat, cfg) >= each * (1 + cfg["min_trade_margin_percent"] / 100):
+                add("reset", i, each, d["qty"], whole, d["typical"],
+                    f"Only {d['qty']} listed, {100 * (1 - each / d['typical']):.0f}% under its usual {money(d['typical'])}: buy them out and relist at that. Risky: it fails if someone lists below you.")
         if not d["typical"] or d["signal"] not in SELLING or not sells_enough(d["typical"], d["sold24"] if d.get("rate") is None else d["rate"], cfg): continue
         usual, share = d["typical"], max(1, round(d["sold24"] * .2))          # never more than a fifth of a day's sales
         falling = (d["change24"] or 0) <= -10 and (d["change72"] or 0) <= -25
@@ -166,6 +175,28 @@ def find(cat, info, books, histories, crafts, other, now, cfg, hours=None):
             dust[c["main"]] += n * c["qty"] / c["daily"]
             add("disenchant", i, cost / n / c["qty"], n * c["qty"], cost, c["sell"], f"{label(c['prof'])}: {c['why']} Disenchanted beside the Arcane Salvager (+50% chance of an extra dust or essence). An average, so it evens out over several.", prof=c["prof"], mats=c.get("mats"))
         elif n: add("craft", i, cost / n / c["qty"], n * c["qty"], cost, c["sell"], f"{label(c['prof'])}: the ingredients cost less than the finished item sells for.", prof=c["prof"])
+    # 214: gear listed under what disenchanting it gives beside the Arcane Salvager (after the cut, with the margin to spare).
+    # Greens and blues that bind when equipped; no more of one dust than the market buys in a fifth of a day, shared with crafts.
+    found, facts, gbooks = cat.get("gearfound") or {}, cat.get("item_facts") or {}, cat.get("gearbooks") or {}
+    if found and facts:
+        known = dict(cat)
+        known["gear_facts"] = {**{int(k): v[:4] for k, v in facts.items() if v and v[2] in (2, 4)}, **cat.get("gear_facts", {})}
+        for i in found:
+            f = facts.get(str(i))
+            if not f or f[4] == 1 or f[2] not in (2, 4) or f[0] not in (2, 3): continue
+            apart = analysis.break_down(i, known, info, cfg)
+            if not apart or apart["value"] <= 0: continue
+            limit = apart["value"] / need
+            daily = (info.get(apart["main"]) or {}).get("sold24") or 0
+            most = int(max(0, .2 - dust[apart["main"]]) * daily / apart["per"]) if apart["per"] and daily else 0
+            if most < 1: continue
+            n, cost = up_to(gbooks.get(i) or [], limit, most)
+            if not n: continue
+            dust[apart["main"]] += n * apart["per"] / daily
+            mats = [[m, round(ch * ((lo + hi) / 2 + (disenchant.SALVAGER if m in disenchant.DUSTS or m in disenchant.ESSENCES else 0)), 3)]
+                    for m, ch, lo, hi in apart["parts"] if ch >= disenchant.DEPENDABLE]
+            add("buyde", i, limit, n, cost, apart["value"], f"Listed under what disenchanting it gives beside the Arcane Salvager ({money(apart['value'])} on average, after the cut). "
+                "An average, so it evens out over several.", mats=mats, quality=f[0], level=f[1])
     return sorted(out, key=lambda x: -x["profit"])
 
 

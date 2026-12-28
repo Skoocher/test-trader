@@ -232,6 +232,10 @@ def data_lua(s, ver=""):
               # announced content without a date, and test realm notes that name goods (time, text, way, items)
               "calendar={" + ",".join(f"{{{int(a)},{int(b)},{quote(n)},{quote(k)}}}" for a, b, n, k in (s.get("calendar") or [])) + "},",
               "evplans={" + ",".join(f"[{quote(k)}]={{" + ",".join(f"{{{i},{n},{w},{num(r)},{int(st)}}}" for i, n, w, r, st in ps) + "}" for k, ps in sorted((s.get("evplans") or {}).items())) + "},",
+              # 212: BoE gear worth 5g or more, for price history and gearing only: cheapest now, listed, usual, the month's
+              # lowest and highest, usual cheapest weekday (-1 none), weeks it held, weeks seen, sold in a week, days seen, daily prices
+              "boe={" + ",".join(f"[{i}]={{{num(b['low'])},{b['n']},{b['usual']},{b['lo']},{b['hi']},{b['cheap']},{b['held']},{b['weeks']},{b['sold7']},{b['days']},{quote(b['line'])}}}"
+                                 for i, b in sorted((s.get("boe") or {}).items())) + "},",
               "announced={" + ",".join(f"{{{quote(n)},{quote(k)}}}" for n, k in (s.get("announced") or [])) + "},",
               "speculative={" + ",".join(f"{{{int(e['ts'])},{quote(e['text'][:160])},{quote(e.get('way') or '')},{{{','.join(str(i) for i in e['ids'][:40])}}}}}" for e in (s.get("speculative") or [])) + "},"]
     three = lambda t: "{" + ",".join(map(str, t)) + "}"                            # batch sizes: price, then for 2, 8 and 24 hours how many sold 19 in 20, 9 in 10 and 4 in 5 times

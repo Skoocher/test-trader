@@ -594,7 +594,13 @@ local function unb36(s) if not s or s == "" then return nil end; local n = 0; fo
 local function list(s) local t, k = {}, 0; for v in (s .. ","):gmatch("([^,]*),") do k = k + 1; t[k] = unb36(v) end; return t, k end
 function ns.History(id)
     local raw = MarketTrader_Data.hist and MarketTrader_Data.hist[id]
-    if not raw then return nil end
+    if not raw then                                                       -- 212: a BoE piece: its daily cheapest, for 4 weeks
+        local b = ns.Boe and ns.Boe(id)
+        if not b or #b.line == 0 then return nil end
+        local daily = {}
+        for k = 1, 28 do daily[k] = b.line[#b.line - 28 + k] end
+        return { start = (MarketTrader_Data.ts or ns.now()) - 7 * 86400, price = {}, qty = {}, daily = daily, boe = true }
+    end
     local start, p, q, d = raw:match("^(%d+)|([^|]*)|([^|]*)|([^|]*)$")
     if not start then return nil end
     local price, qty, daily = list(p), list(q), list(d)
@@ -631,8 +637,8 @@ function ns.ShowHistory(id, range)
         hw.note:SetWordWrap(true)
         hw.axis = hw:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); hw.axis:SetPoint("TOPLEFT", hw.plot, "BOTTOMLEFT", 0, -2); hw.axis:SetPoint("TOPRIGHT", hw.plot, "BOTTOMRIGHT", 0, -2)
     end
-    hw.id, hw.range = id, range or hw.range or "week"
     local h, d = ns.History(id), ns.Item(id)
+    hw.id, hw.range = id, range or (h and h.boe and "month") or hw.range or "week"            -- 212: BoEs have days, not hours
     hw.title:SetText(ns.GoodName(id) .. " |cffaaaaaaprice history|r")
     hw.week.face:SetColorTexture(unpack(hw.range == "week" and { ns.Face() } or { .24, .25, .27, .95 }))
     hw.month.face:SetColorTexture(unpack(hw.range == "month" and { ns.Face() } or { .24, .25, .27, .95 }))

@@ -5,11 +5,13 @@ local report                                                       -- 92: a repo
 local sellPage, drawSell, fitSell, layoutDetail                     -- 118: the Sell page, defined further down
 local INVEST_ROWS = 7
 local ROWS, AUCTION_ROWS, STOCK_ROWS, SHOP_ROWS, TRADE_ROWS, BANK_ROWS, CRAFT_ROWS = 7, 7, 7, 5, 5, 5, 5                       -- how many fit, worked out from the window's size
-local LABEL = { vendor = "Vendor flip", deal = "Deal", craft = "Craft", route = "Other house", disenchant = "Disenchant", timing = "Day of week", trend = "Rising", gap = "Price gap", cycle = "Daily cycle", timed = "Buy and hold" }
+local LABEL = { reset = "Buy out", buyde = "Buy to disenchant", vendor = "Vendor flip", deal = "Deal", craft = "Craft", route = "Other house", disenchant = "Disenchant", timing = "Day of week", trend = "Rising", gap = "Price gap", cycle = "Daily cycle", timed = "Buy and hold" }
 -- What each kind of trade is, in a line.
 local KINDTEXT = {
     timed = "Buy now and sell within the time you pick.",
     deal = "Listed well under its usual price: buy it and relist near the usual.",
+    reset = "Only one or two listed, well under usual: buy them out and relist at the usual price. Risky: it fails if someone lists below you.",
+    buyde = "Gear listed under what disenchanting it gives at the Arcane Salvager: buy it and disenchant it.",
     vendor = "A vendor pays more than it's listed for.",
     gap = "A few cheap ones sit under a big gap: buy those and relist just under the next.",
     cycle = "Cheaper at certain hours: buy at the low hour, sell at the high one.",
@@ -76,7 +78,7 @@ local function chanceRow(x)
         start = start:gsub("%.%. $", ". ")
         why = start ~= "" and x[1] == "craft" and start:gsub("%s+$", "") or start .. why:gsub("^[%a ]+: ", "")
     end
-    local can = x[1] ~= "craft" and x[1] ~= "disenchant" and x[1] ~= "route"
+    local can = x[1] ~= "craft" and x[1] ~= "disenchant" and x[1] ~= "route" and x[1] ~= "buyde"      -- 214: gear is bought on the Browse tab
     local rough = can and ns.Rough(x[2])
     local row = { c = x, strat = x[1], id = x[2], name = d and d.name or ns.GoodName(x[2]), kind = LABEL[x[1]] or x[1], limit = limit, price = limit, sell = x[4], cap = x[5], units = x[5], profit = x[6], risk = x[8], can = can, vendor = x[1] == "vendor",
         key = "c:" .. x[1] .. ":" .. x[2], days = ns.HOLD_DAYS[x[1]] or 3, prof = x[11], recipe = state, who = who,
@@ -120,7 +122,8 @@ local function tradeRows(F)
     local function keep(r)
         -- 188: crafts only when one of your characters knows the recipe (or hasn't had that window read yet); the rest are on
         -- Crafting > Recipes. Make-and-disenchant also needs an enchanter with the skill to disenchant it.
-        if r.strat == "disenchant" and not ns.CanDisenchant(r.id) then return end
+        if (r.strat == "disenchant" or r.strat == "buyde") and not ns.CanDisenchant(r.id) then return end
+        if r.strat == "reset" and num(r.limit) * num(r.units) > num(ns.T("maxSpend")) then return end      -- 215: within your Gold limits for one trade
         -- 210: a craft on a cooldown: one use at a time, only when it's ready, and its profit less what the cooldown could earn instead
         if (r.strat == "craft" or r.strat == "disenchant") and ns.CooldownFor then
             local c = ns.CooldownFor(r.id)
@@ -558,6 +561,13 @@ local function pricePane(page, invest, host)
         q.levels = levels
         local d = id and ns.Item(id)
         local usual = d and d.usual > 0 and d.usual or nil
+        local boeU = id and not usual and ns.Boe and ns.Boe(id)                    -- 212: a BoE's usual price
+        if boeU then usual = boeU.usual end
+        if id and q.name and q.name:find("^Item %d+$") then q.name = ns.GoodName(id) end   -- 213: once the game has loaded it
+        if q.colHeads and #q.colHeads == 5 then
+            local heads = data and not data.stack and { "Price", "Qty", "Listing", "Cost", "vs usual" } or { "Price each", "Here", "Total", "Cost", "vs usual" }
+            for k, h in ipairs(q.colHeads) do h:SetText(heads[k]) end
+        end
         if not id then
             q.info:SetText(invest and "Type an item to buy to resell. It goes on Investments with the price you'll sell at and when by. Items the Trades page suggests come with its target filled in."
                 or "Type an item to see what it costs now and buy it. These buys are for you: they never go on Investments.")
@@ -570,18 +580,25 @@ local function pricePane(page, invest, host)
             local when = q.checking and "Checking live prices..." or data.from == "live" and ("Live at %s."):format(date("%H:%M", data.at))
                 or ("From %s at %s (%s).%s"):format(data.from == "your scan" and "your scan" or "the price update", date("%H:%M", num(data.at)), ns.AgeText(num(data.at)), ns.atAuctionHouse and " Press Check for live prices." or " Live at the auction house.")
             if not data.stack then when = when .. " |cffffb060It doesn't stack: buy it on the game's Browse tab.|r" end
+            local boe = ns.BoeAdvice and ns.BoeAdvice(id, levels[1] and levels[1][1] or nil)        -- 212: gearing advice
+            if boe then when = when .. "\n" .. boe end
             if invest and q.trade then when = when .. " " .. q.trade.from .. "." end
             q.info:SetText(table.concat(bits, ", ") .. ". " .. when)
         end
         local n = tonumber(q.n:GetText() or "") or 0
         local run, cost = 0, 0
+        if data and not data.stack and #levels > 0 then                    -- 213: one row a listing; each is bought on its own
+            local one = {}
+            for _, l in ipairs(levels) do for _ = 1, math.min(num(l[2]), 10) do if #one < #q.lv then one[#one + 1] = { l[1], 1 } end end end
+            levels = one
+        end
         for i, r in ipairs(q.lv) do
             local l = levels[i]
             r:SetShown(r.wanted and l ~= nil)
             if l then
                 run, cost = run + l[2], cost + l[1] * l[2]
                 local vs = usual and (l[1] / usual - 1)
-                r.cell[1]:SetText(ns.Money(l[1])); r.cell[2]:SetText(tostring(l[2])); r.cell[3]:SetText(tostring(run)); r.cell[4]:SetText(ns.Money(cost))
+                r.cell[1]:SetText(ns.Money(l[1])); r.cell[2]:SetText(tostring(l[2])); r.cell[3]:SetText(tostring(run)); r.cell[4]:SetText(ns.Money(data.stack and cost or l[1]))
                 r.cell[5]:SetText(vs and ((vs <= 0 and "|cff8fd0ae" or "|cffffb060") .. (vs > 0 and "+" or "") .. math.floor(vs * 100 + (vs >= 0 and .5 or -.5)) .. "%|r") or "–")
                 local inside = n > 0 and run - l[2] < n
                 if inside then r.bg:SetColorTexture(.2, .4, .3, .35) else r.bg:SetColorTexture(1, 1, 1, i % 2 == 0 and .03 or 0) end
@@ -1224,7 +1241,7 @@ local function boardPage()
             local unread = x.trade and x.trade.recipe == "unread"
             local who = x.act == "Make" and x.who and (unread and (" |cffffb060(open %s's %s window to check)|r"):format(x.who, x.trade.prof or "profession")
                 or " |cffaaaaaa(" .. x.who .. ")|r") or ""                                                                  -- 188: who makes it
-            local de = x.trade and x.trade.strat == "disenchant" and " |cffc8a0ff→ disenchant at the Salvager|r" or ""  -- 191
+            local de = x.trade and (x.trade.strat == "disenchant" or x.trade.strat == "buyde") and " |cffc8a0ff→ disenchant at the Salvager|r" or ""  -- 191, 214
             return grey(x, "|cffffffff" .. x.name .. "|r" .. who .. de .. (x.new and " |cff66ccffNew|r" or "") .. (x.moved and " |cffffb060Moved|r" or "")) end },
         { "n", "Amount", wide = 44, keep = 6, right = true, get = function(x) return x.n and grey(x, tostring(x.n)) or "" end },
         { "price", "Price", wide = 70, keep = 5, right = true, get = function(x) if x.act == "Learn" then return x.price and "recipe " .. ns.Money(x.price) or "" end; if x.act == "Make" then return x.cost and grey(x, "costs " .. ns.Money(x.cost)) or "" end; if x.act == "Buy" then return x.limit and grey(x, "up to " .. ns.Money(x.limit)) or "" end; return x.price and grey(x, ns.Money(x.price)) or "" end },
@@ -1267,7 +1284,7 @@ local function boardPage()
         item = function(x) return not x.heading and not x.fold and num(x.id) > 0 and not x.speculative and x.id or false end,
         buttons = {
             { function(x) local o = ns.Offer(); if x.act == "Buy" then return o and o.id == x.id and o.stage == "offer" and "Confirm" or "Buy" end; return x.act == "Make" and "Make" or "Post" end,
-              function(x) return not x.heading and not x.fold and not x.dropped and not x.stale and (x.held or x.part == 1 and (x.act == "Make" or x.act == "Buy" and ns.atAuctionHouse)) end,
+              function(x) return not x.heading and not x.fold and not x.dropped and not x.stale and (x.held or x.part == 1 and (x.act == "Make" or x.act == "Buy" and ns.atAuctionHouse and not (x.trade and x.trade.strat == "buyde"))) end,
               function(x)
                   if x.act == "Make" then said = ns.AddJob(x.id, num(x.n), "Action board"); ns.Refresh()
                   elseif x.act == "Buy" then ns.TradeBuy(x.trade or x.cycle, say(B))

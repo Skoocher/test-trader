@@ -2,6 +2,7 @@
 import copy, json, os, shutil, sys, time, zlib
 from tracker import addon, analysis, calibrate, catalog, daily, gather, gear, listing, news, movement, seed, strategies, timed, workshop
 from tracker import events as calendar
+from tracker import iteminfo
 from tracker.blizzard import ApiError, Blizzard
 from tracker.store import Store, read, write
 
@@ -128,8 +129,21 @@ def dmf_prices(raw):
     return out
 
 
+def gear_step(data, raw, ts, fresh, item, cat):
+    """212, 214: gear that doesn't stack: a month of daily prices and early sales, and what each piece is (read a few hundred a
+    run, kept in item_facts.json). Puts what the suggestions need into cat. Returns (history, found, facts)."""
+    past = read(os.path.join(data, "gear-history.json"), {})
+    found = gear.scan(raw)
+    if fresh: gear.remember(past, found, ts // 86400, raw)
+    facts = read(os.path.join(data, "item_facts.json"), {})
+    order = sorted(found, key=lambda i: -found[i][1])
+    if iteminfo.fill(facts, order, item): write(os.path.join(data, "item_facts.json"), facts)
+    cat["gearfound"], cat["item_facts"], cat["gearbooks"] = found, facts, {i: v for i, v in gear.all_books(raw).items() if i in found}
+    return past, found, facts
+
+
 def publish(folder, summary):
-    write(os.path.join(folder, "data", "summary.json"), {k: v for k, v in summary.items() if k not in ("books", "makes", "gather", "plain", "lots", "hist")})
+    write(os.path.join(folder, "data", "summary.json"), {k: v for k, v in summary.items() if k not in ("books", "makes", "gather", "plain", "lots", "hist", "boe")})
     shutil.copy(os.path.join(ROOT, "web", "index.html"), os.path.join(folder, "index.html"))
     owner, _, repo = os.environ.get("GITHUB_REPOSITORY", "").partition("/")
     url = "" if not repo else f"https://{owner.lower()}.github.io/" + ("" if repo.lower() == owner.lower() + ".github.io" else repo + "/")
@@ -209,11 +223,12 @@ def main(folder="site"):
     store.trim()
     told = news.update(read(os.path.join(data, "news.json"), {}), int(time.time()), {i: (d["name"], d["cat"]) for i, d in cat["items"].items()},
                        gather.load({i: d["name"] for i, d in cat["items"].items()})["scarce"]) if cfg["blizzard_news"] else {}
+    past, found, facts = gear_step(data, raw, ts, fresh, api.item, cat)
     summary = summarise(store, cat, cfg, record, other, rates=bulk.get("rates"), told=told)
+    summary["boe"] = gear.boe(past, facts, ts // 86400)
     summary["seed"] = dict(done=len(began.get("done", [])), total=began.get("total", 0), off=began.get("off"))
     summary["dmf"] = dmf_prices(raw)
-    past = read(os.path.join(data, "gear-history.json"), {})
-    wares = gear.build(cat, raw, past, ts)
+    wares = gear.build(cat, raw, past, ts, found)
     began["built"] = edition()
     if fresh:
         store.save(); write(os.path.join(data, "record.json"), record); write(os.path.join(data, "gear-history.json"), past)

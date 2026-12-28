@@ -1324,3 +1324,20 @@ class Release150(unittest.TestCase):
         self.assertIn("Miké can make it", words); self.assertIn("2 days cooldown", words); self.assertIn("11 takes 11 uses", words)
         self.assertIn("Earth to Water", words); self.assertEqual(verdict, "some")
         words, verdict = self.e("NS.CooldownVerdict(700, 1, 110000)"); self.assertEqual(verdict, "buy")          # saves 1g, the cooldown is worth 1g 80s
+
+
+class Release151(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # 212: BoE price history and gearing advice; never in trading.
+    def test_boe_advice(self):
+        self.x("MarketTrader_Data.boe = { [900] = { 60000, 3, 80000, 55000, 99000, 6, 3, 4, 2, 28, '80000,80000,60000,70000' } }")
+        a = self.e("NS.BoeAdvice(900)")
+        self.assertIn("Usually 8g", a); self.assertIn("a good time to buy", a); self.assertIn("Usually cheapest on Sunday", a)
+        h = self.e("NS.History(900)"); self.assertTrue(h.boe); self.assertEqual(h.daily[28], 70000)
+        self.assertFalse(any(r.id == 900 for r in self.e("(NS.BoardRows())").values() if not r.heading))
+
+    # 215: buy-outs are always marked Risky.
+    def test_reset_risky(self):
+        self.x("MarketTrader_Data.evidence = { ['reset:700'] = { 3, 1, 1, 30, 0, 0, 'ok' } }")
+        self.assertIn("Risky", self.e("PLAIN(NS.EvidenceLabel(NS.Evidence('reset', 700)))"))

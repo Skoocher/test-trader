@@ -22,6 +22,8 @@ function ns.GoodName(id)
     if d and not d.name:find("^Item %d+$") then return d.name end
     local seen = ns.DB.names[id] or ns.Plain(C_Item.GetItemInfo(id))
     if seen and seen ~= "" then ns.DB.names[id] = ns.clean(seen); return ns.DB.names[id] end
+    -- 213: the game hasn't loaded it yet: ask, and the window redraws when it arrives
+    if C_Item.RequestLoadItemDataByID and not (ns.asked or {})[id] then ns.asked = ns.asked or {}; ns.asked[id] = true; pcall(C_Item.RequestLoadItemDataByID, id) end
     return n or ns.NameOf(id)
 end
 
@@ -376,6 +378,34 @@ function ns.ItemSuggest(words, most)
     for k = #out, (most or 6) + 1, -1 do out[k] = nil end
     return out
 end
+-- 212: what's known about a BoE piece worth 5g or more (price history and gearing only), or nil.
+-- { low, n, usual, lo, hi, cheap (weekday, Monday 0, or -1), held, weeks, sold7, days, line = { daily prices } }
+function ns.Boe(id)
+    local b = MarketTrader_Data.boe and MarketTrader_Data.boe[id]
+    if not b then return nil end
+    local line = {}
+    for v in tostring(b[11] or ""):gmatch("%d+") do line[#line + 1] = tonumber(v) end
+    return { low = num(b[1]) > 0 and b[1] or nil, n = b[2], usual = b[3], lo = b[4], hi = b[5], cheap = b[6], held = b[7], weeks = b[8], sold7 = b[9], days = b[10], line = line }
+end
+-- 212: the gearing advice for one BoE piece, in a sentence or two.
+function ns.BoeAdvice(id, now)
+    local b = ns.Boe(id)
+    if not b then return nil end
+    now = now or b.low
+    local t = { ("Usually %s; this month %s to %s."):format(ns.Money(b.usual), ns.Money(b.lo), ns.Money(b.hi)) }
+    if now and b.usual > 0 then
+        local off = now / b.usual - 1
+        if off <= -.10 then t[#t + 1] = ("|cff8fd0aeCheapest now %s, %d%% under usual: a good time to buy.|r"):format(ns.Money(now), math.floor(-off * 100 + .5))
+        elseif off >= .15 then t[#t + 1] = ("|cffffb060Cheapest now %s, %d%% over usual: wait if you can.|r"):format(ns.Money(now), math.floor(off * 100 + .5))
+        else t[#t + 1] = ("Cheapest now %s, about its usual."):format(ns.Money(now)) end
+    end
+    if num(b.cheap) >= 0 then t[#t + 1] = ("Usually cheapest on %s (held %d of %d weeks)."):format(ns.WEEKDAYS[b.cheap + 1], b.held, b.weeks)
+    elseif num(b.days) < 21 then t[#t + 1] = ("Not enough history for its cheapest day yet (%d days seen)."):format(b.days) end
+    if num(b.sold7) > 0 then t[#t + 1] = ("About %d sold in the last week; %d listed."):format(b.sold7, num(b.n))
+    else t[#t + 1] = ("%d listed; none seen selling this week."):format(num(b.n)) end
+    return table.concat(t, " ")
+end
+
 -- The levels to show: { levels = { { price, units } }, at = when, from = "live" | "scan" | "hourly", stack = can it be bought here }
 function ns.PaneLevels(id)
     local levels, rough = ns.Book(id)
