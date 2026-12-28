@@ -9,7 +9,7 @@ DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "addon", "M
 GAME = r"""
 T, MONEY, MAIL, HAVE, OWNED, SAID, HOOKS = 1797379200, 500000, {}, {}, {}, {}, {}
 function GetServerTime() return T end
-time, GetMoney = GetServerTime, function() return MONEY end
+time, GetMoney = function(t) if not t then return GetServerTime() end; return os.time(t) - os.time(os.date("!*t", 0)) end, function() return MONEY end   -- like the game: a table gives its time
 date = function(f, t) return os.date("!" .. f, t or T) end
 function UnitName() return "Tester" end
 function strsplit(sep, s) local o = {}; for p in (s .. sep):gmatch("(.-)%" .. sep) do o[#o + 1] = p end; return unpack(o) end

@@ -1194,10 +1194,12 @@ local function boardPage()
             if x.fold then return "" end
             if x.speculative then return "|cff999999No date|r" end
             if x.calendar then return x.at <= ns.now() and "|cff8fd0aeOn now|r" or ns.BoardWhen(x.at, ns.now()) end
-            if x.held then                                                       -- 198: when to post it, and how it stands
-                local st = x.hold and x.hold.status or ""
-                local due = x.hold and ns.InvestReady(x.hold)
-                return (due and "|cff8fd0aePost now|r" or "Post " .. ns.BoardWhen(x.at, ns.now()):gsub("^Today ", ""):gsub("^Now", "now")) .. (st ~= "" and st ~= "Due" and (" |cffaaaaaa· " .. st .. "|r") or "")
+            if x.held then                                                       -- 198, 200, 202: when to post it, and why now
+                local p = x.post or {}
+                if p.ready then return "|cff8fd0aePost now|r |cffaaaaaa· " .. p.why .. "|r" end
+                if x.hold and x.hold.status == "Holding" then return "Hold to " .. ns.BoardWhen(x.at, ns.now()) end
+                if p.window and p.window:find("eve") then return "Post " .. p.window end
+                return "Post " .. ns.BoardWhen(p.at or x.at, ns.now()) .. (p.window and (" |cffaaaaaa(best " .. p.window .. ")|r") or "")
             end
             return grey(x, x.anyTime and (ns.BoardWhen(x.at, ns.now()):match("^%a+") .. " (any time)") or ns.BoardWhen(x.at, ns.now())) end },
         { "act", "Do", wide = 40, keep = 8, get = function(x) if x.heading or x.fold then return "" end; if x.calendar or x.speculative then return "|cff80c8ff" .. x.act .. "|r" end; return grey(x, (x.act == "Buy" and "|cff8fd0aeBuy|r" or x.act == "Make" and "|cffe0a0ffMake|r" or x.act == "Learn" and "|cff80c8ffLearn|r" or "|cffffd100Post|r")) end },
@@ -1215,11 +1217,11 @@ local function boardPage()
         { "price", "Price", wide = 70, keep = 5, right = true, get = function(x) if x.act == "Learn" then return x.price and "recipe " .. ns.Money(x.price) or "" end; if x.act == "Make" then return x.cost and grey(x, "costs " .. ns.Money(x.cost)) or "" end; if x.act == "Buy" then return x.limit and grey(x, "up to " .. ns.Money(x.limit)) or "" end; return x.price and grey(x, ns.Money(x.price)) or "" end },
         { "profit", "Profit", wide = 64, keep = 9, right = true, val = function(x) return num(x.profit) end, get = function(x) return x.profit and grey(x, ns.Signed(math.floor(x.profit))) or "" end },
         { "evidence", "Evidence", wide = 80, keep = 4, get = function(x) if x.heading or x.calendar or x.fold then return "" end; if x.speculative then return "|cff999999Speculative|r" end
-            if x.dropped then return "|cff999999" .. (x.short or "Dropped") .. "|r" end; if x.stale then return "|cff999999Over limit|r" end; if x.held then return "|cffaaaaaapaid " .. ns.Money(math.floor(num(x.hold and x.hold.each) + .5)) .. "|r" end; return ns.EvidenceLabel(x.evidence) end },
+            if x.dropped then return "|cff999999" .. (x.short or "Dropped") .. "|r" end; if x.stale then return "|cff999999Over limit|r" end; if x.held then return "|cffaaaaaapaid " .. ns.Money(math.floor(num(x.hold and x.hold.each) + .5)) .. (x.hold and x.hold.lots and #x.hold.lots > 1 and " avg" or "") .. "|r" end; return ns.EvidenceLabel(x.evidence) end },
     }, { name = "board", button = 60, nosort = true,
         heading = function(x) return x.heading and ("|cffd8c98a" .. tostring(x.name or "") .. "|r") or nil end,       -- 197: words, never true
         click = function(x) if x.fold then ns.DB.ui.showDropped = not ns.DB.ui.showDropped or nil; ns.Refresh() end end,      -- 185
-        state = function(x) return (x.dropped or x.stale) and nil or x.act == "Buy" and x.part == 1 and "good" or x.held and x.hold and ns.InvestReady(x.hold) and "warn" or nil end,
+        state = function(x) return (x.dropped or x.stale) and nil or x.act == "Buy" and x.part == 1 and "good" or x.held and x.post and x.post.ready and "warn" or nil end,
         tip = function(x)
             if x.fold then return "Dropped actions", { "Planned actions that stopped paying for a real reason: over the limit, the record stopped paying, or the new prices no longer make it pay. Click to show or hide them." } end
             if x.dropped then return x.name, { x.dropped .. "." } end
@@ -1241,6 +1243,10 @@ local function boardPage()
             if x.evidence then t[#t + 1] = ns.EvidenceLine(x.evidence) end
             local warn = x.act == "Buy" and x.n and num(x.n) > 0 and ns.RelistWarn(x.id, num(x.profit) / num(x.n)) or nil
             if warn then t[#t + 1] = warn end
+            if x.hold and x.hold.lots and #x.hold.lots > 1 then                                   -- 199: each lot
+                for _, l in ipairs(x.hold.lots) do t[#t + 1] = ("%d bought for %s each, %s."):format(math.floor(l.n + .5), ns.Money(math.floor(l.each + .5)), l.status) end
+            end
+            if x.post and x.post.deadline then t[#t + 1] = ("Plan ends %s."):format(date("%A %d %b %H:%M", x.post.deadline)) end
             if x.hold and x.hold.exit then for _, l in ipairs(x.hold.exit.lines) do t[#t + 1] = l end end
             for _, l in ipairs(ns.SpeculativeFor(x.id) or {}) do t[#t + 1] = l end
             return x.name, t
@@ -1248,14 +1254,17 @@ local function boardPage()
         item = function(x) return not x.heading and not x.fold and num(x.id) > 0 and not x.speculative and x.id or false end,
         buttons = {
             { function(x) local o = ns.Offer(); if x.act == "Buy" then return o and o.id == x.id and o.stage == "offer" and "Confirm" or "Buy" end; return x.act == "Make" and "Make" or "Post" end,
-              function(x) return not x.heading and not x.fold and not x.dropped and not x.stale and (x.act == "Post" and x.hold and ns.InvestReady(x.hold) or x.part == 1 and (x.act == "Make" or x.act == "Buy" and ns.atAuctionHouse)) end,
+              function(x) return not x.heading and not x.fold and not x.dropped and not x.stale and (x.held or x.part == 1 and (x.act == "Make" or x.act == "Buy" and ns.atAuctionHouse)) end,
               function(x)
                   if x.act == "Make" then said = ns.AddJob(x.id, num(x.n), "Action board"); ns.Refresh()
                   elseif x.act == "Buy" then ns.TradeBuy(x.trade or x.cycle, say(B))
                   else said = ns.ListInvestment(x.id); ns.Refresh() end
               end,
-              look = function(x) local o = ns.Offer(); if x.act == "Buy" and o and o.id == x.id and o.stage == "offer" then return o.warn and "warn" or nil end end,
-              tip = function(x) return x.act, { x.act == "Buy" and "First click asks the auction house for the price; Confirm buys." or x.act == "Make" and "Adds it to your crafting list; the shopping list gets what it needs." or "Puts it on the Sell page at its planned price." } end },
+              look = function(x) local o = ns.Offer(); if x.act == "Buy" and o and o.id == x.id and o.stage == "offer" then return o.warn and "warn" or nil end
+                  if x.held and not (x.post and x.post.ready) then return "warn" end end,                   -- posting before its time: you can, in orange
+              tip = function(x) return x.act, { x.act == "Buy" and "First click asks the auction house for the price; Confirm buys." or x.act == "Make" and "Adds it to your crafting list; the shopping list gets what it needs."
+                  or x.post and not x.post.ready and ("Puts it on the Sell page at its planned price. |cffffb060Early: its plan says %s; posting now will likely sell below the target or not at all.|r"):format(x.post.window or ns.BoardWhen(x.post.at, ns.now()))
+                  or "Puts it on the Sell page at its planned price." } end },
             { "Search", function(x) return not x.heading and not x.fold and not x.calendar and not x.speculative and ns.atAuctionHouse end, function(x) said = ns.ShopSearch(x.act == "Learn" and x.recipe and x.recipe.item or x.name); ns.Refresh() end,
               tip = function() return "Search", { "Shows it in the auction house window." } end } } })
 end

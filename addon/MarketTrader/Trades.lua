@@ -914,7 +914,7 @@ function ns.BoardRows()
         if math.abs((b.due or r.at) - r.at) > 3600 and part(r.at, now) < 3 then r.moved = ("Moved from %s"):format(whenText(b.due, now)) end
         b.due, b.seen, b.limit, b.name, b.act, b.id = r.at, now, r.limit, r.name, r.act, r.id
         b.n, b.price, b.profit, b.cost, b.ek = r.n, r.price, r.profit, r.cost, r.ek            -- 184: kept, to show if it's dropped
-        r.new = now - (b.first or now) < 2 * 3600
+        r.new = not r.held and now - (b.first or now) < 2 * 3600                     -- 203: not on your own goods
         r.part = r.held and 0 or part(r.at, now)                       -- 198: what you hold comes first, whenever it sells
         if r.act == "Buy" then
             local live = cheapestLive(r.id)
@@ -924,12 +924,31 @@ function ns.BoardRows()
     end
     -- 198: everything you hold with a plan, at the top, by when it sells (locked until you've sold it)
     local ok, inv = pcall(ns.Investments)
+    local byItem, order = {}, {}                                         -- 199: one row an item, its lots added together
     for _, h in ipairs(ok and inv and inv.rows or {}) do
-        local at = (h.status == "On track" or h.status == "Holding") and h.by or now
         if not h.noPlan then
-            add({ act = "Post", id = h.id, name = h.name, n = h.n, price = h.sell, at = at, profit = (num(h.sell) * cut - num(h.each)) * h.n,
-                note = h.say, overdue = h.status == "Overdue", evidence = nil, held = true, hold = h })
+            local g = byItem[h.id]
+            if not g then g = { lots = {} }; byItem[h.id] = g; order[#order + 1] = h.id end
+            g.lots[#g.lots + 1] = h
         end
+    end
+    local RANK = { Overdue = 1, Due = 2, ["Below break-even"] = 3, ["On track"] = 4, Holding = 5 }
+    for _, id in ipairs(order) do
+        local lots = byItem[id].lots
+        local first = lots[1]
+        local n, paid, profit, by = 0, 0, 0, math.huge
+        for _, h in ipairs(lots) do
+            n, paid = n + h.n, paid + num(h.each) * h.n
+            profit = profit + (num(h.sell) * cut - num(h.each)) * h.n
+            by = math.min(by, num(h.by))
+            if (RANK[h.status] or 9) < (RANK[first.status] or 9) then first = h end
+        end
+        local h = {}
+        for k, v in pairs(first) do h[k] = v end
+        h.n, h.each, h.by, h.lots = n, n > 0 and paid / n or 0, by, lots
+        local post = ns.PostPlan(h)                                      -- 200-202: when to post, and why now
+        add({ act = "Post", id = id, name = h.name, n = n, price = h.sell, at = post.ready and now or post.at, profit = profit,
+            note = h.say, overdue = h.status == "Overdue", evidence = nil, held = true, hold = h, post = post })
     end
     -- Buys from the suggestions (only those with evidence that shows)
     local okT, trades = pcall(ns.TradeRows, {})
@@ -1031,6 +1050,44 @@ function ns.BoardRows()
     end
     return rows, spend
 end
+-- 200-202. When to post something you hold, and whether now is the time and why.
+-- Weekly cycles: from 18:00 the evening before the dear day until 22:00 on it, so a listing is live on the day; that
+-- window makes it due whatever today's price (unless it's below break-even, then the exit plan says hold). Others: due,
+-- overdue or below break-even by its plan, or one of its best-selling hours with the deadline still ahead; otherwise the
+-- last of its best hours before the deadline, or a day before it.
+-- Returns { ready, why ("due", "overdue", "below break-even", "good hour"), at, window (words), deadline }.
+function ns.PostPlan(h)
+    local now = ns.now()
+    local out = { deadline = h.by }
+    local w = MarketTrader_Data.weekly and MarketTrader_Data.weekly[h.id]
+    if h.kind == "Weekly cycle" and w then
+        local t = date("*t", now); t.hour, t.min, t.sec = 18, 0, 0
+        local eve = time(t) + (((num(w[2]) - 1) - ns.Weekday(now)) % 7) * 86400     -- 18:00 the evening before the dear day
+        local close = eve + 28 * 3600                                                   -- 22:00 on the dear day
+        if now >= eve - 7 * 86400 and now < close - 7 * 86400 then eve, close = eve - 7 * 86400, close - 7 * 86400 end
+        out.window = ("%s eve–%s"):format(ns.WEEKDAYS[(num(w[2]) - 1) % 7 + 1]:sub(1, 3), ns.WEEKDAYS[num(w[2]) + 1]:sub(1, 3))
+        local below = h.exit and h.exit.below and not h.exit.holdTo
+        if now >= eve and now < close then out.ready, out.why, out.at = true, below and "below break-even" or "due", now
+        else out.at = eve end
+        if h.status == "Overdue" and not out.ready then out.ready, out.why = true, "overdue" end
+        if h.status == "Holding" then out.ready, out.why, out.at = false, nil, h.by end
+        return out
+    end
+    if h.status == "Due" then out.ready, out.why = true, "due"
+    elseif h.status == "Overdue" then out.ready, out.why = true, "overdue"
+    elseif h.status == "Below break-even" then out.ready, out.why = true, "below break-even"
+    elseif ns.SellsBestNow and ns.SellsBestNow(h.id) then out.ready, out.why = true, "good hour" end
+    local c = ns.CycleOf(h.id)
+    if c and num(c[5]) > 0 then                                      -- the last best hour before the deadline
+        local t = date("*t", h.by); t.hour, t.min, t.sec = num(c[4]), 0, 0
+        local at = time(t)
+        if at > h.by then at = at - 86400 end
+        out.at = math.max(now, at); out.window = ("%02d:00–%02d:00"):format(num(c[4]), (num(c[4]) + 3) % 24)
+    else out.at = math.max(now, h.by - 86400) end
+    if out.ready then out.at = now end
+    return out
+end
+
 -- 173: test realm notes that name this item, for hovers. A list of lines, or nil.
 function ns.SpeculativeFor(id)
     local out

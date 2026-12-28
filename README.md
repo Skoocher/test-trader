@@ -371,6 +371,14 @@ Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a 
 
 Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons are greyed (they still work; hover says why), as are buys the addon suggests waiting on. If a price at Confirm would push the craft under your least profit, or is more than 10% over what was expected, **Confirm** turns orange and its hover gives the numbers. Nothing comes off the list unless you remove it.
 
+## Your goods: one row each, and when to post (1.47)
+
+- **One row an item.** Lots of the same item are added together on the Action board (amount, average paid, profit for them all); hover lists each lot and when the plan ends.
+- **When to post, not the deadline.** Weekly cycles say their window, "Post Wed eve–Thu" (18:00 the evening before the dear day until 22:00 on it), and are due in it whatever today's price; below break-even it says so and the exit plan decides. Others say the time to post, with their best hours.
+- **Post now says why:** due, overdue, below break-even, or a good hour (one of its best-selling hours, with the deadline still ahead).
+- **You can always post.** Every holding has a Post button; before its time the button is orange and the hover says what its plan says.
+- No "New" tag on your own goods.
+
 ## Board fixes (1.46)
 
 - **The board draws properly.** Its section headings (and the Shopping list's "Ingredients for…" heading) were handed to the game as a yes/no value instead of words, which stopped the table filling in: it looked empty until you scrolled, or showed repeated rows. Headings are words now, a row that fails to draw no longer stops the others, and the tests reject non-text the way the game does.

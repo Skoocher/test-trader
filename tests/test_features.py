@@ -1249,3 +1249,21 @@ class Release146(unittest.TestCase):
         self.x("NS.Open('main')")
         self.assertEqual(self.e("PLAIN(MarketTraderFrame.Board.table.rows[1].cells[1].text)"), "Your goods")
         self.assertIn("Post", self.e("PLAIN(MarketTraderFrame.Board.table.rows[2].cells[1].text)"))
+
+    # 199-203: one row an item; weekly cycles say their window and are due in it; Post now says why; posting early is allowed.
+    def test_your_goods_rows(self):
+        self.x("""local wd = NS.Weekday(); NS.TradeRows = function() return {} end; NS.TodayPrice = function() return 4000 end
+            MarketTrader_Data.weekly = { [700] = { (wd + 5) % 7, (wd + 3) % 7, 24.5, 3, 3, 5000, 6200, 1, 'ok' }, [702] = { (wd + 6) % 7, wd, 24.5, 3, 3, 5000, 6200, 1, 'ok' } }
+            local function lot(id, n, each, status) return { id = id, name = 'G' .. id, n = n, each = each, sell = 6200, nowEach = 5000, by = T + 3 * 86400, status = status, kind = 'Weekly cycle' } end
+            NS.Investments = function() return { rows = { lot(700, 18, 2099, 'On track'), lot(700, 1, 1994, 'On track'), lot(702, 20, 1055, 'On track') } } end""")
+        rows = [r for r in self.e("(NS.BoardRows())").values() if r.held]
+        sac = [r for r in rows if r.id == 700][0]
+        self.assertEqual(sac.n, 19); self.assertAlmostEqual(sac.hold.each, (18 * 2099 + 1994) / 19, places=3); self.assertFalse(sac.new)
+        self.assertFalse(sac.post.ready); self.assertIn("eve", sac.post.window)
+        today = [r for r in rows if r.id == 702][0]
+        hour = self.e("tonumber(date('%H'))")
+        if hour < 22: self.assertTrue(today.post.ready); self.assertEqual(today.post.why, "due")    # its dear day, before 22:00
+        self.x("NS.Open('main')")
+        cells = [self.e(f"PLAIN(MarketTraderFrame.Board.table.rows[{k}].cells[1].text)") for k in (2, 3)]
+        self.assertTrue(any(c.startswith("Post ") and "eve" in c for c in cells))
+        self.assertTrue(self.e("MarketTraderFrame.Board.table.rows[2].buttons[1]:IsShown()") and self.e("MarketTraderFrame.Board.table.rows[3].buttons[1]:IsShown()"))
