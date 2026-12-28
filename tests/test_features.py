@@ -1215,3 +1215,20 @@ class Release144(unittest.TestCase):
         self.assertEqual(self.e("#NS.LearnRows()"), 1)
         learn = [r for r in self.e("(NS.BoardRows())").values() if not r.heading and not r.fold and r.act == "Learn"]
         self.assertEqual(len(learn), 1); self.assertEqual(learn[0].price, 5000)
+
+
+class Release145(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # 195: a dropdown is as wide as its longest option.
+    def test_menu_fits(self):
+        self.x("NS.Open('main'); B = NS.Button(MarketTraderFrame, 'x', function() end); B:SetSize(80, 20); B:SetPoint('TOPLEFT', 0, 0)")
+        self.x("NS.Menu(B, { { 'Short', 1 }, { 'Wárr (Cooking 300, Enchanting 49, Engineering 225, First aid 300)', 2 } }, 1, function() end)")
+        self.assertTrue(self.e("NS.MenuShown()"))
+        self.assertGreater(self.e("NS.MenuBox():GetWidth()"), 300)
+        self.x("NS.CloseMenu(); NS.Menu(B, { { 'Short', 1 } }, 1, function() end)"); self.assertEqual(self.e("NS.MenuBox():GetWidth()"), self.e("170 * NS.TextScale()")); self.x("NS.CloseMenu()")
+
+    # 196: the craft's icon and reagent lines carry their item.
+    def test_detail_icon_tooltip(self):
+        self.x("NS.Open('main'); click('Crafting'); click('Professions')")
+        self.assertIsNotNone(self.e("MarketTraderFrame.Professions.P.detail.iconHit"))

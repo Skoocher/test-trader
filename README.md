@@ -371,6 +371,11 @@ Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a 
 
 Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons are greyed (they still work; hover says why), as are buys the addon suggests waiting on. If a price at Confirm would push the craft under your least profit, or is more than 10% over what was expected, **Confirm** turns orange and its hover gives the numbers. Nothing comes off the list unless you remove it.
 
+## Dropdowns and item tooltips (1.45)
+
+- **Dropdowns fit their options.** Every menu is as wide as its longest option (170 at least), with left-aligned labels, and opens to the left of its button when it would run off the screen.
+- **Item tooltips in the craft details.** Hovering the item icon at the top of a craft's details, or any reagent line under it, shows the game's item tooltip with Market Trader's price lines. Shift-click links it in chat; Ctrl-click opens its price history.
+
 ## Honest amounts, known recipes and the Salvager everywhere (1.44)
 
 **Action board.** Every suggestion that passes the evidence check is on the board (no cap); you choose which fit. A booked action is dropped only for a real reason (over its limit today, its record stopped paying, or the new prices no longer make it pay), keeps the amount and price it was booked with, and says why in the Evidence column. Dropped rows sit folded at the end of each section ("15 dropped (show)"; click to open). Sold holdings just leave the board. Early now reads **Early: untested** until a live practice trade is judged, then **Early (2 of 5)**. Crafts name who makes them; when a character's recipe list hasn't been read, the row and the note say whose window to open.

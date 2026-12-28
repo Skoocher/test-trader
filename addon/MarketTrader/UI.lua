@@ -1619,6 +1619,23 @@ local function profPanel(parent, embedded)
     d.regHead = text(d, "small"); d.regHead:SetText("|cffd8c98aReagents|r")
     d.reg = {}
     for i = 1, 8 do d.reg[i] = text(d, "small"); d.reg[i]:SetWordWrap(false) end
+    -- 196: the icon and each reagent line show the game's item tooltip; Shift-click links it, Ctrl-click its price history
+    local function hit(over)
+        local h = CreateFrame("Button", nil, d); h:SetAllPoints(over)
+        h:SetScript("OnEnter", function() if h.id then ns.ShowTip(h, nil, ns.GoodName(h.id), {}, h.id) end end)
+        h:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        h:SetScript("OnClick", function()
+            if not h.id then return end
+            if IsShiftKeyDown and IsShiftKeyDown() then
+                local link = select(2, C_Item.GetItemInfo(h.id))
+                if link and ChatEdit_InsertLink then ChatEdit_InsertLink(link) end
+            elseif IsControlKeyDown and IsControlKeyDown() and ns.ShowHistory then ns.ShowHistory(h.id) end
+        end)
+        return h
+    end
+    d.iconHit = hit(d.icon)
+    d.regHit = {}
+    for i = 1, 8 do d.regHit[i] = hit(d.reg[i]) end
     d.money = text(d, "small"); d.money:SetMaxLines(3)
     d.deLine = text(d, "small"); d.deLine:SetMaxLines(2)
     d.learn = text(d, "small"); d.learn:SetMaxLines(4)
@@ -1729,7 +1746,8 @@ local function profPanel(parent, embedded)
         local show = x ~= nil and (P.dh or 1) > 0
         d:SetShown((P.dh or 1) > 0)
         local lay = P.lay or {}
-        for _, f in ipairs({ d.icon, d.name, d.state, d.keepLabel, d.keep, d.track, d.create, d.count, d.createAll }) do f:SetShown(show) end
+        for _, f in ipairs({ d.icon, d.iconHit, d.name, d.state, d.keepLabel, d.keep, d.track, d.create, d.count, d.createAll }) do f:SetShown(show) end
+        if not show then for _, h in ipairs(d.regHit) do h:Hide() end end
         for _, f in ipairs({ d.effect, d.regHead, d.money, d.deLine, d.learn }) do f:SetShown(show and lay[f] ~= false) end
         for _, f in ipairs(d.reg) do f:SetShown(show and lay[f] or false) end
         showSaved(P.find, F.find)
@@ -1748,9 +1766,11 @@ local function profPanel(parent, embedded)
         d.state:SetText(stateWords(x))
         d.effect:SetText(ns.Effect(x.id) or "")
         local reg = ns.Reagents(x.id)
+        d.iconHit.id = x.id
         for i, f in ipairs(d.reg) do
             local g = reg[i]
             if i > 4 and #reg <= 4 then g = nil end
+            d.regHit[i].id = g and g.id or nil; d.regHit[i]:SetShown(g ~= nil)
             f:SetText(g and ("%s%d/%d|r %s · %s"):format(g.have >= g.need and "|cff8fd0ae" or "|cffffb060", g.have, g.need, g.name, g.from == "none" and "|cffffb060not for sale|r" or ns.Money(g.each) .. " " .. g.from) or "")
         end
         local makes = x.makes > 1 and (" (%d a craft)"):format(x.makes) or ""

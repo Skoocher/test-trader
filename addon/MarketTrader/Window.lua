@@ -386,27 +386,48 @@ function ns.Menu(anchor, options, current, pick, multi)
     menu:SetParent(anchor); menu:ClearAllPoints(); menu:SetPoint("TOPLEFT", UIParent, "TOPLEFT"); menu:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT")
     menu:SetFrameStrata("TOOLTIP"); menu.box:SetFrameStrata("TOOLTIP"); menu.box:SetFrameLevel(menu:GetFrameLevel() + 5)      -- 150: above tooltips
     GameTooltip:Hide()
-    menu.box:ClearAllPoints(); menu.box:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2); menu.box:SetSize(170 * t, #options * 22 * t + 6)
     for i, o in ipairs(options) do
         local b = menu.rows[i]
         if not b then b = ns.Button(menu.box, "", function(x) if not menu.multi then menu:Hide() end; menu.pick(x.value); if menu.multi then menu.paint() end end); menu.rows[i] = b end
-        b.value, b.words = o[2], o[1]; b:ClearAllPoints(); b:SetPoint("TOPLEFT", 3, -3 - (i - 1) * 22 * t); b:SetSize(170 * t - 6, 21 * t)
+        b.value, b.words = o[2], o[1]
         b:Show()
     end
     for i = #options + 1, #menu.rows do menu.rows[i]:Hide() end
     menu.pick, menu.multi, menu.current = pick, multi, current
+    -- 195: as wide as the longest option (170 at least), left-aligned, and on the screen
+    local wide = 170 * t
+    for i = 1, #options do
+        local b = menu.rows[i]
+        b:SetText(b.words)
+        local fs = b.GetFontString and b:GetFontString()
+        if fs and fs.GetStringWidth then wide = math.max(wide, (fs:GetStringWidth() or 0) + 24 + (multi and 16 or 0)) end
+    end
+    local sw = UIParent.GetWidth and UIParent:GetWidth() or 1920
+    wide = math.min(wide, sw - 20)
+    menu.box:ClearAllPoints()
+    local left = (anchor.GetLeft and anchor:GetLeft() or 0) * ((anchor.GetEffectiveScale and anchor:GetEffectiveScale() or 1) / (UIParent.GetEffectiveScale and UIParent:GetEffectiveScale() or 1))
+    if left + wide > sw then menu.box:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -2) else menu.box:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2) end
+    menu.box:SetSize(wide, #options * 22 * t + 6)
+    if menu.box.SetClampedToScreen then menu.box:SetClampedToScreen(true) end
+    for i = 1, #options do
+        local b = menu.rows[i]
+        b:ClearAllPoints(); b:SetPoint("TOPLEFT", 3, -3 - (i - 1) * 22 * t); b:SetSize(wide - 6, 21 * t)
+    end
     function menu.paint()
         for i = 1, #options do
             local b = menu.rows[i]
             local on
             if menu.multi then local set = type(menu.current) == "function" and menu.current() or menu.current or {}; on = b.value == nil and not next(set) or b.value ~= nil and set[b.value] else on = b.value == menu.current end
             b:SetText((menu.multi and b.value ~= nil and on and TICK or "") .. b.words)
+            local fs = b.GetFontString and b:GetFontString()
+            if fs then fs:ClearAllPoints(); fs:SetPoint("LEFT", b, "LEFT", 8, 0); if fs.SetJustifyH then fs:SetJustifyH("LEFT") end end
             if on then b.face:SetColorTexture(ns.Face()) else b.face:SetColorTexture(.16, .17, .19, .95) end
         end
     end
     menu.paint(); menu:Show()
 end
 function ns.CloseMenu() if menu then menu:Hide() end end
+function ns.MenuBox() return menu and menu.box end
 
 ---------------------------------------------------------------------------------------------------
 -- The small tab a collapsed window leaves at the edge of the screen, or on the auction house.
