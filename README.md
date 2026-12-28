@@ -371,6 +371,11 @@ Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a 
 
 Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons are greyed (they still work; hover says why), as are buys the addon suggests waiting on. If a price at Confirm would push the craft under your least profit, or is more than 10% over what was expected, **Confirm** turns orange and its hover gives the numbers. Nothing comes off the list unless you remove it.
 
+## Board fixes (1.46)
+
+- **The board draws properly.** Its section headings (and the Shopping list's "Ingredients for…" heading) were handed to the game as a yes/no value instead of words, which stopped the table filling in: it looked empty until you scrolled, or showed repeated rows. Headings are words now, a row that fails to draw no longer stops the others, and the tests reject non-text the way the game does.
+- **Your goods first.** Everything you hold with a plan is at the top of the Action board, by when it sells: "Post now" with the Post button when it's due, otherwise "Post Thu 23:00" and its status, with what you paid.
+
 ## Dropdowns and item tooltips (1.45)
 
 - **Dropdowns fit their options.** Every menu is as wide as its longest option (170 at least), with left-aligned labels, and opens to the left of its button when it would run off the screen.

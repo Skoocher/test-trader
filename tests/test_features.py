@@ -1080,8 +1080,10 @@ class Release141(unittest.TestCase):
         self.assertEqual(len(gone), 1); self.assertIn("Dropped", gone[0].dropped); self.assertEqual(gone[0].n, now[0].n)   # 184: its figures
         self.assertIn(gone[0].short, ("Over limit", "Stopped paying", "Not suggested"))
         self.x("MarketTraderDB.ui.showDropped = nil")
-        # the board opens first, with the colour key and the gold it would use
+        # the board opens first, with the colour key and the gold it would use; 197: its headings are words and every row draws
         self.x("NS.Open('main')"); self.assertTrue(self.e("MarketTraderFrame.Board:IsShown()"))
+        self.assertEqual(self.e("PLAIN(MarketTraderFrame.Board.table.rows[1].cells[1].text)"), "Now")
+        self.assertTrue(self.e("MarketTraderFrame.Board.table.rows[2]:IsShown()")); self.assertFalse(self.e("MarketTraderFrame.Board.table.warned or false"))
         note = self.e("PLAIN(MarketTraderFrame.Board.note.text)")
         self.assertIn("to do now", note); self.assertIn("do it · caution · don't", self.e("PLAIN(MarketTraderFrame.Board.pages.text)"))
 
@@ -1232,3 +1234,18 @@ class Release145(unittest.TestCase):
     def test_detail_icon_tooltip(self):
         self.x("NS.Open('main'); click('Crafting'); click('Professions')")
         self.assertIsNotNone(self.e("MarketTraderFrame.Professions.P.detail.iconHit"))
+
+
+class Release146(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # 198: what you hold comes first, under Your goods, whenever it sells.
+    def test_your_goods_first(self):
+        self.x("""local wd = NS.Weekday(); NS.TradeRows = function() return {} end; NS.TodayPrice = function() return 4000 end
+            MarketTrader_Data.weekly = { [700] = { wd, (wd + 3) % 7, 24.5, 3, 3, 5000, 6200, 1, '3 of 3 paid' } }
+            NS.Investments = function() return { rows = { { id = 701, name = 'Silverleaf', n = 5, each = 300, sell = 900, nowEach = 500, by = T + 5 * 86400, status = 'On track' } } } end""")
+        rows = list(self.e("(NS.BoardRows())").values())
+        self.assertEqual(rows[0].name, "Your goods"); self.assertEqual(rows[1].id, 701); self.assertTrue(rows[1].held)
+        self.x("NS.Open('main')")
+        self.assertEqual(self.e("PLAIN(MarketTraderFrame.Board.table.rows[1].cells[1].text)"), "Your goods")
+        self.assertIn("Post", self.e("PLAIN(MarketTraderFrame.Board.table.rows[2].cells[1].text)"))

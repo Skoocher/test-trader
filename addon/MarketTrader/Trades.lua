@@ -915,18 +915,18 @@ function ns.BoardRows()
         b.due, b.seen, b.limit, b.name, b.act, b.id = r.at, now, r.limit, r.name, r.act, r.id
         b.n, b.price, b.profit, b.cost, b.ek = r.n, r.price, r.profit, r.cost, r.ek            -- 184: kept, to show if it's dropped
         r.new = now - (b.first or now) < 2 * 3600
-        r.part = part(r.at, now)
+        r.part = r.held and 0 or part(r.at, now)                       -- 198: what you hold comes first, whenever it sells
         if r.act == "Buy" then
             local live = cheapestLive(r.id)
             if live and r.limit and live > r.limit then r.stale = ("Live price %s, over the %s limit: no longer pays"):format(ns.Money(live), ns.Money(r.limit)) end
         end
         out[#out + 1] = r
     end
-    -- What you hold with a plan: sell it when it's due (locked until you've sold it)
+    -- 198: everything you hold with a plan, at the top, by when it sells (locked until you've sold it)
     local ok, inv = pcall(ns.Investments)
     for _, h in ipairs(ok and inv and inv.rows or {}) do
         local at = (h.status == "On track" or h.status == "Holding") and h.by or now
-        if at <= now + 7 * 86400 then
+        if not h.noPlan then
             add({ act = "Post", id = h.id, name = h.name, n = h.n, price = h.sell, at = at, profit = (num(h.sell) * cut - num(h.each)) * h.n,
                 note = h.say, overdue = h.status == "Overdue", evidence = nil, held = true, hold = h })
         end
@@ -996,7 +996,7 @@ function ns.BoardRows()
     end)
     -- the three parts as headings
     local rows, last = {}, nil
-    local TITLE = { "Now", "Next 24 hours", "This week", "Coming up" }
+    local TITLE = { [0] = "Your goods", "Now", "Next 24 hours", "This week", "Coming up" }
     local spend = 0
     local open = ns.DB.ui and ns.DB.ui.showDropped
     local function fold(p, dropped)                                         -- 185: "15 dropped (show)", at the end of its part

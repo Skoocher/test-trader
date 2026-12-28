@@ -1194,6 +1194,11 @@ local function boardPage()
             if x.fold then return "" end
             if x.speculative then return "|cff999999No date|r" end
             if x.calendar then return x.at <= ns.now() and "|cff8fd0aeOn now|r" or ns.BoardWhen(x.at, ns.now()) end
+            if x.held then                                                       -- 198: when to post it, and how it stands
+                local st = x.hold and x.hold.status or ""
+                local due = x.hold and ns.InvestReady(x.hold)
+                return (due and "|cff8fd0aePost now|r" or "Post " .. ns.BoardWhen(x.at, ns.now()):gsub("^Today ", ""):gsub("^Now", "now")) .. (st ~= "" and st ~= "Due" and (" |cffaaaaaa· " .. st .. "|r") or "")
+            end
             return grey(x, x.anyTime and (ns.BoardWhen(x.at, ns.now()):match("^%a+") .. " (any time)") or ns.BoardWhen(x.at, ns.now())) end },
         { "act", "Do", wide = 40, keep = 8, get = function(x) if x.heading or x.fold then return "" end; if x.calendar or x.speculative then return "|cff80c8ff" .. x.act .. "|r" end; return grey(x, (x.act == "Buy" and "|cff8fd0aeBuy|r" or x.act == "Make" and "|cffe0a0ffMake|r" or x.act == "Learn" and "|cff80c8ffLearn|r" or "|cffffd100Post|r")) end },
         { "name", "Item", wide = 130, keep = 99, get = function(x)
@@ -1210,11 +1215,11 @@ local function boardPage()
         { "price", "Price", wide = 70, keep = 5, right = true, get = function(x) if x.act == "Learn" then return x.price and "recipe " .. ns.Money(x.price) or "" end; if x.act == "Make" then return x.cost and grey(x, "costs " .. ns.Money(x.cost)) or "" end; if x.act == "Buy" then return x.limit and grey(x, "up to " .. ns.Money(x.limit)) or "" end; return x.price and grey(x, ns.Money(x.price)) or "" end },
         { "profit", "Profit", wide = 64, keep = 9, right = true, val = function(x) return num(x.profit) end, get = function(x) return x.profit and grey(x, ns.Signed(math.floor(x.profit))) or "" end },
         { "evidence", "Evidence", wide = 80, keep = 4, get = function(x) if x.heading or x.calendar or x.fold then return "" end; if x.speculative then return "|cff999999Speculative|r" end
-            if x.dropped then return "|cff999999" .. (x.short or "Dropped") .. "|r" end; if x.stale then return "|cff999999Over limit|r" end; if x.held then return "|cffaaaaaaYou hold it|r" end; return ns.EvidenceLabel(x.evidence) end },
+            if x.dropped then return "|cff999999" .. (x.short or "Dropped") .. "|r" end; if x.stale then return "|cff999999Over limit|r" end; if x.held then return "|cffaaaaaapaid " .. ns.Money(math.floor(num(x.hold and x.hold.each) + .5)) .. "|r" end; return ns.EvidenceLabel(x.evidence) end },
     }, { name = "board", button = 60, nosort = true,
-        heading = function(x) return x.heading end,
+        heading = function(x) return x.heading and ("|cffd8c98a" .. tostring(x.name or "") .. "|r") or nil end,       -- 197: words, never true
         click = function(x) if x.fold then ns.DB.ui.showDropped = not ns.DB.ui.showDropped or nil; ns.Refresh() end end,      -- 185
-        state = function(x) return (x.dropped or x.stale) and nil or x.act == "Buy" and x.part == 1 and "good" or x.act == "Post" and x.part == 1 and "warn" or nil end,
+        state = function(x) return (x.dropped or x.stale) and nil or x.act == "Buy" and x.part == 1 and "good" or x.held and x.hold and ns.InvestReady(x.hold) and "warn" or nil end,
         tip = function(x)
             if x.fold then return "Dropped actions", { "Planned actions that stopped paying for a real reason: over the limit, the record stopped paying, or the new prices no longer make it pay. Click to show or hide them." } end
             if x.dropped then return x.name, { x.dropped .. "." } end
@@ -1243,7 +1248,7 @@ local function boardPage()
         item = function(x) return not x.heading and not x.fold and num(x.id) > 0 and not x.speculative and x.id or false end,
         buttons = {
             { function(x) local o = ns.Offer(); if x.act == "Buy" then return o and o.id == x.id and o.stage == "offer" and "Confirm" or "Buy" end; return x.act == "Make" and "Make" or "Post" end,
-              function(x) return not x.heading and not x.dropped and not x.stale and x.part == 1 and (x.act == "Post" and ns.InvestReady(x.hold) or x.act == "Make" or x.act == "Buy" and ns.atAuctionHouse) end,
+              function(x) return not x.heading and not x.fold and not x.dropped and not x.stale and (x.act == "Post" and x.hold and ns.InvestReady(x.hold) or x.part == 1 and (x.act == "Make" or x.act == "Buy" and ns.atAuctionHouse)) end,
               function(x)
                   if x.act == "Make" then said = ns.AddJob(x.id, num(x.n), "Action board"); ns.Refresh()
                   elseif x.act == "Buy" then ns.TradeBuy(x.trade or x.cycle, say(B))
@@ -2711,7 +2716,7 @@ local function build()
             if x.head then return x.profit and ns.Signed(math.floor(x.profit)) or "" end
             return x.how == "vendor" and "|cffaaaaaavendor|r" or num(x.top) > 0 and ns.Money(x.top) or "–" end },
     }, { name = "shoplist", button = 60,
-        heading = function(x) return x.heading end,
+        heading = function(x) return x.heading and ("|cffd8c98a" .. tostring(x.name or "") .. "|r") or nil end,       -- 197: words, never true
         state = function(x) return x.head and (x.done and "good" or nil) or x.part and x.buy == 0 and "good" or nil end,
         tip = function(x)
             if x.head then return x.name, { ("%d to make; ingredients %s."):format(x.plan and x.plan.makes or x.n, ns.Money(x.cost)), x.profit and ("Sells for about %s after the cut and the ingredients."):format(ns.Signed(math.floor(x.profit))) or "No selling price yet.",

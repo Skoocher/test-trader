@@ -242,45 +242,50 @@ function ns.Table(parent, cols, o)
         end
         for i = 1, T.n do
             local r, x = T.rows[i], list[from + i]
-            r.x = x; r:SetShown(x ~= nil)
-            r.state = x and o.state and o.state(x) or nil
-            if x and o.selected then r.state = o.selected(x) and "sel" or r.state end
-            r.paint()
-            local head = x and o.heading and o.heading(x)
-            if x and T.xs[1] then                                                   -- a heading row spans the whole line
-                local f = r.cells[1]; f:ClearAllPoints(); f:SetPoint("TOPLEFT", T.xs[1][1] - T.x0, -1 * (T.t or 1))
-                f:SetSize(head and T.w - (T.side or 0) - (T.xs[1][1] - T.x0) - 4 or T.xs[1][2], (ROW - 2) * (T.t or 1))
-            end
-            if head then
-                for k, f in ipairs(r.cells) do f:SetShown(k == 1) end
-                r.cells[1]:SetText(head)
-                if r.box then r.box:Hide() end
-            elseif x then
-                for k, c in ipairs(cols) do r.cells[k]:SetShown(T.shown[k] and (k ~= boxCol or cols[k].plain) or false) end
-                for k, c in ipairs(cols) do if T.shown[k] then r.cells[k]:SetText(c.get(x) or "") end end
-                if r.box then
-                    local n = o.box(x)
-                    r.box:SetShown(n ~= nil and (not boxCol or T.shown[boxCol]) or false)
-                    if boxCol and cols[boxCol].plain then                                    -- no box: the number as text
-                        r.cells[boxCol]:SetShown(n == nil and T.shown[boxCol] or false); r.cells[boxCol]:SetText(n == nil and cols[boxCol].plain(x) or "")
-                    end
-                    if n and not r.box:HasFocus() then r.box:SetText(tostring(n)) end
+            local ok, err = pcall(T.fillRow, r, x)                           -- 197: one bad row never leaves the rest unfilled
+            if not ok then r.x = nil; r:SetShown(false); if not T.warned then T.warned = true; print("|cffff7060Market Trader:|r a row couldn't be drawn: " .. tostring(err)) end end
+        end
+    end
+    function T.fillRow(r, x)
+        r.x = x; r:SetShown(x ~= nil)
+        r.state = x and o.state and o.state(x) or nil
+        if x and o.selected then r.state = o.selected(x) and "sel" or r.state end
+        r.paint()
+        local head = x and o.heading and o.heading(x)
+        if x and T.xs[1] then                                                   -- a heading row spans the whole line
+            local f = r.cells[1]; f:ClearAllPoints(); f:SetPoint("TOPLEFT", T.xs[1][1] - T.x0, -1 * (T.t or 1))
+            f:SetSize(head and T.w - (T.side or 0) - (T.xs[1][1] - T.x0) - 4 or T.xs[1][2], (ROW - 2) * (T.t or 1))
+        end
+        if head then
+            for k, f in ipairs(r.cells) do f:SetShown(k == 1) end
+            r.cells[1]:SetText(tostring(head))
+            if r.box then r.box:Hide() end
+        elseif x then
+            for k, c in ipairs(cols) do r.cells[k]:SetShown(T.shown[k] and (k ~= boxCol or cols[k].plain) or false) end
+            for k, c in ipairs(cols) do if T.shown[k] then r.cells[k]:SetText(c.get(x) or "") end end
+            if r.box then
+                local n = o.box(x)
+                r.box:SetShown(n ~= nil and (not boxCol or T.shown[boxCol]) or false)
+                if boxCol and cols[boxCol].plain then                                    -- no box: the number as text
+                    r.cells[boxCol]:SetShown(n == nil and T.shown[boxCol] or false); r.cells[boxCol]:SetText(n == nil and cols[boxCol].plain(x) or "")
                 end
+                if n and not r.box:HasFocus() then r.box:SetText(tostring(n)) end
             end
-            if x then
-                for k, b in ipairs(o.buttons or {}) do
-                    local show = not b.show or b.show(x)
-                    r.buttons[k]:SetShown(show and true or false)
-                    if show then
-                        local look = b.look and b.look(x)
-                        local label = type(b.label) == "function" and b.label(x) or b.label
-                        r.buttons[k]:SetText(look == "dim" and "|cff808080" .. label .. "|r" or label)
-                        r.buttons[k].face:SetColorTexture(unpack(look == "dim" and { .13, .13, .14, .95 } or look == "warn" and { .58, .32, .06, .95 } or { .24, .25, .27, .95 }))
-                        r.buttons[k].look = look
-                    end
+        end
+        if x then
+            for k, b in ipairs(o.buttons or {}) do
+                local show = not b.show or b.show(x)
+                r.buttons[k]:SetShown(show and true or false)
+                if show then
+                    local look = b.look and b.look(x)
+                    local label = type(b.label) == "function" and b.label(x) or b.label
+                    r.buttons[k]:SetText(look == "dim" and "|cff808080" .. label .. "|r" or label)
+                    r.buttons[k].face:SetColorTexture(unpack(look == "dim" and { .13, .13, .14, .95 } or look == "warn" and { .58, .32, .06, .95 } or { .24, .25, .27, .95 }))
+                    r.buttons[k].look = look
                 end
             end
         end
+
     end
     T.tip = o.tip
     -- 115: a table's guide lines go with it, so another view's lines never show through.

@@ -95,7 +95,7 @@ function M:SetScript(e, f) self.scripts[e] = f end
 function M:RegisterEvent(e) FRAME = self end
 function M:CreateFontString() return new("Font", self) end
 function M:CreateTexture(_, layer) local t = new("Texture", self); t.layer = layer; return t end
-function M:SetText(t) self.text = t; if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self, false) end end
+function M:SetText(t) if t ~= nil and type(t) ~= "string" and type(t) ~= "number" then error("Usage: SetText(text): text must be a string, got " .. type(t), 2) end; self.text = t; if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self, false) end end      -- like the game: text only
 function M:GetText() return self.text end
 function M:SetFontObject(f) assert(f, "no font"); self.font = f end
 function M:SetNormalFontObject(f) assert(f); self.normal = f end
