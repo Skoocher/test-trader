@@ -87,24 +87,30 @@ if "horde" in books and "alliance" in books:
     for direction, frm, to in (("Horde → Alliance", H, A), ("Alliance → Horde", A, H)):
         for i in set(frm) & set(to):
             stock_to = sum(q for _, q in to[i])
+            if len(to[i]) < 3 or stock_to < 3: continue                     # one or two hopeful listings aren't a price
             n = max(1, min(20, stock_to // 10 or 1))                       # no more than a tenth of what's listed there
             c = cost(frm[i], n)
-            v = value(to[i])
+            v = min(value(to[i]), cost(to[i], 3) or value(to[i]))           # what you'd have to beat there: the cheapest few
             if not c or not v or c < 500: continue                           # nothing under 5s each
             p = (0.95 * v + c) / 1.85                                         # the Blackwater price that splits the profit evenly
             each = 0.85 * p - c
             if each <= 0 or v < c * 1.24: continue
-            rows.append(dict(direction=direction, id=i, name=nm(i), n=n, cost=round(c), sells=round(v), gap=round((v / c - 1) * 100),
+            bw = books.get("blackwater", (0, {}))[1].get(i)
+            rows.append(dict(direction=direction, id=i, name=nm(i), neutral=bw[0][0] if bw else None, n=n, cost=round(c), sells=round(v), gap=round((v / c - 1) * 100),
                              blackwater_price=round(p), each_share=round(each), profit_both=round(2 * each * n),
                              listed_there=stock_to, listings_there=len(to[i])))
 rows.sort(key=lambda r: -r["profit_both"])
+for r in rows[:60]:
+    if r["name"].startswith("Item "):
+        try: r["name"] = api.item_name(r["id"]) or r["name"]
+        except ApiError: pass
 out["rows"] = rows
 json.dump(out, open("compare.json", "w"), indent=1)
 
 def g(c): c = int(c); return f"{c // 10000}g {c // 100 % 100}s" if c >= 10000 else f"{c // 100}s {c % 100}c"
 lines = [f"## Horde vs Alliance, split through Blackwater ({len(rows)} items where the gap beats the costs)", "",
-         "| Direction | Item | Buy each | Sells for | Gap | List on Blackwater at | Each of you per unit | For n | Profit for both | Listed there |", "|---|---|---|---|---|---|---|---|---|---|"]
+         "| Direction | Item | Buy each | Sells for | Gap | List on Blackwater at | Each of you per unit | For n | Profit for both | Listed there | Cheapest on Blackwater |", "|---|---|---|---|---|---|---|---|---|---|---|"]
 for r in rows[:60]:
-    lines.append(f"| {r['direction']} | {r['name']} | {g(r['cost'])} | {g(r['sells'])} | {r['gap']}% | {g(r['blackwater_price'])} | {g(r['each_share'])} | {r['n']} | {g(r['profit_both'])} | {r['listed_there']} ({r['listings_there']} listings) |")
+    lines.append(f"| {r['direction']} | {r['name']} | {g(r['cost'])} | {g(r['sells'])} | {r['gap']}% | {g(r['blackwater_price'])} | {g(r['each_share'])} | {r['n']} | {g(r['profit_both'])} | {r['listed_there']} ({r['listings_there']} listings) | {g(r['neutral']) if r['neutral'] else '-'} |")
 open(os.environ.get("GITHUB_STEP_SUMMARY", "summary.md"), "a").write("\n".join(lines) + "\n")
-print("\n".join(lines[:25]))
+print("\n".join(lines))
