@@ -219,7 +219,7 @@ end
 function ns.Investments()
     local out, t = { rows = {}, invested = 0, now = 0, expected = 0 }, ns.now()
     local held = {}
-    for id, x in pairs(ns.AllStock()) do held[id] = x.total end
+    for id, x in pairs(ns.AllStock()) do held[id] = math.max(0, x.total - (ns.UsedCount and ns.UsedCount(id) or 0)) end   -- 221: a used one is yours to use
     local function add(id, n, each, kind, sell, by, ts, key)
         local d = ns.Item(id)
         local today = d and num(d.min) * cut() or 0
@@ -489,7 +489,7 @@ function ns.ExitPlan(r, kind)
         local w = MarketTrader_Data.weekly and MarketTrader_Data.weekly[id]
         local d = ns.Item(id)
         local next = w and num(w[7]) * c                                  -- next dear day's usual price after the cut
-        if w and num(w[8]) == 1 and next >= each + dep * rate and next > num(r.nowEach) and not (d and d.signal == "Falling") and ns.now() < num(r.ts) + 21 * 86400 then
+        if w and num(w[8]) == 1 and not out.below and next >= each + dep * rate and next > num(r.nowEach) and not (d and d.signal == "Falling") and ns.now() < num(r.ts) + 21 * 86400 then   -- 219: never for one under break-even
             local t = date("*t", ns.now()); t.hour, t.min, t.sec = 0, 0, 0
             local at = time(t) + ((num(w[2]) - ns.Weekday(ns.now())) % 7) * 86400
             if at <= ns.now() then at = at + 7 * 86400 end

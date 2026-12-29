@@ -137,7 +137,9 @@ def gear_step(data, raw, ts, fresh, item, cat):
     if fresh: gear.remember(past, found, ts // 86400, raw)
     facts = read(os.path.join(data, "item_facts.json"), {})
     order = sorted(found, key=lambda i: -found[i][1])
-    if iteminfo.fill(facts, order, item): write(os.path.join(data, "item_facts.json"), facts)
+    changed = iteminfo.fill(facts, order, item, day=ts // 86400)
+    changed += iteminfo.patch(facts, cat.get("facts") or {}, catalog.classic_facts(), cat.get("names") or {}, cat.get("sells") or {})   # 218
+    if changed: write(os.path.join(data, "item_facts.json"), facts)
     cat["gearfound"], cat["item_facts"], cat["gearbooks"] = found, facts, {i: v for i, v in gear.all_books(raw).items() if i in found}
     return past, found, facts
 

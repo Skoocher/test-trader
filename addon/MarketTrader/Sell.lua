@@ -55,8 +55,68 @@ end
 function ns.Batch(id) return ns.DB.batch[id] or DEFAULT_BATCH end
 
 local eachSlot
--- How many are in this character's bags, slot by slot, as the Sell page counts them.
-local function bagCount(id) local n = 0; eachSlot(function(c) if c.itemID == id then n = n + num(c.stackCount) end end); return n end
+-- 221. Items with charges, such as wizard and mana oils: one with a charge used can't go on the auction house, so it's never
+-- counted or posted from here. Full charges: what's known for oils, or the most seen on that item. Tooltips are only read for
+-- items that have charges (once a session for any other item).
+local FULL = { [20744] = 5, [20746] = 5, [20750] = 5, [20749] = 5, [20745] = 5, [20747] = 5, [20748] = 5 }   -- wizard and mana oils
+local noCharges = {}
+local scanTip
+local function tipLines(bag, slot)
+    local out = {}
+    if C_TooltipInfo and C_TooltipInfo.GetBagItem then
+        local d = C_TooltipInfo.GetBagItem(bag, slot)
+        for _, l in ipairs(d and d.lines or {}) do out[#out + 1] = l.leftText end
+        return out
+    end
+    if not scanTip then scanTip = CreateFrame("GameTooltip", "MarketTraderScanTip", nil, "GameTooltipTemplate") end
+    scanTip:SetOwner(WorldFrame, "ANCHOR_NONE"); scanTip:ClearLines(); scanTip:SetBagItem(bag, slot)
+    for k = 1, num(scanTip:NumLines()) do local f = _G["MarketTraderScanTipTextLeft" .. k]; out[#out + 1] = f and f:GetText() end
+    scanTip:Hide()
+    return out
+end
+-- The charges left on the item in this bag slot and its full charges, or nil for an item without charges.
+function ns.Charges(id, bag, slot)
+    if noCharges[id] and not FULL[id] then return nil end
+    local ok, lines = pcall(tipLines, bag, slot)
+    local n
+    for _, l in ipairs(ok and lines or {}) do
+        local c = type(l) == "string" and tonumber(l:match("^(%d+) [Cc]harges?$"))
+        if c then n = c; break end
+    end
+    if not n then if not FULL[id] then noCharges[id] = true end; return nil end
+    if type(ns.DB.charges) ~= "table" then ns.DB.charges = {} end
+    ns.DB.charges[id] = math.max(num(ns.DB.charges[id]), n)
+    return n, math.max(FULL[id] or 0, ns.DB.charges[id])
+end
+local function used(c, bag, slot)
+    local n, full = ns.Charges(c.itemID, bag, slot)
+    return n and full and n < full, n, full
+end
+-- Partly used ones in these bags: how many, and the charges on one ("4 of 5").
+function ns.UsedInBags(id)
+    local n, words = 0, nil
+    eachSlot(function(c, bag, slot)
+        if c.itemID ~= id then return end
+        local u, left, full = used(c, bag, slot)
+        if u then n = n + num(c.stackCount); words = words or ("%d of %d charges"):format(left, full) end
+    end)
+    return n, words
+end
+-- Recorded for this character, so a used one leaves the trade at what you paid (kept for your own use).
+function ns.NoteUsed()
+    if not ns.char then return end
+    if type(ns.DB.used) ~= "table" then ns.DB.used = {} end
+    local t = {}
+    eachSlot(function(c, bag, slot) if used(c, bag, slot) then t[c.itemID] = (t[c.itemID] or 0) + num(c.stackCount) end end)
+    ns.DB.used[ns.char] = next(t) and t or nil
+end
+function ns.UsedCount(id)
+    local n = 0
+    for _, t in pairs(type(ns.DB.used) == "table" and ns.DB.used or {}) do n = n + num(t[id]) end
+    return n
+end
+-- How many are in this character's bags, slot by slot, as the Sell page counts them: never a partly used one.
+local function bagCount(id) local n = 0; eachSlot(function(c, bag, slot) if c.itemID == id and not used(c, bag, slot) then n = n + num(c.stackCount) end end); return n end
 ns.BagCount = bagCount
 function eachSlot(fn)
     for bag = 0, (Enum.BagIndex and Enum.BagIndex.ReagentBag or 5) do
@@ -70,7 +130,7 @@ end
 function ns.Location(id)
     local found
     eachSlot(function(c, bag, slot)
-        if c.itemID ~= id or c.isLocked then return end
+        if c.itemID ~= id or c.isLocked or used(c, bag, slot) then return end              -- 221: a full one
         local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
         if C_AuctionHouse.IsSellItemValid(loc, false) and C_AuctionHouse.GetItemCommodityStatus(loc) == Enum.ItemCommodityStatus.Commodity then
             found = loc; return true
@@ -222,7 +282,7 @@ function ns.InSellList(id) for _, r in ipairs(ns.SellList()) do if r.id == id an
 function ns.SellList(all)
     local have, names, out = {}, {}, {}
     local held = ns.InvestIndex and ns.InvestIndex() or {}
-    eachSlot(function(c) have[c.itemID] = (have[c.itemID] or 0) + num(c.stackCount); names[c.itemID] = c.itemName end)
+    eachSlot(function(c, bag, slot) names[c.itemID] = c.itemName; if not used(c, bag, slot) then have[c.itemID] = (have[c.itemID] or 0) + num(c.stackCount) end end)   -- 221
     local function row(id, qty, bank)
         local d = ns.Item(id)
         -- 151: keep some on this character (bags and bank) before selling any; only what's above it is offered
@@ -239,10 +299,15 @@ function ns.SellList(all)
             qty = math.min(spare, math.max(0, (ns.DB.batch[id] or lp and lp.batch or DEFAULT_BATCH) - listed)), spare = spare, keep = keepN or nil, keepTotal = total }
         r.each = price > 0 and price * cut() - (paid or 0) or 0
         r.state, r.why = ns.Advice(d, plan and plan.base or price)
+        if not bank then                                                    -- 221
+            local u, words = ns.UsedInBags(id)
+            if u > 0 then r.used, r.usedWords = u, words end
+        end
         if plan and plan.wait then r.state, r.why = HOLD, plan.why
         elseif plan and plan.skip > 0 then r.why = r.why .. (" Skips %d cheaper."):format(plan.skip) end
         local later = r.state == NOW and ns.Later(id, plan and plan.base or price)
         if later then r.state, r.why = WAIT, later end
+        if r.used then r.why = (r.why or "") .. (" |cffffb060%d %s partly used (%s), can't be listed: kept for your own use.|r"):format(r.used, r.name, r.usedWords or "used") end
         -- Raid nights: consumables go up a day or two before, and are held for the day after.
         local rush, rwhy = ns.Rush(id)
         if rush == "before" and r.state == WAIT and not later then r.state, r.why = NOW, rwhy
@@ -405,6 +470,8 @@ function ns.WhereHeld(id)
             end
         end
     end
+    local mine = type(ns.DB.used) == "table" and ns.DB.used[ns.char]                -- 221: partly used ones can't be posted
+    if mine and mine[id] then here = math.max(0, here - num(mine[id])) end
     table.sort(away, function(a, b) return a.n > b.n end)
     local a = away[1]
     local words = a and (a.who == ns.char and ("in your " .. a.where) or a.who == "Shared bank" and "in the shared bank" or ("on %s (%s)"):format(a.who, a.where)) or nil
@@ -522,6 +589,18 @@ function ns.Reprice()
     if s.paid and s.paid ~= was then                                      -- a different amount: a different set of goods
         floor = ns.BreakEven(s.paid, deposit)
         if s.price < floor then note = ("The price is %s, below your break-even of %s for these %d. Set to break-even; it may be better to wait."):format(ns.Money(s.price), ns.Money(floor), s.qty); s.price = floor end
+    end
+    local adv = s.invest and ns.AdviceFor and ns.AdviceFor(s.id)            -- 219: something you hold, by its exit plan
+    if adv and adv.price then
+        local a = adv.advice
+        if a and a.mode == "cut" then                                     -- at the going price, under break-even
+            s.price = plan and plan.price or a.today or adv.price
+            note = ("|cffffb060Below break-even: at the going price, %s, these lose about %s (exit plan: %s).|r "):format(ns.Money(s.price), ns.Money(math.max(0, math.floor((num(s.paid) - s.price * (1 - (MarketTrader_Data.cut or 5) / 100)) * s.qty))), a.why or "sell") .. note
+        else
+            s.price = adv.price
+            if a and a.hours then s.duration = 2 end
+            note = ("Listed at %s by its exit plan%s. "):format(ns.Money(s.price), a and (": " .. a.why) or ", on its dear day") .. note
+        end
     end
     local vf = ns.VendorFloor(s.id, s.duration)
     s.vendorFloor = vf > 0 and vf or nil
@@ -832,6 +911,10 @@ function ns.PrepareNext(done, quick)
 end
 
 function ns.PostFailed(message)
+    local m = tostring(message or ""):lower()
+    if ns.sale and ns.sale.stage == "posting" and (m:find("charge") or (ERR_AUCTION_USED_CHARGES and message == ERR_AUCTION_USED_CHARGES)) then   -- 221
+        return status(("Not listed: the game won't take a partly used %s. Put the used one in your bank (or use it up), then click Post again."):format(ns.sale.name or "item"), "warn", "ready")
+    end
     if ns.sale and ns.sale.stage == "posting" then
         status(("Not listed%s. Nothing was posted: fix that, then click Post to try again."):format(message and ": " .. tostring(message):gsub("%.$", "") or ""), "warn", "ready")
     end

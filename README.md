@@ -371,6 +371,14 @@ Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a 
 
 Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons are greyed (they still work; hover says why), as are buys the addon suggests waiting on. If a price at Confirm would push the craft under your least profit, or is more than 10% over what was expected, **Confirm** turns orange and its hover gives the numbers. Nothing comes off the list unless you remove it.
 
+## Selling below break-even, more BoE gear, partly used items (1.52)
+
+- **Below break-even, by kind** (219, tested on a month of losing practice trades). Short bounces (daily cycles, 1 and 3 day holds) are held and listed at break-even for 8 hours round the hours they usually get there, for up to a week (or at the price reached on half the days, for 3 days), then sold at the going price. Weekly cycles wait for their dear-day window and list at break-even there; once it has passed, they sell at the going price instead of waiting another week. Everything else sells at the going price, where waiting usually lost more. The board says which, with the loss: "Sell now at a loss" in orange, or "Hold · usually above 17s 60c around 20:00".
+- **The hour you look** (219). Selling at the going price waits for its usual dearest hours when now is usually a cheap time ("Sell 20:00 · usually 6% dearer then"), and posts now at a usual or dear time.
+- **The Post button** lists at that price: never a break-even price the market won't pay, except while recovering in its good hours.
+- **BoE gear** (218): about half of Blizzard's item answers came back empty. They're filled from Forever's own item list, Classic's item data and names (anything on the auction house can't be bind on pickup), and asked again two weeks later. BoE gear with price history: 220 pieces became about 700.
+- **Partly used items** (221): a wizard or mana oil (or anything with charges) with a charge used is never counted or posted. The Sell page says "1 Brilliant Wizard Oil partly used (4 of 5 charges), can't be listed"; it's kept for your own use and leaves its trade at what you paid. If the game still refuses, the addon says to put the used one in the bank.
+
 **1.51.1:** price history (the graph from History and the item lists) was empty for everything except BoE gear since 1.37. The data file swaps `|` for `/` to keep it safe in game, and the reader only looked for `|`. It now reads both, and a test runs the history through the real data file.
 
 ## Your amount on the Action board (1.51)

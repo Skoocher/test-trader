@@ -118,6 +118,7 @@ function ns.Hold()
     if not ns.char then return end
     local up = {}
     pcall(ns.ReadProfessions)
+    if ns.NoteUsed then pcall(ns.NoteUsed) end                         -- 221: partly used ones, kept for your own use
     local function skills()
         local t = {}
         for p, rank in pairs(ns.DB.prof[ns.char] or {}) do t[#t + 1] = p .. ":" .. rank end

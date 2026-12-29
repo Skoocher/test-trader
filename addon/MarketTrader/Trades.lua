@@ -950,7 +950,8 @@ function ns.BoardRows()
         local post = ns.PostPlan(h)                                      -- 200-202: when to post, and why now
         local here, _, words = ns.WhereHeld(id)                           -- 204: where they are
         post.here, post.away = here, here == 0 and words or nil
-        add({ act = "Post", id = id, name = h.name, n = n, price = h.sell, at = post.ready and now or post.at, profit = profit,
+        if post.advice then profit = post.advice.loss end                    -- 219: what selling this way makes or loses
+        add({ act = "Post", id = id, name = h.name, n = n, price = post.price or h.sell, at = post.ready and now or post.at, profit = profit,
             note = h.say, overdue = h.status == "Overdue", evidence = nil, held = true, hold = h, post = post })
     end
     -- Buys from the suggestions (only those with evidence that shows)
@@ -1054,6 +1055,144 @@ function ns.BoardRows()
     end
     return rows, spend
 end
+-- 219. The last week, two hours at a time, from the price history: each day's best cheapest price, the usual cheapest for each
+-- two hours of the day (local time), the week's middle and the last day's. nil with too little.
+local function median(t) if #t == 0 then return nil end; local c = {}; for k, v in ipairs(t) do c[k] = v end; table.sort(c); return c[math.floor((#c + 1) / 2)] end
+ns.Median = median
+function ns.HourStats(id)
+    local h = ns.History and ns.History(id)
+    if not h or not h.start or h.boe then return nil end
+    local days, order, slots, all, last = {}, {}, {}, {}, {}
+    local newest = h.start + 83 * 7200
+    for k = 1, 84 do
+        local v = h.price[k]
+        if v and v > 0 then
+            local t = h.start + (k - 1) * 7200 + 3600
+            local d = date("%Y%m%d", t)
+            if not days[d] then days[d] = { max = 0, n = 0 }; order[#order + 1] = d end
+            days[d].max, days[d].n = math.max(days[d].max, v), days[d].n + 1
+            local slot = math.floor(tonumber(date("%H", t)) / 2)
+            slots[slot] = slots[slot] or {}; table.insert(slots[slot], v)
+            all[#all + 1] = v
+            if t >= newest - 86400 then last[#last + 1] = v end
+        end
+    end
+    if #all < 24 then return nil end
+    local full = {}
+    for _, d in ipairs(order) do if days[d].n >= 6 then full[#full + 1] = days[d].max end end
+    local med = {}
+    for k, v in pairs(slots) do med[k] = median(v) end
+    return { days = full, slots = slots, med = med, mid = median(all), last = median(last) }
+end
+-- On how many of those days the cheapest price reached `price`, and the two hours it most often did (start hour, local).
+function ns.Reached(st, price)
+    local n = 0
+    for _, v in ipairs(st.days) do if v >= price then n = n + 1 end end
+    local best, hits = nil, -1
+    for slot, v in pairs(st.slots) do
+        local c = 0
+        for _, x in ipairs(v) do if x >= price then c = c + 1 end end
+        if c > hits or c == hits and (st.med[slot] or 0) > (st.med[best] or 0) then best, hits = slot, c end
+    end
+    return n, #st.days, best and best * 2 or nil
+end
+-- 219 rule 5: is now usually a cheap, dear or ordinary two hours for it? "low", "high" or "normal", the dearest two hours, and
+-- how much dearer they usually are than now.
+function ns.HourNow(st, now)
+    local slot = math.floor(tonumber(date("%H", now or ns.now())) / 2)
+    local here = st.med[slot]
+    local dear, top = nil, 0
+    for k, v in pairs(st.med) do if v > top then dear, top = k, v end end
+    if not here or not st.mid then return "normal", dear and dear * 2, 0 end
+    local more = here > 0 and top / here - 1 or 0
+    if here < st.mid * .97 then return "low", dear and dear * 2, more end
+    if here > st.mid * 1.03 then return "high", dear and dear * 2, more end
+    return "normal", dear and dear * 2, more
+end
+local function nextHourAt(hour, now)                                     -- the next time it's this hour (local), from now
+    local t = date("*t", now); t.min, t.sec = 0, 0; t.hour = hour
+    local at = time(t)
+    if at <= now then at = at + 86400 end
+    return at
+end
+local SHORT = { Daily = true, ["3 days"] = true, ["Daily cycle"] = true }
+-- 219. What to do with goods below break-even, tested on a month of losing practice trades:
+--  1. Short bounces (daily cycles, 1 and 3 day holds) usually come back: list at break-even in the hours it most often gets
+--     there, for up to a week (or, when it reaches break-even on fewer than half the days, at the price it reached on half of
+--     them, for 3 days); then sell at the going price. If it's falling and rarely gets there, sell now.
+--  2. Weekly cycles: list at break-even in the dear-day window; once that has passed for the week, sell at the going price.
+--  3. Everything else: sell at the going price; waiting usually loses more.
+--  5. Selling at the going price waits for its usual dearest hours if now is usually a cheap time, and posts now otherwise.
+-- Returns nil when it's not below break-even, else { mode ("recover", "ladder", "cut"), price, ready, at, why, wait, loss, lines }.
+function ns.SellAdvice(h, missed)
+    local now, id = ns.now(), h.id
+    local be = h.exit and num(h.exit.breakEven) or 0
+    local today = ns.TodayPrice(id)
+    if type(ns.DB.recover) ~= "table" then ns.DB.recover = {} end
+    if be <= 0 or not today or today >= be then ns.DB.recover[id] = nil; return nil end
+    local cut = 1 - (MarketTrader_Data.cut or 5) / 100
+    local st = ns.HourStats(id)
+    local d = ns.Item(id)
+    local since = ns.DB.recover[id] or now
+    ns.DB.recover[id] = since
+    local a = { be = be, today = today, lines = {} }
+    local reached, seen, best = 0, 0, nil
+    if st then reached, seen, best = ns.Reached(st, be) end
+    local p = seen > 0 and reached / seen or 0
+    local falling = d and d.signal == "Falling" or st and st.last and st.mid and st.last < st.mid * .9
+    if h.kind == "Weekly cycle" then
+        if not missed then return nil end                               -- before or in its window: the cycle's own plan
+        a.mode, a.why = "cut", "missed its dear day this week"
+        a.lines[#a.lines + 1] = "Its dear day has passed this week without reaching break-even. Holding a broken weekly cycle for another week lost about twice as much in practice, so sell at the going price."
+    elseif SHORT[h.kind] and st and not (falling and p < .3) then
+        if p >= .5 and now < since + 7 * 86400 then
+            a.mode, a.price = "recover", be
+            a.why = ("back at break-even on %d of the last %d days"):format(reached, seen)
+        elseif p < .5 and now < since + 3 * 86400 then
+            local tops = {}
+            for _, v in ipairs(st.days) do tops[#tops + 1] = v end
+            a.mode, a.price = "ladder", math.min(be, median(tops) or be)
+            local _, _, at = ns.Reached(st, a.price); best = at or best
+            a.why = ("reached %s on half the last %d days"):format(ns.Money(a.price), seen)
+        else
+            a.mode = "cut"
+            a.why = ("tried for %d days"):format(math.floor((now - since) / 86400 + .5))
+        end
+        if a.mode ~= "cut" then
+            local start = best and (best - 2) % 24 or 18                   -- an 8-hour listing round the hours it usually gets there
+            local hr = tonumber(date("%H", now))
+            a.ready = best == nil or (hr - start) % 24 < 6
+            a.at = a.ready and now or nextHourAt(start, now)
+            a.hours = 8
+            a.wait = ("Hold · usually above %s around %02d:00 (%s)"):format(ns.Money(a.price), best or 20, a.why)
+            a.lines[#a.lines + 1] = ("Below break-even (%s), but it usually comes back: %s. List at %s for 8 hours around %02d:00; if it hasn't sold within %s, sell at the going price."):format(
+                ns.Money(be), a.why, ns.Money(a.price), best or 20, a.mode == "recover" and "a week" or "3 days")
+            a.lines[#a.lines + 1] = "|cffaaaaaaIn practice, waiting like this lost about a quarter less than selling at once on items that bounce back within days.|r"
+        end
+    else
+        a.mode = "cut"
+        a.why = SHORT[h.kind] and (falling and "falling, and rarely back at break-even" or "no price history") or "sell at the going price"
+        if not SHORT[h.kind] then a.lines[#a.lines + 1] = "Below break-even. For this kind, waiting for the price to come back lost more than selling at the going price in a month of practice trades." end
+    end
+    if a.mode == "cut" then
+        a.price = today
+        local when, dear, more = "normal", nil, 0
+        if st then when, dear, more = ns.HourNow(st, now) end
+        if when == "low" and dear and more >= .02 then
+            a.ready, a.at = false, nextHourAt(dear, now)
+            a.price = math.floor(today * (1 + more))
+            a.wait = ("Sell %02d:00 · usually %d%% dearer then"):format(dear, math.floor(more * 100 + .5))
+            a.lines[#a.lines + 1] = ("Now is usually a cheap time for it: around %02d:00 it's usually %d%% dearer, so the loss below uses that price."):format(dear, math.floor(more * 100 + .5))
+        else
+            a.ready, a.at = true, now
+            if when == "high" then a.why = a.why .. ", good hour" end
+        end
+    end
+    a.loss = math.floor((a.price * cut - num(h.each)) * num(h.n))
+    if a.mode == "cut" then a.lines[#a.lines + 1] = ("|cffffb060Selling at about %s each loses %s in all.|r"):format(ns.Money(a.price), ns.Money(-math.min(0, a.loss))) end
+    return a
+end
+
 -- 200-202. When to post something you hold, and whether now is the time and why.
 -- Weekly cycles: from 18:00 the evening before the dear day until 22:00 on it, so a listing is live on the day; that
 -- window makes it due whatever today's price (unless it's below break-even, then the exit plan says hold). Others: due,
@@ -1071,10 +1210,19 @@ function ns.PostPlan(h)
         if now >= eve - 7 * 86400 and now < close - 7 * 86400 then eve, close = eve - 7 * 86400, close - 7 * 86400 end
         out.window = ("%s eve–%s"):format(ns.WEEKDAYS[(num(w[2]) - 1) % 7 + 1]:sub(1, 3), ns.WEEKDAYS[num(w[2]) + 1]:sub(1, 3))
         local below = h.exit and h.exit.below and not h.exit.holdTo
-        if now >= eve and now < close then out.ready, out.why, out.at = true, below and "below break-even" or "due", now
+        if now >= eve and now < close then out.ready, out.why, out.at = true, below and "dear day, at break-even" or "due", now
         else out.at = eve end
         if h.status == "Overdue" and not out.ready then out.ready, out.why = true, "overdue" end
         if h.status == "Holding" then out.ready, out.why, out.at = false, nil, h.by end
+        -- 219 rule 2: its first window after buying has closed, still under break-even: sell at the going price
+        local t2 = date("*t", num(h.ts) > 0 and num(h.ts) or now); t2.hour, t2.min, t2.sec = 18, 0, 0
+        local firstEve = time(t2) + (((num(w[2]) - 1) - ns.Weekday(num(h.ts) > 0 and num(h.ts) or now)) % 7) * 86400
+        if firstEve + 28 * 3600 <= num(h.ts) then firstEve = firstEve + 7 * 86400 end
+        if out.ready and out.why == "dear day, at break-even" then out.price = h.exit and h.exit.breakEven
+        elseif h.status ~= "Holding" then
+            local a = ns.SellAdvice(h, now >= firstEve + 28 * 3600)
+            if a then out.advice, out.ready, out.why, out.at, out.price = a, a.ready, a.ready and a.why or nil, a.at, a.price end
+        end
         return out
     end
     if h.status == "Due" then out.ready, out.why = true, "due"
@@ -1089,7 +1237,21 @@ function ns.PostPlan(h)
         out.at = math.max(now, at); out.window = ("%02d:00–%02d:00"):format(num(c[4]), (num(c[4]) + 3) % 24)
     else out.at = math.max(now, h.by - 86400) end
     if out.ready then out.at = now end
+    local a = h.status ~= "Holding" and ns.SellAdvice(h) or nil                    -- 219: below break-even
+    if a then out.advice, out.ready, out.why, out.at, out.price = a, a.ready, a.ready and a.why or nil, a.at, a.price end
     return out
+end
+-- 219: the advice for something you hold, for the Sell page: the PostPlan's advice, or nil.
+function ns.AdviceFor(id)
+    local ok, inv = pcall(ns.Investments)
+    local best
+    for _, h in ipairs(ok and inv and inv.rows or {}) do
+        if h.id == id and not h.noPlan then
+            local p = ns.PostPlan(h)
+            if p.advice or p.price then best = p; break end
+        end
+    end
+    return best
 end
 
 -- 206: whether something you hold is due to post now or within a day, by its plan: the PostPlan, or nil.

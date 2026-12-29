@@ -1,6 +1,6 @@
 """What 1.18 adds: favourites, recipe search and pricing any recipe, buy or craft, ingredient timing, Master Chef, Bartering,
 workstations, Greenhouse seeds, effects, kits, price targets, goods on other characters, the weekly rush, the version, tooltip checks."""
-import os, sys, unittest
+import math, os, sys, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from tests import test_addon as base, test_crafting as craft
 
@@ -1132,8 +1132,10 @@ class Release142(unittest.TestCase):
         e = self.e("NS.ExitPlan({ id = 700, n = 10, each = 1000, sell = 1080, nowEach = 900 }, 'deal')")
         self.assertTrue(e.oneOnly)
         self.x("local wd = NS.Weekday(); MarketTrader_Data.weekly = { [700] = { (wd + 5) % 7, (wd + 3) % 7, 24, 3, 3, 900, 1500, 1, 'ok' } }")
-        e = self.e("NS.ExitPlan({ id = 700, n = 10, each = 1000, sell = 1500, nowEach = 900, ts = T - 4 * 86400 }, 'week')")
+        e = self.e("NS.ExitPlan({ id = 700, n = 10, each = 500, sell = 1500, nowEach = 900, ts = T - 4 * 86400 }, 'week')")
         self.assertIsNotNone(e.holdTo); self.assertIn("Hold for", e.why)
+        e = self.e("NS.ExitPlan({ id = 700, n = 10, each = 1000, sell = 1500, nowEach = 900, ts = T - 4 * 86400 }, 'week')")
+        self.assertIsNone(e.holdTo)                                       # 219: under break-even: not held another week
         self.assertIn("Costly to relist", self.e("NS.RelistWarn(700, 150)")); self.assertIsNone(self.e("NS.RelistWarn(700, 5000)"))
 
     # 173: an event coming up brings its past buys to the board (Early until it repeats); the calendar and test realm notes show below.
@@ -1362,3 +1364,87 @@ class Release152(unittest.TestCase):
         rows = lambda: [r for r in self.e("(NS.BoardRows())").values() if not r.heading and r.act == "Buy"][0]
         self.x("NS.SetAmount('w:700', 5)"); self.assertEqual(rows().n, 5)
         self.assertLess(rows().profit, buy.profit)
+
+
+class Release152b(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    def week(self, price):
+        # a week of two-hourly cheapest prices for item 700: price(slot of the day, local) -> copper
+        self.x("""local start = T - 7 * 86400; start = start - start % 7200
+            local p = {}; for k = 1, 84 do local t = start + (k - 1) * 7200 + 3600; p[k] = PRICE(math.floor(tonumber(date('%H', t)) / 2)) end
+            NS.History = function(id) if id == 700 then return { start = start, price = p, qty = {}, daily = {} } end end
+            NS.TodayPrice = function() return 900 end""".replace("PRICE", price))
+
+    def hold(self, kind, extra=""):
+        return f"{{ id = 700, name = 'G700', n = 10, each = 1000, sell = 1500, nowEach = 855, by = T + 86400, status = 'On track', kind = '{kind}', exit = {{ breakEven = 1100, lines = {{}} }}, ts = T - 86400 {extra} }}"
+
+    # 219 rule 1: a short bounce that gets back to break-even most days is listed at break-even in its best hours.
+    def test_short_bounce_recovers(self):
+        self.x("SLOTP = function(s) return s == 10 and 1200 or 900 end"); self.week("SLOTP")
+        a = self.e(f"NS.SellAdvice({self.hold('Daily')})")
+        self.assertEqual(a.mode, "recover"); self.assertEqual(a.price, 1100); self.assertEqual(a.hours, 8)
+        if not a.ready: self.assertIn("around 20:00", a.wait)
+        self.assertIn("of the last", a.why)
+        self.x("MarketTraderDB.recover[700] = T - 8 * 86400")                       # tried for over a week: sell
+        self.assertEqual(self.e(f"NS.SellAdvice({self.hold('Daily')}).mode"), "cut")
+        self.x("SLOTP = function(s) return 900 end; MarketTraderDB.recover = {}"); self.week("SLOTP")   # never back: ladder down for 3 days
+        a = self.e(f"NS.SellAdvice({self.hold('Daily')})"); self.assertEqual(a.mode, "ladder"); self.assertEqual(a.price, 900)
+
+    # 219 rule 3 and 5: other kinds sell at the going price, now unless now is usually a cheap time.
+    def test_others_sell_at_going_price(self):
+        self.x("SLOTP = function(s) return 900 end"); self.week("SLOTP")
+        a = self.e(f"NS.SellAdvice({self.hold('Deal')})")
+        self.assertEqual(a.mode, "cut"); self.assertTrue(a.ready); self.assertEqual(a.loss, math.floor((900 * .95 - 1000) * 10))
+        self.x("NOW = math.floor(tonumber(date('%H', T)) / 2); SLOTP = function(s) return s == NOW and 900 or s == (NOW + 6) % 12 and 1100 or 1000 end"); self.week("SLOTP")
+        a = self.e(f"NS.SellAdvice({self.hold('Deal')})")
+        self.assertFalse(a.ready); self.assertIn("22% dearer", a.wait); self.assertGreater(a.at, self.e("T"))
+        self.x("NS.TodayPrice = function() return 1200 end"); self.assertIsNone(self.e(f"NS.SellAdvice({self.hold('Deal')})"))   # not under break-even
+
+    # 219 rule 2: a weekly cycle waits for its window; once that has passed under break-even, sell at the going price.
+    def test_weekly_missed(self):
+        self.x("SLOTP = function(s) return 900 end"); self.week("SLOTP")
+        self.assertIsNone(self.e(f"NS.SellAdvice({self.hold('Weekly cycle')}, false)"))
+        a = self.e(f"NS.SellAdvice({self.hold('Weekly cycle')}, true)"); self.assertEqual(a.mode, "cut"); self.assertIn("missed", a.why)
+        self.x("local wd = NS.Weekday(); MarketTrader_Data.weekly = { [700] = { (wd + 1) % 7, (wd + 3) % 7, 24, 3, 3, 900, 1500, 1, 'ok' } }")
+        p = self.e(f"NS.PostPlan({self.hold('Weekly cycle', ', ts = T - 10 * 86400')})")
+        self.assertEqual(p.advice.mode, "cut")
+        p = self.e(f"NS.PostPlan({self.hold('Weekly cycle', ', ts = T - 3600')})")
+        self.assertIsNone(p.advice)                                                     # bought this week: wait for its window
+
+    # The board says so, and the Post button lists at the going price.
+    def test_board_sell_at_loss(self):
+        self.x("SLOTP = function(s) return 900 end"); self.week("SLOTP")
+        self.x(f"""NS.TradeRows = function() return {{}} end; MarketTrader_Data.weekly = {{}}
+            NS.Investments = function() return {{ rows = {{ {self.hold('Deal')} }} }} end""")
+        r = [r for r in self.e("(NS.BoardRows())").values() if not r.heading and r.id == 700][0]
+        self.assertEqual(r.price, 900); self.assertLess(r.profit, 0)
+        self.x("NS.Open('main')")
+        self.assertIn("Sell now at a loss", self.e("PLAIN(MarketTraderFrame.Board.table.rows[2].cells[1].text)"))
+        self.assertEqual(self.e("NS.AdviceFor(700).price"), 900)
+
+
+class Charges(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    # 221: a wizard oil with a charge used is never counted or posted, the game's refusal is explained, and it leaves the trade.
+    def test_used_oil_is_left_out(self):
+        self.x("""NAME[20749] = 'Brilliant Wizard Oil'; STACK = 1
+            give('Bankalt', 0, 20749, 3)
+            local b = WORLD.Bankalt[0]; for s = 1, b.size do if b[s] and b[s][1] == 20749 then b[s].charges = 5 end end
+            for s = 1, b.size do if b[s] and b[s][1] == 20749 then b[s].charges = 4; break end end
+            C_TooltipInfo = { GetBagItem = function(bg, sl) local x = (bg == 15 and SHARED or WORLD[WHO][bg])[sl]
+                return { lines = { { leftText = 'Brilliant Wizard Oil' }, x and x.charges and { leftText = x.charges .. ' Charges' } or { leftText = 'Use: fine' } } } end }""")
+        self.assertEqual(self.e("NS.BagCount(20749)"), 2)
+        n, words = self.e("NS.UsedInBags(20749)")
+        self.assertEqual(n, 1); self.assertEqual(words, "4 of 5 charges")
+        loc = self.e("NS.Location(20749)")
+        self.assertIsNotNone(loc)
+        self.x("NS.Hold()"); self.assertEqual(self.e("NS.UsedCount(20749)"), 1)
+        here = self.e("(NS.WhereHeld(20749))"); self.assertEqual(here, 2)
+        # learnt: an item not in the built-in list, full at the most seen
+        self.x("NAME[999] = 'Charged Thing'; give('Bankalt', 0, 999, 2); local b = WORLD.Bankalt[0]; local k = 0; for s = 1, b.size do if b[s] and b[s][1] == 999 then k = k + 1; b[s].charges = k == 1 and 3 or 2 end end")
+        self.assertEqual(self.e("NS.BagCount(999)"), 1)
+        # the game refuses one anyway: say what to do
+        self.x("NS.sale = { id = 20749, name = 'Brilliant Wizard Oil', stage = 'posting' }; NS.PostFailed(\"You can't auction an item with used charges.\")")
+        self.assertIn("partly used", self.e("NS.postStatus.text"))

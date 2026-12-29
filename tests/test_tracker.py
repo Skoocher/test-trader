@@ -1173,6 +1173,19 @@ class Release151(unittest.TestCase):
         h = {}; gear.remember(h, gear.scan(raw), start, raw); gear.remember(h, gear.scan([]), start, [])
         self.assertEqual(h["900"][-1][3], 1)                                                       # gone while it had hours left: sold
 
+    # 218: empty answers from Blizzard are filled from what we know, and asked again two weeks later.
+    def test_empty_item_answers(self):
+        from tracker import iteminfo
+        known, asked = {}, []
+        iteminfo.fill(known, [900, 901], lambda i: asked.append(i) or None, day=100)
+        self.assertEqual(known["900"][2], -1)
+        self.assertEqual(iteminfo.patch(known, {"900": [3, 58, 4]}, {901: [2, 30, 2, 1200]}, {900: "Gloves"}, {}), 2)
+        self.assertEqual(known["900"][:6], [3, 58, 4, 0, 0, "Gloves"]); self.assertEqual(known["901"][:4], [2, 30, 2, 1200])
+        asked.clear(); iteminfo.fill(known, [900, 901], lambda i: asked.append(i) or None, day=105); self.assertEqual(asked, [])   # not yet
+        iteminfo.fill(known, [900], lambda i: {"quality": "EPIC", "level": 60, "item_class": {"id": 4}, "name": "Real"}, day=115)
+        self.assertEqual(known["900"], [4, 60, 4, 0, 0, "Real"])                                           # a real answer replaces it
+        self.assertEqual(iteminfo.patch(known, {"900": [3, 58, 4]}, {}, {}, {}), 0)                        # and is left alone
+
     # The collector's gear step end to end: history, item facts read once, and what the suggestions need.
     def test_gear_step(self):
         import collect, tempfile

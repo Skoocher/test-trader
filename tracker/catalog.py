@@ -20,6 +20,17 @@ TRANSMUTED = {"Arcanite Bar", "Gold Bar", "Truesilver Bar", "Legionite Bar", "Li
               "Essence of Fire", "Essence of Earth", "Essence of Water", "Essence of Air", "Essence of Undeath"}
 
 
+_CLASSIC = None
+
+
+def classic_facts():
+    """Classic's item data kept with the code: {id: [quality, level, class, vendor price]}."""
+    global _CLASSIC
+    if _CLASSIC is None:
+        with open(os.path.join(HERE, "gear_facts.json"), encoding="utf-8") as f: _CLASSIC = {int(i): v for i, v in json.load(f).items()}
+    return _CLASSIC
+
+
 def category(name, made):
     if name in HERBS: return "Herb"
     if name.endswith("Vial"): return "Vial"
@@ -93,7 +104,7 @@ def add_professions(cat, cfg):
     for r in cat["recipes"]: r.setdefault("prof", "alchemy")
     if "alchemy" not in cfg["professions"]: cat["recipes"] = []
     with open(os.path.join(HERE, "vendor_goods.json"), encoding="utf-8") as f: shop = {int(i): v for i, v in json.load(f).items()}
-    with open(os.path.join(HERE, "gear_facts.json"), encoding="utf-8") as f: facts = {int(i): v for i, v in json.load(f).items()}
+    facts = dict(classic_facts())
     for i, v in (cat.get("facts") or {}).items():                        # Forever's own item levels win over Classic's
         facts[int(i)] = [*v[:3], (facts.get(int(i)) or [0] * 4)[3]]
     ref, use = goods(), [p for p in cfg["professions"] if p in GEAR_PROFESSIONS]

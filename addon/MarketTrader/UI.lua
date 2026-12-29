@@ -1226,6 +1226,11 @@ local function boardPage()
             if x.held then                                                       -- 198, 200, 202: when to post it, and why now
                 local p = x.post or {}
                 local away = p.away and ("|cffffb060" .. p.away:gsub("^%l", string.upper) .. "|r · ") or ""
+                if p.advice and p.advice.mode == "cut" then                     -- 219: below break-even, by its exit plan
+                    if p.ready then return away .. "|cffffb060Sell now at a loss|r |cffaaaaaa· " .. (p.why or "") .. "|r" end
+                    return away .. "|cffffb060" .. (p.advice.wait or ("Sell " .. ns.BoardWhen(p.at, ns.now()))) .. "|r"
+                end
+                if p.advice and not p.ready then return away .. (p.advice.wait or ("Hold to " .. ns.BoardWhen(p.at, ns.now()))) end
                 if p.ready then return away .. "|cff8fd0aePost now|r |cffaaaaaa· " .. p.why .. "|r" end
                 if x.hold and x.hold.status == "Holding" then return away .. "Hold to " .. ns.BoardWhen(x.at, ns.now()) end
                 if p.window and p.window:find("eve") then return away .. "Post " .. p.window end
@@ -1286,6 +1291,11 @@ local function boardPage()
                 for _, l in ipairs(x.hold.lots) do t[#t + 1] = ("%d bought for %s each, %s."):format(math.floor(l.n + .5), ns.Money(math.floor(l.each + .5)), l.status) end
             end
             if x.post and x.post.deadline then t[#t + 1] = ("Plan ends %s."):format(date("%A %d %b %H:%M", x.post.deadline)) end
+            if x.post and x.post.advice then for _, l in ipairs(x.post.advice.lines) do t[#t + 1] = l end end      -- 219
+            if x.held and ns.UsedInBags then                                                      -- 221
+                local u, w = ns.UsedInBags(x.id)
+                if u > 0 then t[#t + 1] = ("|cffffb060%d partly used (%s): can't be listed, so it's kept for your own use and left out of this trade.|r"):format(u, w or "used") end
+            end
             if x.hold and x.hold.exit then for _, l in ipairs(x.hold.exit.lines) do t[#t + 1] = l end end
             for _, l in ipairs(ns.SpeculativeFor(x.id) or {}) do t[#t + 1] = l end
             return x.name, t
@@ -1301,9 +1311,11 @@ local function boardPage()
               end,
               look = function(x) local o = ns.Offer(); if x.act == "Buy" and o and o.id == x.id and o.stage == "offer" then return o.warn and "warn" or nil end
                   if x.held and x.post and x.post.away then return "dim" end                               -- 204: not in these bags
-                  if x.held and not (x.post and x.post.ready) then return "warn" end end,                   -- posting before its time: you can, in orange
+                  if x.held and not (x.post and x.post.ready) then return "warn" end                        -- posting before its time: you can, in orange
+                  if x.held and x.post and x.post.advice and x.post.advice.mode == "cut" then return "warn" end end,   -- 219: at a loss
               tip = function(x) return x.act, { x.act == "Buy" and "First click asks the auction house for the price; Confirm buys." or x.act == "Make" and "Adds it to your crafting list; the shopping list gets what it needs."
                   or x.post and not x.post.ready and ("Puts it on the Sell page at its planned price. |cffffb060Early: its plan says %s; posting now will likely sell below the target or not at all.|r"):format(x.post.window or ns.BoardWhen(x.post.at, ns.now()))
+                  or x.post and x.post.price and ("Puts it on the Sell page at %s%s."):format(ns.Money(x.post.price), x.post.advice and x.post.advice.mode == "cut" and ", at a loss, by its exit plan" or "")
                   or "Puts it on the Sell page at its planned price." } end },
             { "Search", function(x) return not x.heading and not x.fold and not x.calendar and not x.speculative and ns.atAuctionHouse end, function(x) said = ns.ShopSearch(x.act == "Learn" and x.recipe and x.recipe.item or x.name); ns.Refresh() end,
               tip = function() return "Search", { "Shows it in the auction house window." } end } } })
