@@ -601,7 +601,7 @@ function ns.History(id)
         for k = 1, 28 do daily[k] = b.line[#b.line - 28 + k] end
         return { start = (MarketTrader_Data.ts or ns.now()) - 7 * 86400, price = {}, qty = {}, daily = daily, boe = true }
     end
-    local start, p, q, d = raw:match("^(%d+)|([^|]*)|([^|]*)|([^|]*)$")
+    local start, p, q, d = raw:match("^(%d+)[|/]([^|/]*)[|/]([^|/]*)[|/]([^|/]*)$")   -- the data file turns | into /
     if not start then return nil end
     local price, qty, daily = list(p), list(q), list(d)
     return { start = tonumber(start), price = price, qty = qty, daily = daily }
@@ -646,7 +646,7 @@ function ns.ShowHistory(id, range)
     hw.band:Hide(); hw.now:Hide()
     if not h then
         hw.top:SetText(""); hw.low:SetText(""); hw.axis:SetText("")
-        hw.note:SetText("No history for this item in the price data yet: it's only kept for items that sold in the last day. Run Update prices after the next update.")
+        hw.note:SetText("No history for this item in the price data yet: it's kept for items that sold in the last day. Run Update prices after the next update.")
         hw:Show(); return
     end
     local week = hw.range == "week"

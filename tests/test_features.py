@@ -745,7 +745,7 @@ class Release129Sell(unittest.TestCase):
         self.x("""local t = {}; for k = 1, 84 do t[k] = k % 7 == 0 and '' or tostring(1800 + k) end
             local q = {}; for k = 1, 84 do q[k] = 'a' end
             local d = {}; for k = 1, 28 do d[k] = '1zz' end
-            MarketTrader_Data.hist = { [14227] = '1000000|' .. table.concat(t, ',') .. '|' .. table.concat(q, ',') .. '|' .. table.concat(d, ',') }""")
+            MarketTrader_Data.hist = { [14227] = '1000000/' .. table.concat(t, ',') .. '/' .. table.concat(q, ',') .. '/' .. table.concat(d, ',') }   -- as the data file writes it""")
         h = self.e("NS.History(14227)")
         self.assertEqual(h.start, 1000000); self.assertEqual(h.price[1], int("1801", 36)); self.assertIsNone(h.price[7]); self.assertEqual(h.qty[1], 10)
         self.x("V = MarketTraderFrame.Sell; NS.Refresh(); V.detail.history.scripts.OnClick()")

@@ -3,7 +3,7 @@ import json, os, sys, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 try: from lupa import lua51
 except ImportError: lua51 = None
-from tracker import addon
+from tracker import addon, analysis
 
 DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "addon", "MarketTrader")
 GAME = r"""
@@ -88,6 +88,14 @@ class Addon(unittest.TestCase):
     def log(self, kinds=None):
         lines = [l for l in self.lua.eval("log()").split("\n") if l]
         return [l for l in lines if not kinds or l[0] in kinds]
+
+    def test_history_survives_the_data_file(self):
+        # The collector writes the line, the data file makes it safe for the game (| becomes /), the addon must still read it.
+        now = SUMMARY["updated"]
+        line = analysis.history_line([[now - k * 3600, 1000 + k, 0, 0, 50, 5, 1, 0, 0, 0] for k in range(24 * 28)], now)
+        self.lua.execute(addon.data_lua({**SUMMARY, "hist": {13463: line}}))
+        h = self.lua.eval("NS.History(13463)")
+        self.assertIsNotNone(h); self.assertEqual(len(list(h.price.values())), 84); self.assertEqual(h.qty[84], 50)
 
     def test_sale_is_logged_once_with_true_price(self):
         self.lua.execute("""MAIL = { { kind = "seller", name = "Dreamfoil", money = 9540, deposit = 40, cut = 500, count = 10, bid = 10000, expires = T + 2592000 } }

@@ -371,6 +371,8 @@ Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a 
 
 Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons are greyed (they still work; hover says why), as are buys the addon suggests waiting on. If a price at Confirm would push the craft under your least profit, or is more than 10% over what was expected, **Confirm** turns orange and its hover gives the numbers. Nothing comes off the list unless you remove it.
 
+**1.51.1:** price history (the graph from History and the item lists) was empty for everything except BoE gear since 1.37. The data file swaps `|` for `/` to keep it safe in game, and the reader only looked for `|`. It now reads both, and a test runs the history through the real data file.
+
 ## Your amount on the Action board (1.51)
 
 Every Buy row on the Action board has an amount box, filled in with the recommendation. Lower it before you press Buy (it never goes above the recommendation); Buy and Confirm use your number and the row's profit follows it. It's the same amount as on the Trades and Weekly cycles pages, and it goes back to the recommendation once that buy is done or drops off the board.
