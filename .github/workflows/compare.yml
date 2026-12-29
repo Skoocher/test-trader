@@ -19,6 +19,8 @@ jobs:
           BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
           NAMES: names.json
         run: python tools/compare_houses.py
+      - name: Check the candidates against a month of history
+        run: timeout 2400 python tools/history_compare.py || true
       - uses: actions/upload-artifact@v4
         with:
           name: compare
