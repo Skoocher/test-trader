@@ -1,0 +1,25 @@
+name: Compare auction houses (one-off)
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Item names from the price data
+        run: |
+          git fetch -q --depth=1 origin data && git show FETCH_HEAD:data/item_names.json > names.json || echo "{}" > names.json
+      - name: Compare
+        env:
+          BNET_CLIENT_ID: ${{ secrets.BNET_CLIENT_ID }}
+          BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
+          NAMES: names.json
+        run: python tools/compare_houses.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compare
+          path: compare.json
