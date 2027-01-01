@@ -568,6 +568,7 @@ function on.PLAYER_LOGIN()
     ns.char, ns.loginAt, ns.toldAway = char, now(), nil
     local lastOn = DB.lastOn[char]
     ns.PlaceIcon(); pcall(ns.GatherSince); C_Timer.After(1, function() pcall(ns.AfterReload) end)
+    C_Timer.After(6, function() if ns.NoteSupply then pcall(ns.NoteSupply) end end)          -- 222
     C_Timer.After(8, function()
         if MarketTrader_Data.ts ~= 0 then local ok, line = pcall(ns.LoginSummary, lastOn); if ok then ns.Say(line) end end
         ns.Snapshot(); ns.Gear(); ns.Tabs(); pcall(ns.Hold); pcall(ns.TellJobs); pcall(ns.TellNews); pcall(ns.TellCooldowns); pcall(ns.TellWatch); pcall(ns.ReadLegacy); pcall(ns.CheckTargets)
@@ -600,8 +601,9 @@ function on.AUCTION_HOUSE_SHOW()
 end
 function on.AUCTION_HOUSE_CLOSED() ns.atAuctionHouse = false; ns.DealClosed(); checking, cancelling, ns.ids, ns.sale = nil, nil, nil, nil; ns.ScanClosed(); ns.Snapshot(); ns.CloseSide() end
 -- 157: learn how much reputation a Darkmoon turn-in gives
-function on.UPDATE_FACTION() if ns.WatchDarkmoon then pcall(ns.WatchDarkmoon) end end
-function on.CURRENCY_DISPLAY_UPDATE() if ns.WatchDarkmoon then pcall(ns.WatchDarkmoon) end end
+function on.UPDATE_FACTION() if ns.WatchDarkmoon then pcall(ns.WatchDarkmoon) end; if ns.NoteSupply then pcall(ns.NoteSupply) end end
+function on.CURRENCY_DISPLAY_UPDATE() if ns.WatchDarkmoon then pcall(ns.WatchDarkmoon) end; if ns.NoteSupply then pcall(ns.NoteSupply) end end
+function on.QUEST_TURNED_IN(id) if ns.SupplyQuestDone then pcall(ns.SupplyQuestDone, id) end end          -- 222: camp quests and writs
 function on.MODIFIER_STATE_CHANGED() if ns.TipShift then ns.TipShift() end end
 function on.GLOBAL_MOUSE_DOWN() if ns.ClickedSomewhere then pcall(ns.ClickedSomewhere) end end
 function on.PLAYER_REGEN_DISABLED() ns.Combat(true) end

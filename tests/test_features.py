@@ -1448,3 +1448,96 @@ class Charges(unittest.TestCase):
         # the game refuses one anyway: say what to do
         self.x("NS.sale = { id = 20749, name = 'Brilliant Wizard Oil', stage = 'posting' }; NS.PostFailed(\"You can't auction an item with used charges.\")")
         self.assertIn("partly used", self.e("NS.postStatus.text"))
+
+
+class Supply(unittest.TestCase):
+    setUp, x, e = craft.Crafting.setUp, craft.Crafting.x, craft.Crafting.e
+
+    def prices(self):
+        # Two crates (Expert Textiles: cheapest in all; Artisan Ingots: 40 Favor), four writs and what they ask for.
+        self.x("""local I, B = MarketTrader_Data.items, MarketTrader_Data.book
+            local function p(id, name, price, n) I[id] = { name, price, price, 100, n or 500, 'Moving', 0, false, 28, 1, 100 }; B[id] = { price, n or 500 }; NAME[id] = name end
+            p(248693, 'Waylaid Crate: Expert Textiles', 100); p(4234, 'Heavy Leather', 300)
+            p(248712, 'Waylaid Crate: Artisan Ingots', 200); p(6037, 'Truesilver Bar', 1500)
+            p(264049, "Craftsman's Writ: Azure Silk Hood", 10); p(7048, 'Azure Silk Hood', 2000)
+            p(264045, "Craftsman's Writ: Barbaric Gloves", 10); p(4254, 'Barbaric Gloves', 3000)
+            p(264036, "Craftsman's Writ: Big Bronze Bomb", 10); p(4380, 'Big Bronze Bomb', 800)
+            p(264081, "Craftsman's Writ: Advanced Target Dummy", 10); p(4392, 'Advanced Target Dummy', 90000)""")
+
+    # 222: from Neutral, the quests come first; the crates are the cheapest ones, the writs the cheapest per reputation.
+    def test_plan_from_neutral(self):
+        self.prices()
+        p = self.e("NS.SupplyPlan('Bankalt', 'friendly')")
+        names = [r.name for r in p.rows.values()]
+        self.assertEqual(names[:2], ["Shipping Label", "You're Hired!"]); self.assertTrue(p.reached)
+        crate = [r for r in p.rows.values() if r.kind == "crate"][0]
+        self.assertEqual((crate.name, crate.n), ("Expert Textiles crate", 4)); self.assertEqual(p.gold, 4 * (100 + 20 * 300))
+        self.assertEqual(p.rep, 5000); self.assertEqual(p.favor, 50 + 25 + 4 * 15)
+        h = self.e("NS.SupplyPlan('Bankalt', 'honored')")
+        writs = sorted(r.name for r in h.rows.values() if r.kind == "writ")
+        self.assertEqual(writs, ["Writ: Azure Silk Hood", "Writ: Barbaric Gloves", "Writ: Big Bronze Bomb"])     # not the 90g dummy
+        self.assertGreaterEqual(h.rep, 9000)
+
+    # Favor for a relic: the cheapest crates per Favor, and a warning about Enchanting.
+    def test_relic_favor(self):
+        self.prices()
+        self.x("MarketTraderDB.dsl = { Bankalt = { rep = 9500, favor = 100, q = { label = true, hired = true, special = true }, writs = {}, at = T } }")
+        p = self.e("NS.SupplyPlan('Bankalt', 'dream')")
+        self.assertGreaterEqual(p.favor, 240); self.assertIn("Enchanting 300", p.warn)
+        self.assertTrue(all(r.kind == "crate" for r in p.rows.values()))
+        self.assertEqual([r.name for r in p.rows.values()], ["Artisan Ingots crate"])   # 380c a Favor beats 407c
+
+    # What you own, on any character, is used first; what a trade holds is left alone unless you say so.
+    def test_owned_first(self):
+        self.prices()
+        self.x("give('Alch', 0, 248693, 2); give('Alch', 0, 4234, 40); NS.Hold(); switch('Alch'); switch('Bankalt')")
+        p = self.e("NS.SupplyPlan('Bankalt', 'friendly')")
+        self.assertEqual(p.gold, 2 * (100 + 20 * 300))                                     # two of the four crates are yours
+        crate = [r for r in p.rows.values() if r.kind == "crate"][0]
+        self.assertEqual({g.id: (g.n, g.buy) for g in crate.list.values()}, {248693: (4, 2), 4234: (80, 40)})
+        self.x("NS.Investments = function() return { rows = { { id = 4234, n = 40 } } } end")
+        self.assertEqual(self.e("NS.SupplyPlan('Bankalt', 'friendly').gold"), 2 * 100 + 4 * 20 * 300)    # held for a trade
+        self.x("MarketTraderDB.ui.dslUseAll = true"); self.assertEqual(self.e("NS.SupplyPlan('Bankalt', 'friendly').gold"), 2 * (100 + 20 * 300))
+
+    # More reputation once Friendly: writs or receipts, whichever is cheaper per reputation; the ways compared with the time.
+    def test_receipts_and_ways(self):
+        self.prices()
+        self.x("MarketTraderDB.dsl = { Bankalt = { rep = 9000, favor = 500, q = { label = true, hired = true, special = true }, writs = {}, at = T } }")
+        p = self.e("NS.SupplyPlan('Bankalt', 'revered')")
+        kinds = {r.kind: r for r in p.rows.values()}
+        self.assertIn("receipt", kinds); self.assertGreaterEqual(p.rep, 21000)
+        ways = {w.name: w for w in self.e("NS.SupplyWays('Bankalt', 'revered')").values()}
+        self.assertEqual(set(ways), {"Cheapest mix", "Receipts only"})                  # only 4 writs listed: writs alone can't get there
+        self.assertEqual(min(w.extra for w in ways.values()), 0)
+
+    # The character's standing and Favor are read in game, and quests and writs handed in are remembered.
+    def test_reading_the_game(self):
+        self.x("""GetFactionInfoByID = function(id) if id == 2587 then return 'Durotar Supply and Logistics', '', 5, 3000, 9000, 4100 end end
+            C_CurrencyInfo = { GetCurrencyListSize = function() return 1 end, GetCurrencyListInfo = function() return { name = "Merchant's Favor", quantity = 77 } end }
+            C_QuestLog = C_QuestLog or {}; C_QuestLog.GetTitleForQuestID = function(id) return id == 1 and "You're Hired!" or "Craftsman's Writ: Azure Silk Hood" end
+            NS.NoteSupply(); fire('QUEST_TURNED_IN', 1); fire('QUEST_TURNED_IN', 2)""")
+        r = self.e("MarketTraderDB.dsl.Bankalt")
+        self.assertEqual((r.rep, r.favor), (4100, 77)); self.assertTrue(r.q.label); self.assertTrue(r.q.hired); self.assertTrue(r.writs["Azure Silk Hood"])
+        self.prices()
+        h = self.e("NS.SupplyPlan('Bankalt', 'honored')")
+        self.assertNotIn("Writ: Azure Silk Hood", [x.name for x in h.rows.values()])       # done already
+
+    # For another character: the plan goes in the mailbox queue (send what's here, buy the rest), and stops once they have it.
+    def test_plan_for_an_alt(self):
+        self.prices()
+        self.x("give('Bankalt', 0, 248693, 1); NS.Hold()")
+        self.x("NS.SupplyUse(NS.SupplyPlan('Alch', 'friendly'))")
+        self.assertIn("send:1 Waylaid Crate: Expert Textiles", self.e("steps()"))
+        self.assertIn("buy:3 Waylaid Crate: Expert Textiles", self.e("steps()"))
+        self.x("MarketTraderDB.dslPlan.goods = { [248693] = 1 }; give('Alch', 0, 248693, 1); switch('Alch'); switch('Bankalt')")
+        self.assertEqual(self.e("next(NS.SupplyWants())"), None); self.assertTrue(self.e("MarketTraderDB.dslPlan.done"))
+
+    # The page: pick who and what, see the steps, the total and the ways compared.
+    def test_page(self):
+        self.prices()
+        self.x("NS.Open('main'); click('Crafting'); click('Supply')")
+        note = self.e("PLAIN(MarketTraderFrame.Crafting.note.text)")
+        self.assertIn("Friendly", note); self.assertIn("min", note)
+        self.assertIn("Shipping Label", self.e("PLAIN(MarketTraderFrame.Crafting.table.rows[1].cells[1].text)"))
+        self.x("MarketTraderDB.ui.dslWho = 'Alch'; NS.Refresh()")
+        self.assertIn("mailbox queue", self.e("PLAIN(MarketTraderFrame.Crafting.note.text)"))

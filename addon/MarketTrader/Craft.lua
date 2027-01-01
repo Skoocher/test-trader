@@ -208,6 +208,10 @@ local function wants()
         t[who] = t[who] or {}
         for id, n in pairs(list) do t[who][id] = (t[who][id] or 0) + n; ids[id] = true end
     end
+    for who, list in pairs(ns.SupplyWants and ns.SupplyWants() or {}) do     -- 222: the Supply plan's crates, fillings and writs, for its character
+        t[who] = t[who] or {}
+        for id, n in pairs(list) do t[who][id] = (t[who][id] or 0) + n; ids[id] = true end
+    end
     return t, ids
 end
 local function people() local t = {}; for who in pairs(ns.DB.hold) do if who ~= "Shared bank" then t[who] = true end end; t[me()] = true; return t end

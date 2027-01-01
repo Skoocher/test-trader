@@ -371,6 +371,17 @@ Each ingredient line on **My list** that's short ("Has 0, needs 15 more") has a 
 
 Each craft is also rechecked against your **Worth making** thresholds at today's prices, counting dearer listings once the cheapest run out. One that no longer passes turns orange ("Barely worth it now: +73c each (2%)"), says which threshold it misses, and where fewer would still pay, how many. Its Buy buttons are greyed (they still work; hover says why), as are buys the addon suggests waiting on. If a price at Confirm would push the craft under your least profit, or is more than 10% over what was expected, **Confirm** turns orange and its hover gives the numbers. Nothing comes off the list unless you remove it.
 
+## Supply page: Durotar Supply and Logistics (1.53)
+
+Crafting → **Supply** (222) works out the cheapest way to raise Durotar Supply and Logistics reputation, or to get the Favor for a druid relic recipe, from live prices.
+
+- **Pick who and what:** the character it's for (with each character's last-seen standing and Favor) and a goal: Friendly, Honored, Revered, Exalted, or Mystic Mushroom, Talons of Wrath or Idol of the Dream (with a warning if that character's Enchanting is too low).
+- **The plan:** the one-time quests first (Shipping Label, You're Hired!, Special Deliveries), then writs or Forged Delivery Receipts, whichever is cheaper per reputation each time, then the cheapest crates per Favor. Each crate uses its cheapest filling (options bigger than one stack are left out: the crate window takes a single stack). Writs are costed as the writ plus the item it asks for, both bought. Each writ is only planned once per character, and ones you've handed in are remembered.
+- **Time:** every step has rough minutes (buying, filling, handing in, the trip, letters), and the note compares the ways (cheapest mix, writs only, receipts only) with the extra time each takes.
+- **What you own comes first:** every character's bags, bank and mail. Things held for a trade or a kit are left alone unless you tick "Use held items".
+- **For another character:** Buy (two clicks, as always) or "Use plan" puts the plan on the crafting steps, so whatever another character holds is queued at the mailbox to the plan's character and the rest is on the buying steps. It stops once that character has it all in their bags. Sending still needs your click.
+- Standing, Favor and quests are read when you log in on a character, and when they change.
+
 ## Selling below break-even, more BoE gear, partly used items (1.52)
 
 - **Below break-even, by kind** (219, tested on a month of losing practice trades). Short bounces (daily cycles, 1 and 3 day holds) are held and listed at break-even for 8 hours round the hours they usually get there, for up to a week (or at the price reached on half the days, for 3 days), then sold at the going price. Weekly cycles wait for their dear-day window and list at break-even there; once it has passed, they sell at the going price instead of waiting another week. Everything else sells at the going price, where waiting usually lost more. The board says which, with the loss: "Sell now at a loss" in orange, or "Hold · usually above 17s 60c around 20:00".

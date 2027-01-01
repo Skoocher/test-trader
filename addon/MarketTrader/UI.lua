@@ -2272,7 +2272,8 @@ local function build()
     m.turnins = button(m, "Turn-ins", show("turnins"))
     m.decks = button(m, "Decks", show("decks"))                               -- 156
     m.tickets = button(m, "Tickets", show("tickets"))                         -- 157
-    m.views = { { m.worth, 92 }, { m.known, 70 }, { m.mine, 64 }, { m.cools, 72 }, { m.search, 54 }, { m.turnins, 62 }, { m.decks, 50 }, { m.tickets, 54 }, { m.camp, 48 } }
+    m.supply = button(m, "Supply", show("supply"))                            -- 222
+    m.views = { { m.worth, 92 }, { m.known, 70 }, { m.mine, 64 }, { m.cools, 72 }, { m.search, 54 }, { m.turnins, 62 }, { m.decks, 50 }, { m.tickets, 54 }, { m.supply, 54 }, { m.camp, 48 } }
     -- 156: Darkmoon decks, the missing cards against the finished deck
     m.tables.decks = ns.Table(m, {
         { "name", "Deck", wide = 100, keep = 99, get = function(x) return (ns.TurninTracked(x.name) and "|cff8fd0ae* |r" or "") .. "|cffffd100" .. x.name .. "|r" end },
@@ -2329,6 +2330,69 @@ local function build()
         ns.Menu(m.goal, o, ns.DB.ui.ticketGoal or 50, function(v) if v then ns.DB.ui.ticketGoal = v; page, said = 1, nil; ns.Refresh() end end)
     end)
     m.goalBox = editBox(m, function(words) local n = tonumber(words); if n and n >= 1 and n <= 100000 and n == math.floor(n) then ns.DB.ui.ticketGoal = n; page, said = 1, nil; ns.RefreshSoon() end end)
+    -- 222: Supply: the cheapest way to Durotar Supply and Logistics standing, or a druid relic's Favor, for one character
+    local function dslWho() local w = ns.DB.ui.dslWho; return w and ns.Characters()[w] and w or ns.char end
+    ns.SupplyWho = dslWho
+    local function dslPlan() return ns.SupplyPlan(dslWho(), ns.DB.ui.dslGoal or "friendly") end
+    local function nextBuy(x) for _, g in ipairs(x.list or {}) do if g.buy > 0 then local st = ns.BuyStep(g.id, g.buy); st.who = ns.char; return st, g end end end
+    m.tables.supply = ns.Table(m, {
+        { "name", "Step", wide = 150, keep = 99, get = function(x) return "|cffffd100" .. x.name .. "|r" .. (x.sub and " |cffaaaaaa" .. x.sub .. "|r" or "") end },
+        { "n", "Times", wide = 40, keep = 6, right = true, get = function(x) return tostring(x.n) end },
+        { "gold", "Cost", wide = 64, keep = 8, right = true, val = function(x) return x.gold end, get = function(x) return x.gold > 0 and ((x.rough and "about " or "") .. ns.Money(math.floor(x.gold))) or (x.kind == "quest" and "|cffaaaaaa–|r" or "|cff8fd0aeYours|r") end },
+        { "min", "Min", wide = 36, keep = 5, right = true, get = function(x) return x.minutes > 0 and tostring(math.ceil(x.minutes)) or "" end },
+        { "rep", "Rep", wide = 48, keep = 7, right = true, get = function(x) return x.rep > 0 and "+" .. x.rep or "" end },
+        { "favor", "Favor", wide = 44, keep = 6.5, right = true, get = function(x) return x.favor ~= 0 and ((x.favor > 0 and "+" or "|cffffb060") .. x.favor .. (x.favor < 0 and "|r" or "")) or "" end },
+    }, { name = "supply", button = 60,
+        state = function(x) return x.kind == "quest" and "good" or nil end,
+        tip = function(x)
+            local t = {}
+            if x.kind == "quest" then t[#t + 1] = ("One time only, at Dokimi outside the Crossroads: %s."):format(x.sub) end
+            if x.kind == "receipt" then t[#t + 1] = "Buy Forged Delivery Receipts from Kurvelk Shadowhoof (15 Favor each, from Friendly) and slap one on each empty crate: 50 reputation each at Dokimi." end
+            if x.kind == "writ" then t[#t + 1] = "Buy the writ and the item it asks for; hand both in. Each writ only once per character." end
+            for _, g in ipairs(x.list or {}) do
+                local where = {}
+                for _, h in ipairs(ns.Holders(g.id, true)) do where[#where + 1] = h[1] .. ": " .. h[3] end
+                t[#t + 1] = ("%d %s: %s"):format(g.n, ns.GoodName(g.id), g.buy > 0 and ("|cffffb060buy %d|r%s"):format(g.buy, g.n > g.buy and (", yours " .. (g.n - g.buy)) or "") or "|cff8fd0aeyours|r")
+                if #where > 0 and g.buy < g.n then t[#t + 1] = "   |cffaaaaaa" .. table.concat(where, "; ") .. "|r" end
+            end
+            if x.rough then t[#t + 1] = "|cffffb060More than the listings seen: the rest is priced at the dearest seen.|r" end
+            return x.name, t
+        end,
+        item = function(x) local g = x.list and x.list[1]; return g and g.id end,
+        buttons = {
+            { function(x) local of = ns.Offer(); local st = nextBuy(x); return of and st and of.id == st.id and of.stage == "offer" and "Confirm" or "Buy" end,
+              function(x) return nextBuy(x) ~= nil end,
+              function(x)
+                  local st = nextBuy(x)
+                  if not st then return end
+                  ns.SupplyUse(dslPlan())                                   -- bought for the plan's character: the mailbox queue sends it there
+                  ns.DoStep(st, say(m))
+              end,
+              look = function(x) local st = nextBuy(x); local of = st and ns.Offer(); if of and of.id == st.id and of.stage == "offer" then return of.warn and "warn" or nil end end,
+              tip = function(x) local st, g = nextBuy(x); if st then return st.title, { st.why, "First click asks the auction house for the price; Confirm buys.", dslWho() ~= ns.char and ("Bought for %s: it goes in the mailbox queue to them."):format(dslWho()) or nil } end end },
+            { "Search", function() return ns.atAuctionHouse end, function(x) local _, g = nextBuy(x); g = g or (x.list and x.list[1]); if g then said = ns.ShopSearch(ns.GoodName(g.id)); ns.Refresh() end end,
+              tip = function() return "Search", { "Shows the next item to buy in the auction house window." } end } } })
+    m.dslGoal = button(m, "", function()
+        local o = {}
+        for _, g in ipairs(ns.DSL_GOALS) do o[#o + 1] = { g.name, g.key } end
+        ns.Menu(m.dslGoal, o, ns.DB.ui.dslGoal or "friendly", function(v) if v then ns.DB.ui.dslGoal = v; page, said = 1, nil; ns.Refresh() end end)
+    end)
+    m.dslWho = button(m, "", function()
+        local o, names = {}, {}
+        for who in pairs(ns.Characters()) do names[#names + 1] = who end
+        table.sort(names)
+        for _, who in ipairs(names) do
+            local r = ns.DB.dsl and ns.DB.dsl[who]
+            o[#o + 1] = { who .. (r and r.at and (" |cffaaaaaa(%s, %d Favor)|r"):format(ns.DSLStanding(num(r.rep)), num(r.favor)) or " |cffaaaaaa(not seen yet)|r"), who }
+        end
+        ns.Menu(m.dslWho, o, dslWho(), function(v) if v then ns.DB.ui.dslWho = v; page, said = 1, nil; ns.Refresh() end end)
+    end)
+    m.dslUse = button(m, "Use plan", function()
+        local p = ns.DB.dslPlan
+        if p and not p.done then said = ns.SupplyStop() else said = ns.SupplyUse(dslPlan()) end
+        ns.Refresh()
+    end)
+    m.dslAll = tickBox(m, "Use held items", function(v) ns.DB.ui.dslUseAll = v; page = 1; ns.Refresh() end)
     -- 135: Librams and Arcanums. One line each; the hover lists every part with what you have and where to get it.
     m.tables.turnins = ns.Table(m, {
         { "name", "Turn-in", wide = 150, keep = 99, get = function(x) return (ns.TurninTracked(x.name) and "|cff8fd0ae* |r" or "") .. "|cffffd100" .. x.name .. "|r" end },
@@ -2577,6 +2641,8 @@ local function build()
         m.hideLoss:SetShown(view == "known"); m.hideLoss.label:SetShown(view == "known")
         for _, o in ipairs({ m.find, m.findLabel }) do o:SetShown(view == "search" or view == "turnins" or view == "decks") end
         for _, o in ipairs({ m.goal, m.goalBox, m.goalLabel }) do o:SetShown(view == "tickets") end
+        for _, o in ipairs({ m.dslGoal, m.dslWho, m.dslUse }) do o:SetShown(view == "supply") end
+        m.dslAll:SetShown(view == "supply"); m.dslAll.label:SetShown(view == "supply")
         m.findLabel:SetText((view == "turnins" or view == "decks") and "Find" or "Recipe")
         m.clear:SetShown(view == "mine")
         if view == "worth" or view == "mine" then
@@ -2594,6 +2660,13 @@ local function build()
             at(m.goalLabel, 14, y - 5 * t); m.goal:ClearAllPoints(); m.goal:SetPoint("TOPLEFT", 14 + 36 * t, y); m.goal:SetSize(math.min(240 * t, w - 140 * t), 20 * t)
             m.goalBox:ClearAllPoints(); m.goalBox:SetPoint("TOPLEFT", 20 + 36 * t + math.min(240 * t, w - 140 * t), y); m.goalBox:SetSize(60 * t, 20 * t)
             y = y - 25 * t
+        elseif view == "supply" then
+            local half = math.floor((w - 28 - 70 * t) / 2)
+            at(m.dslWho, 12, y); m.dslWho:SetSize(half, 20 * t)
+            at(m.dslGoal, 16 + half, y); m.dslGoal:SetSize(half, 20 * t)
+            at(m.dslUse, 20 + 2 * half, y); m.dslUse:SetSize(70 * t, 20 * t)
+            y = y - 24 * t
+            placeTick(m.dslAll, 12, y + 1, w - 26, t); y = y - 25 * t
         elseif view == "search" or view == "turnins" or view == "decks" then
             at(m.findLabel, 14, y - 5 * t); m.find:ClearAllPoints(); m.find:SetPoint("TOPLEFT", 14 + 50 * t, y); m.find:SetPoint("TOPRIGHT", -14, y); m.find:SetHeight(20 * t)
             y = y - 25 * t
@@ -3807,7 +3880,7 @@ local function drawCraft()
     CRAFT_VIEW = view
     p.table = p.tables[view] or p.tables.worth
     if p.fit then CRAFT_ROWS = fitList(p, unpack(p.fit)) end                                  -- the top changes with the view and the question
-    local list = keep("craft" .. tostring(view), function() return p.list and ns.JobRows() or p.cool and ns.CooldownRows() or view == "search" and ns.ShopFind(p.find:GetText() or "") or view == "camp" and ns.StationRows() or view == "known" and ns.KnownRecipes() or view == "turnins" and ns.TurninRows(p.find:GetText() or "") or view == "decks" and ns.DeckRows(p.find:GetText() or "") or view == "tickets" and ns.TicketPlan(ns.DB.ui.ticketGoal or 50).rows or ns.Crafts() end)
+    local list = keep("craft" .. tostring(view), function() return p.list and ns.JobRows() or p.cool and ns.CooldownRows() or view == "search" and ns.ShopFind(p.find:GetText() or "") or view == "camp" and ns.StationRows() or view == "known" and ns.KnownRecipes() or view == "turnins" and ns.TurninRows(p.find:GetText() or "") or view == "decks" and ns.DeckRows(p.find:GetText() or "") or view == "tickets" and ns.TicketPlan(ns.DB.ui.ticketGoal or 50).rows or view == "supply" and ns.SupplyPlan(ns.SupplyWho(), ns.DB.ui.dslGoal or "friendly").rows or ns.Crafts() end)
     if view == "known" and ns.DB.ui.hideLoss then local keepIt = {}; for _, x in ipairs(list) do if x.profit and x.profit > 0 then keepIt[#keepIt + 1] = x end end; list = keepIt end
     if view == "search" then for _, x in ipairs(list) do x.fav = ns.Favourite(x.id) end end
     if view == "camp" then for _, x in ipairs(ns.SeedRows()) do list[#list + 1] = x end end
@@ -3815,7 +3888,7 @@ local function drawCraft()
     local jobs = 0; for _, j in ipairs(ns.DB.queue) do if not j.sub then jobs = jobs + 1 end end
     local ready = ns.CooldownsReady()
     p.mine:SetText("My list" .. (jobs > 0 and " (" .. jobs .. ")" or "")); p.cools:SetText("Cooldowns" .. (ready > 0 and " (" .. ready .. ")" or ""))
-    for b, on in pairs({ [p.worth] = view == "worth", [p.known] = view == "known", [p.mine] = view == "mine", [p.cools] = view == "cools", [p.search] = view == "search", [p.camp] = view == "camp", [p.turnins] = view == "turnins", [p.decks] = view == "decks", [p.tickets] = view == "tickets" }) do if on then b.face:SetColorTexture(ns.Face()) else b.face:SetColorTexture(.24, .25, .27, .95) end end
+    for b, on in pairs({ [p.worth] = view == "worth", [p.known] = view == "known", [p.mine] = view == "mine", [p.cools] = view == "cools", [p.search] = view == "search", [p.camp] = view == "camp", [p.turnins] = view == "turnins", [p.decks] = view == "decks", [p.tickets] = view == "tickets", [p.supply] = view == "supply" }) do if on then b.face:SetColorTexture(ns.Face()) else b.face:SetColorTexture(.24, .25, .27, .95) end end
     if p.list then p.which:SetText("Sell from: " .. (ns.DB.seller or "its maker"))
     else for _, o in ipairs(RECIPES) do if o[2] == ns.DB.ui.recipes then p.which:SetText(o[1]) end end end
     p.favOnly:SetChecked(ns.DB.ui.favOnly)
@@ -3855,6 +3928,29 @@ local function drawCraft()
         local head = plan.need == 0 and ("|cff8fd0aeYou have %d tickets: enough for %d.|r"):format(plan.have, goal)
             or ("%d tickets to go (you have %d): %d turn-ins, about %s%s."):format(plan.need, plan.have, plan.turns, ns.Money(math.floor(plan.cost)), plan.stuck and " |cffffb060Not enough listed to reach it.|r" or "")
         p.note:SetText(said or head .. ("\n|cffaaaaaaReputation %d · %d a turn-in%s · level %d.%s|r"):format(plan.rep, plan.per, plan.measured and " (measured)" or " (guide figure until your first turn-in)", plan.level, where and " " .. where or " Turn-ins only work while the Faire is in town."))
+        p.table.fill(list, off)
+    elseif view == "supply" then
+        local who, key = ns.SupplyWho(), ns.DB.ui.dslGoal or "friendly"
+        local plan = keep("dslplan", function() return ns.SupplyPlan(who, key) end)
+        local ways = keep("dslways", function() return ns.SupplyWays(who, key) end)
+        p.dslWho:SetText("For: " .. who); p.dslGoal:SetText("Goal: " .. plan.goal.name)
+        local using = ns.DB.dslPlan and not ns.DB.dslPlan.done
+        p.dslUse:SetText(using and "Stop plan" or "Use plan")
+        p.dslAll:SetChecked(ns.DB.ui.dslUseAll)
+        local rec = ns.DSLRecord(who)
+        local head
+        if #plan.rows == 0 then head = ("|cff8fd0ae%s already has it: %s, %d Favor.|r"):format(who, ns.DSLStanding(plan.startRep), plan.startFavor)
+        else head = ("%s %d (%s), %d Favor → %s: about %s, %d min%s."):format(who, plan.startRep, ns.DSLStanding(plan.startRep), plan.startFavor, plan.goal.name,
+            ns.Money(math.floor(plan.gold)), math.ceil(plan.minutes), plan.stuck and " |cffffb060Not enough listed to reach it.|r" or "") end
+        if not rec.at then head = head .. ("\n|cffffb060%s hasn't been seen since 1.53: planned from Neutral, 0 Favor. Log in on them once to read their standing.|r"):format(who) end
+        local w, differ = {}, false
+        for _, x in ipairs(ways) do
+            w[#w + 1] = ("%s %s, %d min%s"):format(x.name, ns.Money(math.floor(x.gold)), math.ceil(x.minutes), x.extra >= 1 and (" |cffffb060(+%d min)|r"):format(math.ceil(x.extra)) or "")
+            if math.floor(x.gold) ~= math.floor(ways[1].gold) or math.ceil(x.minutes) ~= math.ceil(ways[1].minutes) then differ = true end
+        end
+        if not differ then w = {} end
+        p.note:SetText(said or head .. (plan.warn and "\n|cffffb060" .. plan.warn .. "|r" or "") .. (#w > 1 and "\n|cffaaaaaa" .. table.concat(w, " · ") .. "|r" or "")
+            .. (who ~= ns.char and "\n|cffaaaaaaBought or held elsewhere: sent to " .. who .. " through the mailbox queue once you click Use plan or Buy.|r" or ""))
         p.table.fill(list, off)
     elseif view == "camp" then
         local seeds = ns.HasGreenhouse()
